@@ -730,9 +730,10 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
               const hoverCoord = hoverIdx != null && coords[hoverIdx] ? coords[hoverIdx] : null;
 
               const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                if (rect.width <= 0) return;
-                const relX = ((e.clientX - rect.left) / rect.width) * svgW;
+                // The SVG transform accounts for the viewBox scale and centered margins.
+                const transform = e.currentTarget.getScreenCTM();
+                if (!transform) return;
+                const { x: relX } = new DOMPoint(e.clientX, e.clientY).matrixTransform(transform.inverse());
                 const clamped = Math.max(padL, Math.min(svgW - padR, relX));
                 const ratio = (clamped - padL) / plotW;
                 const idx = Math.round(ratio * (pts.length - 1));

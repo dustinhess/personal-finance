@@ -29,6 +29,16 @@ test('accounts and investments in the bundled dashboard', async t => {
   const holding = store.getHoldings('demo')[0];
   dashboard.holdings = [1,0,-1].map(n => ({...holding,accountId:broker.accountId,
     holdingId:String(n),symbol:n===1?'POS':n===0?'ZERO':'SHORT',shares:n,marketValue:n*100}));
+  const performance = {
+    ...store.getInvestmentPerformance({period:'90d'}),
+    startDate:'2025-01-01',endDate:'2025-01-11',
+    startValue:1000,endValue:1100,lowValue:1000,highValue:1100,change:100,changePct:10,
+    points:Array.from({length:11},(_,i)=>({
+      date:`2025-01-${String(i+1).padStart(2,'0')}`,value:1000+i*10,
+      changeFromStart:i*10,changeFromStartPct:i,
+    })),
+    holdingReturns:[],
+  };
   const browser=await chromium.launch({channel:'chrome',headless:true});
   t.after(()=>browser.close());
   const page=await browser.newPage();
@@ -36,7 +46,7 @@ test('accounts and investments in the bundled dashboard', async t => {
   await page.route('**/*',route=>route.abort());
   const errors=[];
   page.on('pageerror',err=>errors.push(err.message));
-  await page.evaluate(({html,dashboard,cardId})=>{
+  await page.evaluate(({html,dashboard,cardId,performance})=>{
     window.calls=[];
     window.waiting={};
     window.addEventListener('message',event=>{
@@ -64,7 +74,9 @@ test('accounts and investments in the bundled dashboard', async t => {
         result.structuredContent={dashboard,results:[]};
       } else if(name==='app_investment_history'){
         const {period}=params.arguments;
-        result.structuredContent={performance:{period,periodLabel:'Sample '+period,accountId:null,points:[],holdingReturns:[]}};
+        result.structuredContent={performance:{
+          ...performance,period,periodLabel:'Sample '+period,points:period==='90d'?performance.points:[],
+        }};
         if(period==='30d'){window.waiting.history=send;return}
         if(period==='60d')fail();
       } else if(name==='app_investment_savings'){
@@ -78,7 +90,7 @@ test('accounts and investments in the bundled dashboard', async t => {
     });
     const iframe=document.createElement('iframe');
     iframe.width=1200;iframe.height=900;iframe.srcdoc=html;document.body.append(iframe);
-  },{html:readFileSync('dist/app.html','utf8'),dashboard,cardId:card.accountId});
+  },{html:readFileSync('dist/app.html','utf8'),dashboard,cardId:card.accountId,performance});
   const f=page.frameLocator('iframe');
   const button=(name,root=f)=>root.getByRole('button',{name,exact:true}).first();
   const section=name=>f.locator('.pf-card').filter({has:f.locator('h3').filter({hasText:name})}).first();
@@ -174,6 +186,27 @@ test('accounts and investments in the bundled dashboard', async t => {
   await t.test('hide zero keeps short positions visible',async()=>{
     assert.ok(await f.getByText('SHORT',{exact:true}).isVisible());
     assert.equal(await f.getByText('ZERO',{exact:true}).isVisible(),false);
+  });
+  await t.test('performance hover follows plotted dates in a wide chart',async()=>{
+    const chart=history.getByRole('img',{name:/Investment performance over/});
+    for(const index of [0,3,10]){
+      const {position,plotX}=await chart.evaluate((svg,fraction)=>{
+        const bounds=svg.getBoundingClientRect();
+        const viewBox=svg.viewBox.baseVal;
+        const gridLine=svg.querySelector('line');
+        const left=gridLine.x1.baseVal.value;
+        const right=gridLine.x2.baseVal.value;
+        const plotX=left+(right-left)*fraction;
+        const point=new DOMPoint(plotX,viewBox.height/2).matrixTransform(svg.getScreenCTM());
+        return {position:{x:point.x-bounds.left,y:point.y-bounds.top},plotX};
+      },index/(performance.points.length-1));
+      await chart.hover({position});
+      const date=performance.points[index].date;
+      assert.match(await history.innerText(),new RegExp(`As of ${date}`));
+      assert.equal(Number(await chart.locator('circle').getAttribute('cx')),plotX);
+    }
+    await history.getByRole('heading',{name:'Investment Performance'}).hover();
+    assert.equal(await chart.locator('circle').count(),0);
   });
   await t.test('cached performance supersedes a slower pending period',async()=>{
     await button('30D',history).click();
