@@ -1,0 +1,17 @@
+# Dependencies & build artifacts
+node_modules/
+.vite-temp/
+
+# OS & editor files
+.DS_Store
+
+# Local databases, secrets & environment files
+*.db
+*.sqlite*
+*.key
+.env*
+*.key.enc
+*.bak
+backups/
+personal-finance-backup-*.tar.gz
+shots/

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Launcher wrapper for the Personal Finance MCP server.
+# Ensures Homebrew and version-manager Node binaries are on PATH when launched from GUI apps.
+set -euo pipefail
+
+# ---------------------------------------------------------------------------
+# Node PATH Discovery (Safe under set -euo pipefail even if HOME/PATH unset)
+# ---------------------------------------------------------------------------
+EXTRA_PATH="/opt/homebrew/bin:/usr/local/bin"
+
+if [[ -n "${HOME:-}" ]]; then
+  if [[ -d "$HOME/.nvm/versions/node" ]]; then
+    NVM_LATEST="$(ls -1 "$HOME/.nvm/versions/node" 2>/dev/null | sort -V | tail -n 1 || true)"
+    if [[ -n "$NVM_LATEST" && -d "$HOME/.nvm/versions/node/$NVM_LATEST/bin" ]]; then
+      EXTRA_PATH="$EXTRA_PATH:$HOME/.nvm/versions/node/$NVM_LATEST/bin"
+    fi
+  fi
+  for candidate in "$HOME/.volta/bin" "$HOME/.asdf/shims" "$HOME/.local/share/mise/shims"; do
+    if [[ -d "$candidate" ]]; then
+      EXTRA_PATH="$EXTRA_PATH:$candidate"
+    fi
+  done
+fi
+
+export PATH="$EXTRA_PATH${PATH:+:$PATH}"
+
+# ---------------------------------------------------------------------------
+# Server Launch
+# ---------------------------------------------------------------------------
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SERVER_ENTRY="$PLUGIN_ROOT/dist/server.mjs"
+
+if [[ ! -f "$SERVER_ENTRY" ]]; then
+  echo "[personal-finance] Missing server bundle at $SERVER_ENTRY. Run 'npm run build' in $PLUGIN_ROOT." >&2
+  exit 1
+fi
+
+if [[ "${PERSONAL_FINANCE_NO_SUPERVISOR:-}" == "1" ]]; then
+  exec node "$SERVER_ENTRY" "$@"
+fi
+
+exec node "$PLUGIN_ROOT/bin/mcp-supervisor.mjs" "$SERVER_ENTRY" "$@"

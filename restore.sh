@@ -1,0 +1,320 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Personal Finance Plugin — Full Restore Script
+#
+# Restores a backup archive created by backup.sh:
+#   1. Verifies archive contents and SQLite integrity_check
+#   2. Creates a pre-restore safety backup of any existing finance.db
+#   3. Replaces finance.db (cleaning stale -wal/-shm files)
+#   4. Decrypts master.key.enc and restores it to macOS Keychain (default)
+#      or ${DATA_DIR}/.master.key (--keyfile)
+# =============================================================================
+set -euo pipefail
+umask 077
+
+# -----------------------------------------------------------------------------
+# Defaults & CLI Argument Parsing
+# -----------------------------------------------------------------------------
+DEFAULT_DATA_DIR="${PERSONAL_FINANCE_DATA_DIR:-$HOME/.gemini/antigravity/plugin_data/personal-finance}"
+DATA_DIR="$DEFAULT_DATA_DIR"
+ARCHIVE_PATH=""
+SKIP_KEY=0
+USE_KEYFILE=0
+PASSPHRASE_FILE=""
+ASSUME_YES=0
+FORCE_RUNNING=0
+
+KEYCHAIN_SERVICE="antigravity-personal-finance-plugin"
+KEYCHAIN_ACCOUNT="local-master-key"
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") <backup.tar.gz> [options]
+
+Options:
+  --data-dir <dir>         Target plugin data directory
+                           (default: $DEFAULT_DATA_DIR)
+  --skip-key               Restore finance.db only; do not modify Keychain or .master.key
+  --keyfile                Restore decrypted master key to \${DATA_DIR}/.master.key (0600)
+                           instead of macOS Keychain
+  --passphrase-file <path> Read OpenSSL decryption passphrase from file (non-interactive)
+  -y, --yes                Skip interactive confirmation prompt
+  --force                  Restore even if the personal-finance MCP server appears to be running
+  -h, --help               Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --data-dir)
+      DATA_DIR="${2:-}"
+      shift 2
+      ;;
+    --data-dir=*)
+      DATA_DIR="${1#--data-dir=}"
+      shift
+      ;;
+    --skip-key)
+      SKIP_KEY=1
+      shift
+      ;;
+    --keyfile)
+      USE_KEYFILE=1
+      shift
+      ;;
+    --passphrase-file)
+      PASSPHRASE_FILE="${2:-}"
+      shift 2
+      ;;
+    --passphrase-file=*)
+      PASSPHRASE_FILE="${1#--passphrase-file=}"
+      shift
+      ;;
+    -y|--yes)
+      ASSUME_YES=1
+      shift
+      ;;
+    --force)
+      FORCE_RUNNING=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    -*)
+      echo "Unknown option: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+    *)
+      if [[ -z "$ARCHIVE_PATH" ]]; then
+        ARCHIVE_PATH="$1"
+        shift
+      else
+        echo "Unexpected argument: $1" >&2
+        usage >&2
+        exit 1
+      fi
+      ;;
+  esac
+done
+
+if [[ -z "$ARCHIVE_PATH" ]]; then
+  echo "Error: Missing <backup.tar.gz> archive path." >&2
+  usage >&2
+  exit 1
+fi
+
+if [[ ! -f "$ARCHIVE_PATH" ]]; then
+  echo "Error: Backup archive not found: $ARCHIVE_PATH" >&2
+  exit 1
+fi
+
+if [[ -n "$PASSPHRASE_FILE" && ! -f "$PASSPHRASE_FILE" ]]; then
+  echo "Error: Passphrase file not found: $PASSPHRASE_FILE" >&2
+  exit 1
+fi
+
+# -----------------------------------------------------------------------------
+# Extract & Verify Archive
+# -----------------------------------------------------------------------------
+STAGE_DIR="$(mktemp -d)"
+trap 'rm -rf "$STAGE_DIR"' EXIT
+
+tar -xzf "$ARCHIVE_PATH" -C "$STAGE_DIR"
+
+# Passphrase for master.key.enc (from --passphrase-file, or asked once).
+PASS_ARG=""
+get_pass_arg() {
+  if [[ -n "$PASS_ARG" ]]; then return; fi
+  if [[ -n "$PASSPHRASE_FILE" ]]; then
+    PASS_ARG="file:$PASSPHRASE_FILE"
+    return
+  fi
+  local pass
+  read -r -s -p "Backup passphrase: " pass; echo
+  printf '%s' "$pass" > "$STAGE_DIR/.passphrase"
+  pass=""
+  PASS_ARG="file:$STAGE_DIR/.passphrase"
+}
+
+STAGED_DB="$STAGE_DIR/finance.db"
+if [[ ! -f "$STAGED_DB" ]]; then
+  echo "Error: Archive does not contain finance.db" >&2
+  exit 1
+fi
+
+if command -v sqlite3 >/dev/null 2>&1; then
+  INTEGRITY="$(sqlite3 "$STAGED_DB" "PRAGMA integrity_check;" | head -n 1)"
+  if [[ "$INTEGRITY" != "ok" ]]; then
+    echo "Error: Restored finance.db failed integrity_check: $INTEGRITY" >&2
+    exit 1
+  fi
+else
+  node -e "
+    const { DatabaseSync } = require('node:sqlite');
+    const check = new DatabaseSync(process.argv[1], { readOnly: true });
+    const row = check.prepare('PRAGMA integrity_check').get();
+    if (!row || row.integrity_check !== 'ok') {
+      throw new Error('SQLite integrity check failed');
+    }
+  " "$STAGED_DB"
+fi
+
+# -----------------------------------------------------------------------------
+# Decrypt Master Key First (so a wrong passphrase aborts before anything changes)
+# -----------------------------------------------------------------------------
+KEY_HEX=""
+ENC_KEY_FILE="$STAGE_DIR/master.key.enc"
+if [[ "$SKIP_KEY" -eq 0 && -f "$ENC_KEY_FILE" ]]; then
+  echo "Decrypting master key..."
+  get_pass_arg
+  KEY_HEX="$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "$PASS_ARG" -in "$ENC_KEY_FILE" 2>/dev/null | tr -d '[:space:]')" || {
+    echo "Error: Could not decrypt master key (wrong passphrase?). Nothing was changed." >&2
+    exit 1
+  }
+  if [[ ! "$KEY_HEX" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "Error: Decrypted master key is invalid (expected 64 hex chars). Nothing was changed." >&2
+    exit 1
+  fi
+fi
+
+if [[ "$SKIP_KEY" -eq 0 && ! -f "$ENC_KEY_FILE" ]]; then
+  echo "Warning: This backup has no master key (it was made with --no-key). Its SimpleFIN connection tokens can only be read with the key that was in use when it was made. If this machine's key is different, you will have to reconnect SimpleFIN after the restore." >&2
+fi
+
+# -----------------------------------------------------------------------------
+# Confirmation Prompt
+# -----------------------------------------------------------------------------
+echo "Target data directory: $DATA_DIR"
+if [[ -f "$STAGE_DIR/manifest.json" ]]; then
+  echo "Backup manifest:"
+  cat "$STAGE_DIR/manifest.json"
+fi
+
+if [[ "$ASSUME_YES" -ne 1 ]]; then
+  read -r -p "Proceed with restore? Existing finance.db will be backed up first. [y/N] " REPLY
+  if [[ ! "$REPLY" =~ ^[Yy]$ ]]; then
+    echo "Restore cancelled."
+    exit 0
+  fi
+fi
+
+# -----------------------------------------------------------------------------
+# Pre-Restore Safety Backup & Database Install
+# -----------------------------------------------------------------------------
+# Is the server running? Prefer "does any process have this finance.db open" (lsof), which
+# cannot match this script's own command line; fall back to a pgrep that skips shells/tools.
+server_running() {
+  if command -v lsof >/dev/null 2>&1; then
+    [[ -f "$DATA_DIR/finance.db" ]] && lsof -t "$DATA_DIR/finance.db" >/dev/null 2>&1
+    return
+  fi
+  command -v pgrep >/dev/null 2>&1 || return 1
+  local pid args
+  for pid in $(pgrep -f "dist/server\.mjs" 2>/dev/null); do
+    [[ "$pid" == "$$" || "$pid" == "$PPID" ]] && continue
+    args="$(ps -o args= -p "$pid" 2>/dev/null || true)"
+    case "$args" in
+      *node*dist/server.mjs*) [[ "$args" =~ ^(/[^ ]*/)?(ba|z|da|k)?sh[[:space:]] ]] || return 0 ;;
+    esac
+  done
+  return 1
+}
+
+if server_running; then
+  echo "Warning: the personal-finance MCP server appears to be running. Stop it (MCP Servers settings) and re-run the restore; replacing the database underneath it can corrupt data." >&2
+  if [[ "$ASSUME_YES" -eq 1 && "$FORCE_RUNNING" -ne 1 ]]; then
+    echo "Aborting: refusing to restore non-interactively while the server is running. Stop it, or re-run with --force." >&2
+    exit 1
+  elif [[ "$FORCE_RUNNING" -ne 1 ]]; then
+    read -r -p "Continue anyway? [y/N] " REPLY2
+    if [[ ! "$REPLY2" =~ ^[Yy]$ ]]; then
+      echo "Restore cancelled."
+      exit 1
+    fi
+  fi
+fi
+
+mkdir -p "$DATA_DIR"
+chmod 700 "$DATA_DIR" 2>/dev/null || true
+
+TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
+TARGET_DB="$DATA_DIR/finance.db"
+
+if [[ -f "$TARGET_DB" ]]; then
+  SAFETY_BAK="$DATA_DIR/finance.db.pre-restore-${TIMESTAMP}.bak"
+  if command -v sqlite3 >/dev/null 2>&1; then
+    sqlite3 "$TARGET_DB" ".backup '$SAFETY_BAK'"
+  else
+    node -e '
+      const { DatabaseSync } = require("node:sqlite");
+      const db = new DatabaseSync(process.argv[1], { readOnly: true });
+      db.prepare("VACUUM INTO ?").run(process.argv[2]);
+      db.close();
+    ' "$TARGET_DB" "$SAFETY_BAK"
+  fi
+  chmod 600 "$SAFETY_BAK"
+  echo "Saved pre-restore safety backup: $SAFETY_BAK"
+fi
+
+rm -f "$DATA_DIR/finance.db-wal" "$DATA_DIR/finance.db-shm"
+cp "$STAGED_DB" "$TARGET_DB"
+chmod 600 "$TARGET_DB"
+echo "Restored database: $TARGET_DB"
+
+# -----------------------------------------------------------------------------
+# Master Key Restore (key was already decrypted above, before the DB was replaced)
+# -----------------------------------------------------------------------------
+if [[ -n "$KEY_HEX" ]]; then
+  KEYFILE_PATH="$DATA_DIR/.master.key"
+  if [[ "$USE_KEYFILE" -eq 1 || "$(uname -s)" != "Darwin" ]] || ! command -v security >/dev/null 2>&1; then
+    if [[ -f "$KEYFILE_PATH" ]]; then
+      # Keyfile mode has no Keychain to stash into; keep the old key beside the new one, 0600.
+      cp -p "$KEYFILE_PATH" "${KEYFILE_PATH}.pre-restore-${TIMESTAMP}.bak"
+      chmod 600 "${KEYFILE_PATH}.pre-restore-${TIMESTAMP}.bak"
+    fi
+    printf '%s' "$KEY_HEX" > "$KEYFILE_PATH"
+    chmod 600 "$KEYFILE_PATH"
+    echo "Restored master key to keyfile: $KEYFILE_PATH"
+  else
+    # Keep the previous key(s) so the pre-restore safety backup of finance.db can still decrypt
+    # its SimpleFIN tokens. They go into the Keychain under a dated account name, never into a
+    # plaintext file next to the database.
+    stash_key_in_keychain() {
+      local account="$1" key="$2"
+      security add-generic-password -U -s "$KEYCHAIN_SERVICE" -a "$account" -w "$key"
+      echo "Saved previous master key in Keychain: service $KEYCHAIN_SERVICE, account $account"
+      echo "  (read it with: security find-generic-password -s $KEYCHAIN_SERVICE -a $account -w)"
+    }
+    OLD_KEY="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ -n "$OLD_KEY" && "$OLD_KEY" != "$KEY_HEX" ]]; then
+      stash_key_in_keychain "${KEYCHAIN_ACCOUNT}-pre-restore-${TIMESTAMP}" "$OLD_KEY"
+    fi
+    OLD_KEY=""
+    security add-generic-password -U -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w "$KEY_HEX"
+    if [[ -f "$KEYFILE_PATH" ]]; then
+      # The keyfile takes precedence over Keychain at startup, so it must go; stash its key
+      # in Keychain (not a plaintext .bak) in case the safety backup was encrypted with it.
+      OLD_FILE_KEY="$(tr -d '[:space:]' < "$KEYFILE_PATH")"
+      if [[ -n "$OLD_FILE_KEY" && "$OLD_FILE_KEY" != "$KEY_HEX" ]]; then
+        stash_key_in_keychain "${KEYCHAIN_ACCOUNT}-pre-restore-${TIMESTAMP}-keyfile" "$OLD_FILE_KEY"
+      fi
+      OLD_FILE_KEY=""
+      rm -f "$KEYFILE_PATH"
+    fi
+    echo "Restored master key to macOS Keychain ($KEYCHAIN_SERVICE)."
+  fi
+elif [[ "$SKIP_KEY" -eq 0 ]]; then
+  echo "Note: Archive does not contain master.key.enc; existing key left unchanged."
+fi
+
+cat <<EOF
+
+Restore complete!
+Next steps:
+  1. Restart the 'personal-finance' MCP server in Antigravity (or restart Antigravity).
+  2. On a brand-new machine, ensure the plugin repo is cloned and built:
+     npm install && npm run build
+EOF

@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { promisify } from 'node:util';
+
+import { probeProcess } from '../bin/restart-mcp.mjs';
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * Spawns `bin/mcp-supervisor.mjs` wrapping a lightweight dummy stdio MCP server
+ * that reads a version string from a temp file on startup, then verifies:
+ * 1. Initial `initialize` + `tools/call` returns v1.
+ * 2. Running `bin/restart-mcp.mjs` reloads the child over the same stdio pipe,
+ *    emits `notifications/tools/list_changed` & `notifications/resources/list_changed`,
+ *    and subsequent `tools/call` returns v2.
+ * 3. Requests sent while `SIGUSR2` is in flight are buffered and answered by the new child.
+ */
+test('mcp-supervisor restarts child on restart-mcp and buffers in-flight requests', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-supervisor-test-'));
+  const supervisorDir = path.join(tmpDir, 'reg');
+  const versionFile = path.join(tmpDir, 'version.txt');
+  const dummyServer = path.join(tmpDir, 'dummy-server.mjs');
+
+  t.after(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  fs.writeFileSync(versionFile, 'v1', 'utf8');
+  fs.writeFileSync(
+    dummyServer,
+    `
+import fs from 'node:fs';
+const version = fs.readFileSync(${JSON.stringify(versionFile)}, 'utf8').trim();
+let buf = '';
+process.stdin.on('data', (chunk) => {
+  buf += chunk.toString('utf8');
+  let idx = buf.indexOf('\\n');
+  while (idx !== -1) {
+    const line = buf.slice(0, idx).trim();
+    buf = buf.slice(idx + 1);
+    if (line) {
+      const msg = JSON.parse(line);
+      if (msg.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: {} } }) + '\\n');
+      } else if (msg.method === 'tools/call') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { version, pid: process.pid } }) + '\\n');
+      }
+    }
+    idx = buf.indexOf('\\n');
+  }
+});
+`,
+    'utf8',
+  );
+
+  const supervisor = spawn(
+    process.execPath,
+    [path.resolve('bin/mcp-supervisor.mjs'), dummyServer],
+    {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, PERSONAL_FINANCE_SUPERVISOR_DIR: supervisorDir },
+    },
+  );
+
+  t.after(() => {
+    supervisor.kill('SIGTERM');
+  });
+
+  const messages = [];
+  let outBuf = '';
+  supervisor.stdout.on('data', (chunk) => {
+    outBuf += chunk.toString('utf8');
+    let idx = outBuf.indexOf('\n');
+    while (idx !== -1) {
+      const line = outBuf.slice(0, idx).trim();
+      outBuf = outBuf.slice(idx + 1);
+      if (line) messages.push(JSON.parse(line));
+      idx = outBuf.indexOf('\n');
+    }
+  });
+
+  const waitForMessage = async (predicate, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = messages.find(predicate);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error(`Timed out waiting for message. Received: ${JSON.stringify(messages)}`);
+  };
+
+  // 1. Initialize handshake + initial tools/call -> v1
+  supervisor.stdin.write(
+    `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`,
+  );
+  const initResp = await waitForMessage((m) => m.id === 1);
+  assert.equal(initResp.result.protocolVersion, '2024-11-05');
+
+  supervisor.stdin.write(
+    `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`,
+  );
+  supervisor.stdin.write(
+    `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ping' } })}\n`,
+  );
+  const call1 = await waitForMessage((m) => m.id === 2);
+  assert.equal(call1.result.version, 'v1');
+
+  // 2. Bump version to v2 and restart via bin/restart-mcp.mjs
+  fs.writeFileSync(versionFile, 'v2', 'utf8');
+  const { stdout } = await execFileAsync(process.execPath, [path.resolve('bin/restart-mcp.mjs')], {
+    env: { ...process.env, PERSONAL_FINANCE_SUPERVISOR_DIR: supervisorDir },
+  });
+  assert.match(stdout, /Restarted supervisor pid=\d+ .*reloads=1/);
+
+  // Verify list_changed notifications were emitted
+  await waitForMessage((m) => m.method === 'notifications/tools/list_changed');
+  await waitForMessage((m) => m.method === 'notifications/resources/list_changed');
+
+  // 3. Subsequent tools/call -> v2 with new child PID
+  supervisor.stdin.write(
+    `${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'ping' } })}\n`,
+  );
+  const call2 = await waitForMessage((m) => m.id === 3);
+  assert.equal(call2.result.version, 'v2');
+  assert.notEqual(call2.result.pid, call1.result.pid);
+
+  // 4. Send SIGUSR2 and send a tools/call while restarting -> buffered and answered by v3
+  fs.writeFileSync(versionFile, 'v3', 'utf8');
+  supervisor.kill('SIGUSR2');
+  await new Promise((r) => setTimeout(r, 15));
+  supervisor.stdin.write(
+    `${JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ping' } })}\n`,
+  );
+  const call3 = await waitForMessage((m) => m.id === 4);
+  assert.equal(call3.result.version, 'v3');
+});
+
+test('probeProcess distinguishes alive, eperm, and dead processes', () => {
+  assert.equal(probeProcess(123, () => true), 'alive');
+  assert.equal(
+    probeProcess(123, () => {
+      const err = new Error('Operation not permitted');
+      err.code = 'EPERM';
+      throw err;
+    }),
+    'eperm',
+  );
+  assert.equal(
+    probeProcess(123, () => {
+      const err = new Error('No such process');
+      err.code = 'ESRCH';
+      throw err;
+    }),
+    'dead',
+  );
+});
+
+test('restart-mcp preserves registry file and exits non-zero on EPERM', async (t) => {
+  if (probeProcess(1) !== 'eperm') {
+    t.skip('Requires non-root environment where signaling PID 1 returns EPERM');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-restart-eperm-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const regFile = path.join(tmpDir, '1.json');
+  const payload = JSON.stringify({ pid: 1, childPid: 2, reloads: 0 });
+  fs.writeFileSync(regFile, payload, 'utf8');
+
+  await assert.rejects(
+    () =>
+      execFileAsync(process.execPath, [path.resolve('bin/restart-mcp.mjs')], {
+        env: { ...process.env, PERSONAL_FINANCE_SUPERVISOR_DIR: tmpDir },
+      }),
+    (err) => {
+      assert.equal(err.code, 1);
+      assert.match(err.stderr, /EPERM/);
+      assert.match(err.stderr, /preserved/);
+      return true;
+    },
+  );
+
+  assert.equal(fs.existsSync(regFile), true);
+  assert.equal(fs.readFileSync(regFile, 'utf8'), payload);
+});

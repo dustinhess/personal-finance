@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "personal-finance": {
+      "command": "bash",
+      "args": [
+        "${PLUGIN_ROOT}/bin/personal-finance-server",
+        "--data-dir=${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

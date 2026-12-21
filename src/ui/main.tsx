@@ -1,0 +1,16 @@
+/**
+ * React entry point for the Personal Finance MCP App.
+ */
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { AppView } from './App.js';
+import './styles.css';
+
+const rootEl = document.getElementById('root');
+if (rootEl) {
+  createRoot(rootEl).render(
+    <React.StrictMode>
+      <AppView />
+    </React.StrictMode>,
+  );
+}

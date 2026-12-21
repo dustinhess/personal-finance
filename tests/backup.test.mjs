@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, readFileSync, writeFileSync, readdirSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { createStore, load } from './load.mjs';
+
+test('backup restores WAL data and key, rejects incorrect passphrases and saves the previous database', async t => {
+  const store = await createStore(t);
+  const { FinanceStore } = await load('src/server/store.ts');
+  const dir = store.dataDir;
+  const dest = join(dir, 'restored');
+  const archive = join(dir, 'archive.tar.gz');
+  const pass = join(dir, 'pass');
+  const opts = {stdio: 'pipe', env: {...process.env, HOME: dir}};
+  store.setSetting('test', 'from WAL');
+  writeFileSync(pass, 'temporary test secret');
+  execFileSync('bash', ['backup.sh', '--data-dir', dir, '--out', archive, '--passphrase-file', pass], opts);
+  mkdirSync(dest);
+  const key = join(dest, '.master.key');
+  writeFileSync(key, 'a'.repeat(64));
+  const previous = new FinanceStore(dest);
+  previous.setSetting('test', 'older');
+  previous.db.close();
+  const restore = () => execFileSync('bash', ['restore.sh', archive, '--data-dir', dest,
+    '--yes', '--keyfile', '--passphrase-file', pass], opts);
+  const original = readFileSync(join(dest, 'finance.db'));
+  writeFileSync(pass, 'wrong');
+  assert.throws(restore, /decrypt|passphrase/i);
+  assert.deepEqual(readFileSync(join(dest, 'finance.db')), original);
+  assert.equal(readFileSync(key, 'utf8'), 'a'.repeat(64));
+  writeFileSync(pass, 'temporary test secret');
+  restore();
+  assert.deepEqual(readFileSync(key), readFileSync(join(dir, '.master.key')));
+  const safety = readdirSync(dest).find(name => name.startsWith('finance.db.pre-restore-'));
+  assert.ok(safety);
+  const restored = new FinanceStore(dest);
+  try {
+    assert.equal(restored.getSetting('test'), 'from WAL');
+  } finally {
+    restored.db.close();
+  }
+});
+
+test('restore without sqlite3 captures uncheckpointed writes in its safety backup', async t => {
+  const store = await createStore(t);
+  const dir = store.dataDir;
+  const archive = join(dir, 'archive.tar.gz');
+  const dest = join(dir, 'restored');
+  mkdirSync(dest);
+  store.setSetting('test', 'archived value');
+  execFileSync('bash', ['backup.sh', '--data-dir', dir, '--out', archive, '--no-key']);
+
+  store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  store.setSetting('test', 'newer value only in WAL');
+  for (const file of ['finance.db', 'finance.db-wal']) {
+    copyFileSync(join(dir, file), join(dest, file));
+  }
+  const shellSetup = join(dir, 'restore-env.sh');
+  writeFileSync(shellSetup, `command() {
+  if [[ "$1" == "-v" && "$2" == sqlite3 ]]; then return 1; fi
+  builtin command "$@"
+}
+`);
+  execFileSync('bash', ['restore.sh', archive, '--data-dir', dest, '--yes', '--skip-key'], {
+    env: { ...process.env, BASH_ENV: shellSetup },
+  });
+  const safety = readdirSync(dest).find(name => name.startsWith('finance.db.pre-restore-'));
+  assert.ok(safety);
+  const saved = new DatabaseSync(join(dest, safety), { readOnly: true });
+  try {
+    assert.equal(saved.prepare("SELECT value FROM settings WHERE key = 'test'").get().value, 'newer value only in WAL');
+  } finally {
+    saved.close();
+  }
+});

@@ -1,0 +1,258 @@
+// Run after building with Playwright and Chrome available.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import {createStore} from './load.mjs';
+const {chromium} = createRequire(import.meta.url)('playwright');
+
+test('accounts and investments in the bundled dashboard', async t => {
+  const store = await createStore(t);
+  const add = (name,type,subtype) => store.upsertManualAccount({
+    name, type, subtype, institutionName:'Test', currentBalance:100, creditLimit:type==='credit'?1000:null,
+  });
+  const checking = add('Bank','depository','checking');
+  const card = add('Card','credit','credit card');
+  const broker = add('Broker','investment','brokerage');
+  const dashboard = store.getDashboardPayload({periodDays:30});
+  const synced = {
+    ...checking,
+    accountId: 'synced-checking-1',
+    name: 'Synced Checking',
+    provider: 'simplefin',
+    currentBalance: 2500.5,
+  };
+  dashboard.accounts = [...dashboard.accounts, synced];
+  dashboard.allAccounts = dashboard.accounts;
+  dashboard.simplefin.connected=true;
+  dashboard.simplefin.lastSyncedAt=new Date().toISOString();
+  const holding = store.getHoldings('demo')[0];
+  dashboard.holdings = [1,0,-1].map(n => ({...holding,accountId:broker.accountId,
+    holdingId:String(n),symbol:n===1?'POS':n===0?'ZERO':'SHORT',shares:n,marketValue:n*100}));
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  page.setDefaultTimeout(3000);
+  await page.route('**/*',route=>route.abort());
+  const errors=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  await page.evaluate(({html,dashboard,cardId})=>{
+    window.calls=[];
+    window.waiting={};
+    window.addEventListener('message',event=>{
+      const {method,id,params}=event.data;
+      if(id===undefined)return;
+      const result={content:[],structuredContent:{}};
+      const name=params?.name;
+      const send=()=>event.source.postMessage({jsonrpc:'2.0',id,result},'*');
+      const fail=()=>{result.isError=true;result.content.push({type:'text',text:'Fixture error'})};
+      if(name)window.calls.push(params);
+      if(method==='ui/initialize'){
+        Object.assign(result,{protocolVersion:params.protocolVersion,hostInfo:{name:'test',version:'1'},
+          hostCapabilities:{},hostContext:{theme:'light'}});
+      } else if(name==='app_get_dashboard')result.structuredContent=dashboard;
+      else if(name==='app_override_account_type')fail();
+      else if(name==='app_update_manual_balance'){
+        const {accountId,balance}=params.arguments;
+        dashboard.accounts=dashboard.accounts.map(a=>a.accountId===accountId?{...a,currentBalance:balance}:a);
+        dashboard.allAccounts=dashboard.accounts;
+        result.structuredContent={dashboard};
+      } else if(name==='app_sync_simplefin'){
+        dashboard.accounts=dashboard.accounts.filter(a=>a.accountId!==cardId);
+        dashboard.allAccounts=dashboard.accounts;
+        dashboard.asOf=new Date().toISOString();
+        result.structuredContent={dashboard,results:[]};
+      } else if(name==='app_investment_history'){
+        const {period}=params.arguments;
+        result.structuredContent={performance:{period,periodLabel:'Sample '+period,accountId:null,points:[],holdingReturns:[]}};
+        if(period==='30d'){window.waiting.history=send;return}
+        if(period==='60d')fail();
+      } else if(name==='app_investment_savings'){
+        const {window:range}=params.arguments;
+        result.structuredContent={investmentSavings:{...dashboard.investmentSavings,window:range,
+          contributionCount:1,totalContributions:4321}};
+        if(range==='ytd' && !window.released){window.waiting.savings=send;return}
+        if(range==='ytd')fail();
+      }
+      send();
+    });
+    const iframe=document.createElement('iframe');
+    iframe.width=1200;iframe.height=900;iframe.srcdoc=html;document.body.append(iframe);
+  },{html:readFileSync('dist/app.html','utf8'),dashboard,cardId:card.accountId});
+  const f=page.frameLocator('iframe');
+  const button=(name,root=f)=>root.getByRole('button',{name,exact:true}).first();
+  const section=name=>f.locator('.pf-card').filter({has:f.locator('h3').filter({hasText:name})}).first();
+  const settle=()=>f.locator('body').evaluate(el=>new Promise(resolve=>el.ownerDocument.defaultView.requestAnimationFrame(
+    ()=>el.ownerDocument.defaultView.requestAnimationFrame(()=>resolve(true)))));
+  await button('Manage Accounts').click();
+  await button('Show',section('Optional Fallback')).click();
+  await t.test('failed credit limit changes restore the saved amount',async()=>{
+    const limit=f.getByPlaceholder('e.g. 15000');
+    await limit.fill('2800');
+    await limit.press('Enter');
+    await f.getByText('Fixture error').first().waitFor();
+    assert.equal(await limit.inputValue(),'1000');
+  });
+  await t.test('balance column shows read-only synced balances and editable manual balances with Save',async()=>{
+    assert.ok(await f.getByRole('columnheader',{name:/^Balance/}).isVisible());
+    assert.equal(await f.getByRole('columnheader',{name:/Balance Update/}).count(),0);
+    assert.ok(await f.getByRole('columnheader',{name:/Source/}).isVisible());
+    assert.ok(await f.getByRole('cell',{name:'Manual',exact:true}).first().isVisible());
+    const syncedRow=f.locator('tbody tr').filter({hasText:'Synced Checking'}).first();
+    const syncedBalCell=syncedRow.locator('td').nth(7);
+    assert.ok(await syncedBalCell.getByText('$2,500.50').isVisible());
+    assert.equal(await syncedBalCell.getByText('Synced').count(),0);
+    assert.ok(await syncedBalCell.getByLabel('Read-only synced balance').isVisible());
+    assert.equal(await syncedBalCell.locator('input').count(),0);
+    assert.equal(await syncedBalCell.getByRole('button',{name:'Save'}).count(),0);
+
+    const names=async()=>f.locator('button[title^="Click to sort"]').first().evaluate(b=>{
+      const tbl=b.closest('table');return [...tbl.querySelectorAll('tbody tr td:nth-child(2) div:first-child')].map(d=>d.textContent.trim().replace(/•+\d*/,'').trim());});
+    await f.locator('th button').filter({hasText:/^Account/}).click();
+    const asc=await names();
+    assert.deepEqual(asc,[...asc].sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase())));
+    await f.locator('th button').filter({hasText:/^Account/}).click();
+    const desc=await names();
+    assert.deepEqual(desc,[...asc].reverse());
+    await f.locator('th button').filter({hasText:/^Account/}).click();
+
+    const bankRow=f.locator('tbody tr').filter({hasText:'Bank'}).first();
+    const quick=f.getByLabel('Balance for Bank');
+    assert.equal(await quick.inputValue(),'$100.00');
+    assert.equal(await bankRow.getByRole('button',{name:'Save'}).count(),0);
+
+    await quick.fill('not money');
+    const saveBtn=bankRow.getByRole('button',{name:'Save'});
+    assert.ok(await saveBtn.isVisible());
+    await saveBtn.click();
+    await settle();
+    assert.equal(await page.evaluate(()=>window.calls.some(c=>c.name==='app_update_manual_balance')),false);
+
+    await quick.press('Escape');
+    assert.equal(await quick.inputValue(),'$100.00');
+    assert.equal(await bankRow.getByRole('button',{name:'Save'}).count(),0);
+
+    await quick.fill('$1,500.25');
+    assert.ok(await saveBtn.isVisible());
+    await saveBtn.click();
+    await page.waitForFunction(id=>window.calls.some(c=>c.name==='app_update_manual_balance'
+      && c.arguments.accountId===id && c.arguments.balance===1500.25),checking.accountId);
+    assert.equal(await quick.inputValue(),'$1,500.25');
+    assert.equal(await bankRow.getByRole('button',{name:'Save'}).count(),0);
+  });
+  await t.test('malformed balances never create a manual account',async()=>{
+    await f.getByPlaceholder('e.g., Bank of America',{exact:true}).fill('Test Bank');
+    await f.getByPlaceholder('e.g., Primary Checking').fill('My checking');
+    const balance=f.getByPlaceholder('2500.00');
+    await balance.fill('12,34');
+    await button('Add Account').click();
+    await settle();
+    assert.equal(await page.evaluate(()=>window.calls.some(c=>c.name==='app_upsert_manual_account')),false);
+    await balance.fill('$1,234.56');
+    await button('Add Account').click();
+    await page.waitForFunction(()=>window.calls.some(c=>c.name==='app_upsert_manual_account' && c.arguments.currentBalance===1234.56));
+  });
+  await t.test('a missing statement destination never redirects to another account',async()=>{
+    const target=section('Optional Fallback').locator('select').last();
+    await target.selectOption(card.accountId);
+    await f.getByPlaceholder('Or paste CSV / OFX rows...').fill('Date,Description,Amount\n2025-01-01,Shop,-10');
+    await button('Sync').click();
+    await f.getByText('Refreshed SimpleFIN dashboard.').waitFor();
+    await settle();
+    assert.ok(await button('Sync').isEnabled());
+    assert.equal(await f.getByPlaceholder('Or paste CSV / OFX rows...').inputValue(),'Date,Description,Amount\n2025-01-01,Shop,-10');
+    assert.equal(await target.inputValue(),'');
+    assert.ok(await button('Preview Statement').isDisabled());
+    await target.selectOption(checking.accountId);
+    assert.ok(await button('Preview Statement').isEnabled());
+  });
+  await f.locator('.pf-tab').filter({hasText:'Investments'}).click();
+  const history=section('Investment Performance');
+  const savings=section('Monthly Saving Summary');
+  const returns=period=>f.getByText('Sample '+period+' Return',{exact:true});
+  await returns('90d').waitFor();
+  await t.test('hide zero keeps short positions visible',async()=>{
+    assert.ok(await f.getByText('SHORT',{exact:true}).isVisible());
+    assert.equal(await f.getByText('ZERO',{exact:true}).isVisible(),false);
+  });
+  await t.test('cached performance supersedes a slower pending period',async()=>{
+    await button('30D',history).click();
+    await page.waitForFunction(()=>window.waiting.history!==undefined);
+    await button('90D',history).click();
+    await settle();
+    await page.evaluate(()=>window.waiting.history());
+    await settle();
+    assert.ok(await returns('90d').isVisible());
+    assert.doesNotMatch(await history.innerText(),/Loading/);
+  });
+  await t.test('history errors clear stale period returns',async()=>{
+    await button('60D',history).click();
+    await settle();
+    assert.ok(await history.getByRole('alert').isVisible());
+    assert.equal(await f.getByText(/Sample .* Return/).count(),0);
+  });
+  await button('12M',savings).click();
+  await savings.getByText('$4,321.00',{exact:true}).first().waitFor();
+  await t.test('returning to cached savings stops the pending spinner',async()=>{
+    await button('YTD',savings).click();
+    await page.waitForFunction(()=>window.waiting.savings!==undefined);
+    await button('12M',savings).click();
+    await settle();
+    await page.evaluate(()=>{window.released=true;window.waiting.savings()});
+    await settle();
+    assert.doesNotMatch(await savings.innerText(),/Loading/);
+  });
+  await t.test('savings errors do not present another window as current',async()=>{
+    await button('YTD',savings).click();
+    await settle();
+    assert.ok(await savings.getByRole('alert').isVisible());
+    assert.doesNotMatch(await savings.innerText(),/4,321/);
+  });
+  await t.test('account categories table has no desktop horizontal overflow and keeps headers sticky',async()=>{
+    await page.setViewportSize({width:1280,height:800});
+    await f.getByRole('button',{name:/Manage Accounts|Connect SimpleFIN/}).click();
+    const wrap=f.locator('.pf-table-wrap-sticky').first();
+    await wrap.waitFor();
+    const check=await wrap.evaluate(el=>{
+      const th=el.querySelector('thead th');
+      if(!th) return null;
+      const style=getComputedStyle(th);
+      const wrapTop=el.getBoundingClientRect().top;
+      const thTopBefore=th.getBoundingClientRect().top;
+      const horizOverflow=el.scrollWidth-el.clientWidth;
+      // Verify sticky positioning even when the fixture has fewer rows than max-height.
+      const prevMax=el.style.maxHeight;
+      el.style.maxHeight='60px';
+      el.scrollTop=120;
+      const thTopAfter=th.getBoundingClientRect().top;
+      el.style.maxHeight=prevMax;
+      return {position:style.position,top:style.top,wrapTop,thTopBefore,thTopAfter,horizOverflow,bg:style.backgroundColor};
+    });
+    assert.ok(check,'expected sticky header cell');
+    assert.equal(check.position,'sticky');
+    assert.equal(check.top,'0px');
+    assert.notEqual(check.bg,'rgba(0, 0, 0, 0)');
+    assert.ok(check.horizOverflow<=1,`expected no horizontal overflow on desktop (overflow=${check.horizOverflow}px)`);
+    assert.ok(Math.abs(check.thTopAfter-check.wrapTop)<=2,`expected header pinned to top after scroll (got ${check.thTopAfter} vs ${check.wrapTop})`);
+  });
+  await t.test('account categories stacks into cards with no horizontal overflow on mobile',async()=>{
+    await page.setViewportSize({width:390,height:844});
+    await page.evaluate(()=>{const iframe=document.querySelector('iframe');iframe.width='390';iframe.style.width='390px';iframe.height='844';});
+    const wrap=f.locator('.pf-table-wrap-sticky').first();
+    await wrap.waitFor();
+    await settle();
+    const mobile=await wrap.evaluate(el=>{
+      const thead=el.querySelector('thead');
+      const doc=el.ownerDocument.documentElement;
+      return {
+        theadDisplay:thead?getComputedStyle(thead).display:null,
+        wrapOverflow:el.scrollWidth-el.clientWidth,
+        docOverflow:doc.scrollWidth-doc.clientWidth,
+      };
+    });
+    assert.equal(mobile.theadDisplay,'none','expected table header hidden in mobile card layout');
+    assert.ok(mobile.wrapOverflow<=1,`expected no table horizontal overflow on mobile (overflow=${mobile.wrapOverflow}px)`);
+    assert.ok(mobile.docOverflow<=1,`expected no page horizontal overflow on mobile (overflow=${mobile.docOverflow}px)`);
+  });
+  assert.deepEqual(errors,[]);
+});
