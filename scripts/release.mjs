@@ -111,7 +111,7 @@ function usageText() {
     'Options:',
     '  -n, --dry-run       Show next version, files, and commands without modifying anything',
     '  --date YYYY.MM.DD   Override local date prefix',
-    '  --skip-tests        Run `npm run build` instead of `npm test`',
+    '  --skip-tests        Build and run only the MCP startup and reload check',
     '  --no-push           Commit and tag locally without pushing or creating a GitHub release',
     '  --no-github         Push commit and tag without creating a GitHub release',
     '  --title <text>      Custom GitHub release title (defaults to version)',
@@ -219,6 +219,7 @@ export function runRelease(argv = process.argv.slice(2), { rootDir = process.cwd
     }
     console.log('Commands that would run:');
     console.log(`  - ${opts.skipTests ? 'npm run build' : 'npm test'}`);
+    if (opts.skipTests) console.log('  - node --test tests/mcp-startup.test.mjs');
     console.log('  - git add -- package.json plugin.json src/version.ts [package-lock.json] dist/app.html dist/server.mjs');
     console.log(`  - git commit -m "Release ${nextVersion}"`);
     console.log(`  - git tag -a ${nextVersion} -m "Release ${nextVersion}"`);
@@ -255,6 +256,9 @@ export function runRelease(argv = process.argv.slice(2), { rootDir = process.cwd
   try {
     updatedFiles = updateVersionFiles(rootDir, nextVersion);
     run('npm', ['run', opts.skipTests ? 'build' : 'test'], rootDir);
+    if (opts.skipTests) {
+      run(process.execPath, ['--test', 'tests/mcp-startup.test.mjs'], rootDir);
+    }
   } catch (err) {
     // The tree was clean before the version bump. An untracked build output must not
     // cause Git to reject the entire restore, and the version bump itself may fail.

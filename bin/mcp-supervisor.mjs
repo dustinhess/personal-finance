@@ -9,7 +9,7 @@
  * updated tools and resources.
  */
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -161,8 +161,23 @@ function stopChild(targetChild) {
   });
 }
 
-function spawnChild({ isReload = false } = {}) {
-  const nextChild = spawn(process.execPath, [serverEntry, ...serverArgs], {
+function resolveReloadExecutable() {
+  try {
+    fs.accessSync(process.execPath, fs.constants.X_OK);
+    return process.execPath;
+  } catch {
+    // A package-manager upgrade can remove the running process's versioned Node path.
+    // Check the replacement from the launcher's PATH before stopping the current child.
+    return execFileSync('node', ['-e', "require('node:sqlite'); process.stdout.write(process.execPath);"], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 2000,
+    });
+  }
+}
+
+function spawnChild({ executable = process.execPath, isReload = false } = {}) {
+  const nextChild = spawn(executable, [serverEntry, ...serverArgs], {
     stdio: ['pipe', 'pipe', 'inherit'],
     env: process.env,
   });
@@ -232,11 +247,18 @@ async function performRestart() {
   }
   restarting = true;
   try {
+    let executable;
+    try {
+      executable = resolveReloadExecutable();
+    } catch (err) {
+      console.error('[mcp-supervisor] Could not find a usable Node executable for reload:', err.message);
+      return;
+    }
     const previousChild = child;
     await stopChild(previousChild);
     if (shuttingDown) return;
 
-    spawnChild({ isReload: true });
+    spawnChild({ executable, isReload: true });
 
     while (pendingClientLines.length > 0) {
       const line = pendingClientLines.shift();

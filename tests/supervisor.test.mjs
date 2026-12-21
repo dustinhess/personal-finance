@@ -18,12 +18,22 @@ const execFileAsync = promisify(execFile);
  *    emits `notifications/tools/list_changed` & `notifications/resources/list_changed`,
  *    and subsequent `tools/call` returns v2.
  * 3. Requests sent while `SIGUSR2` is in flight are buffered and answered by the new child.
+ * 4. Reload survives removal of the original Node binary's path after an upgrade.
  */
 test('mcp-supervisor restarts child on restart-mcp and buffers in-flight requests', async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-supervisor-test-'));
   const supervisorDir = path.join(tmpDir, 'reg');
   const versionFile = path.join(tmpDir, 'version.txt');
   const dummyServer = path.join(tmpDir, 'dummy-server.mjs');
+  const initialNodePath = path.join(tmpDir, 'original-node');
+  const replacementNodeDir = path.join(tmpDir, 'bin');
+  const replacementNodePath = path.join(replacementNodeDir, 'node');
+  const simulatedExecPath = path.join(tmpDir, 'exec-path.mjs');
+  fs.symlinkSync(process.execPath, initialNodePath);
+  fs.mkdirSync(replacementNodeDir);
+  fs.symlinkSync(process.execPath, replacementNodePath);
+  // Model a long-running process whose versioned executable path can disappear.
+  fs.writeFileSync(simulatedExecPath, `process.execPath = ${JSON.stringify(initialNodePath)};`);
 
   t.after(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -59,10 +69,10 @@ process.stdin.on('data', (chunk) => {
 
   const supervisor = spawn(
     process.execPath,
-    [path.resolve('bin/mcp-supervisor.mjs'), dummyServer],
+    ['--import', simulatedExecPath, path.resolve('bin/mcp-supervisor.mjs'), dummyServer],
     {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, PERSONAL_FINANCE_SUPERVISOR_DIR: supervisorDir },
+      env: { ...process.env, PATH: replacementNodeDir, PERSONAL_FINANCE_SUPERVISOR_DIR: supervisorDir },
     },
   );
 
@@ -137,6 +147,19 @@ process.stdin.on('data', (chunk) => {
   );
   const call3 = await waitForMessage((m) => m.id === 4);
   assert.equal(call3.result.version, 'v3');
+
+  fs.unlinkSync(initialNodePath);
+  fs.writeFileSync(versionFile, 'v4', 'utf8');
+  const reload = await execFileAsync(process.execPath, [path.resolve('bin/restart-mcp.mjs'), '--strict'], {
+    env: { ...process.env, PERSONAL_FINANCE_SUPERVISOR_DIR: supervisorDir },
+  });
+  assert.match(reload.stdout, /reloads=3/);
+  supervisor.stdin.write(
+    `${JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'ping' } })}\n`,
+  );
+  const call4 = await waitForMessage((m) => m.id === 5);
+  assert.equal(call4.result.version, 'v4');
+  assert.notEqual(call4.result.pid, call3.result.pid);
 });
 
 test('probeProcess distinguishes alive, eperm, and dead processes', () => {

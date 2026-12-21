@@ -10,6 +10,8 @@ Whenever code, UI, or configuration changes are made to the `personal-finance` p
    ```
    in `~/.gemini/config/plugins/personal-finance`. This one command type checks, rebuilds `dist/`, then runs unit tests in `tests/*.test.mjs`, Playwright UI tests in `tests/*.browser.mjs` and the end-to-end tests in `tests/e2e/`. Do not commit or push if any test fails.
 
+   **Required before pushing:** The built MCP server must start through `bin/personal-finance-server`, complete the MCP handshake, and answer `tools/list` before and after a supervisor reload on the same connection. `tests/mcp-startup.test.mjs` verifies this with a temporary data directory and disabled network access. A failure blocks the push or release. The release script runs this check even with `--skip-tests`.
+
 2. **Restart the running MCP server**:
    When **not** cutting a release (e.g. the user explicitly asked not to release), restart the `personal-finance_personal-finance` MCP server right after `npm test` so the live host (Antigravity, Codex, or Claude Code) reflects the newest build/configuration. Otherwise, skip this step and restart once after `npm run release` in step 5 so the server reloads only once with the released version:
    ```bash

@@ -105,6 +105,11 @@ test('release CLI --dry-run predicts next version without modifying repo', (t) =
   });
 
   assert.match(output, /Dry run: 1\.1\.0 -> 2026\.12\.18\.12/);
+  const skippedSuite = execFileSync('node', [scriptPath, '--dry-run', '--skip-tests', '--date', '2026.12.18'], {
+    cwd: tmpDir,
+    encoding: 'utf8',
+  });
+  assert.match(skippedSuite, /node --test tests\/mcp-startup\.test\.mjs/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8')).version, '1.1.0');
   assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: tmpDir, encoding: 'utf8' }), '');
 });
@@ -116,10 +121,16 @@ test('a failing test run restores the version files and leaves the tree clean', 
   fs.mkdirSync(path.join(tmpDir, 'src'), { recursive: true });
   fs.writeFileSync(
     path.join(tmpDir, 'package.json'),
-    '{\n  "name": "test",\n  "version": "1.1.0",\n  "scripts": { "test": "node -e \\"process.exit(1)\\"" }\n}\n',
+    JSON.stringify({
+      name: 'test',
+      version: '1.1.0',
+      scripts: { test: 'node -e "process.exit(1)"', build: 'node -e ""' },
+    }) + '\n',
   );
   fs.writeFileSync(path.join(tmpDir, 'plugin.json'), '{\n  "name": "test",\n  "version": "1.1.0"\n}\n');
   fs.writeFileSync(path.join(tmpDir, 'src/version.ts'), "export const APP_VERSION = '1.1.0';\n");
+  fs.mkdirSync(path.join(tmpDir, 'tests'));
+  fs.writeFileSync(path.join(tmpDir, 'tests/mcp-startup.test.mjs'), "throw new Error('MCP failed to start');\n");
   const git = (...args) => execFileSync('git', args, { cwd: tmpDir, stdio: 'ignore' });
   git('init');
   git('config', 'user.email', 'test@example.com');
@@ -133,6 +144,22 @@ test('a failing test run restores the version files and leaves the tree clean', 
   );
   assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: tmpDir, encoding: 'utf8' }), '');
   assert.equal(JSON.parse(fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8')).version, '1.1.0');
+
+  // The release starts its own test runner, independently of this parent test.
+  const releaseEnv = { ...process.env };
+  delete releaseEnv.NODE_TEST_CONTEXT;
+  assert.throws(() =>
+    execFileSync('node', [scriptPath, '--no-push', '--skip-tests', '--date', '2026.12.18'], {
+      cwd: tmpDir, env: releaseEnv, stdio: 'pipe',
+    }),
+    (err) => {
+      assert.match(err.stdout.toString(), /MCP failed to start/);
+      assert.match(err.stderr.toString(), /Release failed: .*mcp-startup\.test\.mjs/);
+      return true;
+    },
+  );
+  assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: tmpDir, encoding: 'utf8' }), '');
+  assert.equal(execFileSync('git', ['tag', '--list'], { cwd: tmpDir, encoding: 'utf8' }), '');
 
   // An invalid version declaration fails after the JSON files have been written.
   fs.writeFileSync(path.join(tmpDir, 'src/version.ts'), '// Missing version constant\n');
