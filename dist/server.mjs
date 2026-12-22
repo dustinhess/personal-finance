@@ -108164,7 +108164,7 @@ function accountFreshness(balanceMs, source) {
 }
 
 // src/version.ts
-var APP_VERSION = "2026.12.22.6";
+var APP_VERSION = "2026.12.22.7";
 
 // src/server/index.ts
 import crypto5 from "node:crypto";
