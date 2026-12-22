@@ -115,6 +115,27 @@ test('accounts and investments in the bundled dashboard', async t => {
       await collapseBtn.click();
       assert.equal(await card.locator(bodyId).count(),0);
     }
+
+    const categoriesCard=section('Account Categories');
+    const categoriesBody=categoriesCard.locator('#pf-account-categories-body');
+    const categoriesCollapse=button('Collapse',categoriesCard);
+    assert.ok(await categoriesBody.isVisible());
+    assert.equal(await categoriesCollapse.getAttribute('aria-expanded'),'true');
+    await categoriesCollapse.click();
+    assert.equal(await categoriesBody.count(),0);
+    await categoriesCard.locator('h3').getByRole('button').click();
+    assert.ok(await categoriesBody.isVisible());
+
+    const fallbackCard=section('Optional Fallback');
+    const fallbackBody=fallbackCard.locator('#pf-manual-fallback-body');
+    const fallbackHeadingBtn=fallbackCard.locator('h3').getByRole('button');
+    assert.equal(await fallbackBody.count(),0);
+    assert.equal(await fallbackHeadingBtn.getAttribute('aria-expanded'),'false');
+    await fallbackHeadingBtn.click();
+    assert.ok(await fallbackBody.isVisible());
+    assert.equal(await fallbackHeadingBtn.getAttribute('aria-expanded'),'true');
+    await button('Hide',fallbackCard).click();
+    assert.equal(await fallbackBody.count(),0);
   });
   await button('Show',section('Optional Fallback')).click();
   await t.test('failed credit limit changes restore the saved amount',async()=>{

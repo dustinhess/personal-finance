@@ -29,7 +29,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { AccountType, AutoSyncFrequency, DashboardPayload } from '../../server/types.js';
-import { oneOf, sortState, usePersistedState } from '../uiPrefs.js';
+import { isBool, oneOf, sortState, usePersistedState } from '../uiPrefs.js';
 import { getBalanceFreshness, getCachedSyncNotice } from '../balanceFreshness.js';
 import { investmentAccountSource } from './InvestmentBalanceSources.js';
 
@@ -121,6 +121,11 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
   const [dataSourceCollapsed, setDataSourceCollapsed] = useState(data.simplefin.connected);
   const [setupCollapsed, setSetupCollapsed] = useState(data.simplefin.connected);
   const [connectionsCollapsed, setConnectionsCollapsed] = useState(data.simplefin.connected);
+  const [accountCategoriesCollapsed, setAccountCategoriesCollapsed] = usePersistedState<boolean>(
+    'connections.accountCategoriesCollapsed',
+    false,
+    isBool,
+  );
   const [confirmUnlinkId, setConfirmUnlinkId] = useState<string | null>(null);
   const [confirmDeleteAccId, setConfirmDeleteAccId] = useState<string | null>(null);
   const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
@@ -1200,17 +1205,50 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       {/* Account Classification & Duplicate Account Controls (Live Mode) */}
       {data.mode === 'live' && allLiveAccounts.length > 0 && (
         <div className="pf-card">
-          <div className="pf-card-header">
+          <div
+            className="pf-card-header"
+            style={{ marginBottom: accountCategoriesCollapsed ? 0 : undefined, flexWrap: 'wrap', gap: 8 }}
+          >
             <h3 className="pf-card-title">
-              <SlidersHorizontal size={15} /> Account Categories, Duplicates &amp; Credit Limits
+              <button
+                type="button"
+                className="pf-card-title"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  color: 'inherit',
+                  font: 'inherit',
+                }}
+                aria-expanded={!accountCategoriesCollapsed}
+                aria-controls="pf-account-categories-body"
+                onClick={() => setAccountCategoriesCollapsed((v) => !v)}
+              >
+                {accountCategoriesCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                <SlidersHorizontal size={15} /> Account Categories, Duplicates &amp; Credit Limits
+              </button>
             </h3>
-            <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
-              {busy
-                ? 'Sync in progress — controls will unlock shortly'
-                : 'Auto-checks for shared/duplicate accounts across logins'}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
+                {busy
+                  ? 'Sync in progress — controls will unlock shortly'
+                  : 'Auto-checks for shared/duplicate accounts across logins'}
+              </span>
+              <button
+                type="button"
+                className="pf-btn pf-btn-sm"
+                aria-expanded={!accountCategoriesCollapsed}
+                aria-controls="pf-account-categories-body"
+                onClick={() => setAccountCategoriesCollapsed((v) => !v)}
+              >
+                {accountCategoriesCollapsed ? 'Expand' : 'Collapse'}
+              </button>
+            </div>
           </div>
 
+          {!accountCategoriesCollapsed && (
+            <div id="pf-account-categories-body">
           {excludedLiveAccounts.length > 0 && (
             <div className="pf-banner pf-banner-info" style={{ marginBottom: 12 }}>
               <div>
@@ -1592,6 +1630,8 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
               </tbody>
             </table>
           </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1599,10 +1639,30 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       <div className="pf-card">
         <div className="pf-card-header" style={{ marginBottom: showManualFallback ? 12 : 0 }}>
           <h3 className="pf-card-title">
-            <FileSpreadsheet size={15} /> Optional Fallback: Manual Accounts &amp; CSV / OFX / PDF Import
+            <button
+              type="button"
+              className="pf-card-title"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'inherit',
+                font: 'inherit',
+              }}
+              aria-expanded={showManualFallback}
+              aria-controls="pf-manual-fallback-body"
+              onClick={() => setShowManualFallback((v) => !v)}
+            >
+              {showManualFallback ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+              <FileSpreadsheet size={15} /> Optional Fallback: Manual Accounts &amp; CSV / OFX / PDF Import
+            </button>
           </h3>
           <button
+            type="button"
             className="pf-btn pf-btn-sm"
+            aria-expanded={showManualFallback}
+            aria-controls="pf-manual-fallback-body"
             onClick={() => setShowManualFallback((v) => !v)}
           >
             {showManualFallback ? 'Hide' : 'Show'}
@@ -1610,7 +1670,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
         </div>
 
         {showManualFallback && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div id="pf-manual-fallback-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <form onSubmit={handleAddManualAccount}>
               <h4 style={{ margin: '0 0 8px', fontSize: 12.5 }}>
                 Add an Off-Platform Account (e.g., HSA, Car Loan, or Non-SimpleFIN Bank)
