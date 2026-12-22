@@ -48,7 +48,7 @@ export interface ReportSubscriptionItem {
   cadence: string;
   amount: number;
   estimatedMonthly: number;
-  date: string; // first charge (new) or last charge (ended)
+  date: string; // first charge
 }
 
 export interface MonthlyReport {
@@ -68,7 +68,6 @@ export interface MonthlyReport {
   topMerchants: Array<{ merchantName: string; category: string; amount: number; count: number }>;
   netWorth: ReportNetWorthChange;
   newSubscriptions: ReportSubscriptionItem[];
-  endedSubscriptions: ReportSubscriptionItem[];
 }
 
 export interface YearMonthRow extends ReportCashFlow {
@@ -285,7 +284,7 @@ export function buildMonthlyReport(
       : null;
 
   const history = store.getNetWorthHistory(mode);
-  const { newSubscriptions, endedSubscriptions } = subscriptionChanges(store, mode, start, end);
+  const { newSubscriptions } = subscriptionChanges(store, mode, start, end);
 
   return {
     kind: 'monthly',
@@ -304,13 +303,11 @@ export function buildMonthlyReport(
     topMerchants: cur.topMerchants,
     netWorth: netWorthChange(history, start, end),
     newSubscriptions,
-    endedSubscriptions,
   };
 }
 
 /**
  * New = the bill's first detected charge falls in the month.
- * Ended = the bill's last charge fell in the month and it has since gone inactive.
  */
 function subscriptionChanges(store: FinanceStore, mode: DataMode, start: string, end: string) {
   const bills = store.getRecurringBills(mode).filter((b) => !b.isManual);
@@ -322,7 +319,6 @@ function subscriptionChanges(store: FinanceStore, mode: DataMode, start: string,
   }
 
   const newSubscriptions: ReportSubscriptionItem[] = [];
-  const endedSubscriptions: ReportSubscriptionItem[] = [];
   for (const b of bills) {
     const ids = b.transactionIds ?? [];
     if (ids.length > 0) {
@@ -347,20 +343,9 @@ function subscriptionChanges(store: FinanceStore, mode: DataMode, start: string,
         });
       }
     }
-    if (b.isInactive && b.lastDate >= start && b.lastDate <= end) {
-      endedSubscriptions.push({
-        merchantName: b.merchantName,
-        category: b.category,
-        cadence: b.cadence,
-        amount: b.latestAmount,
-        estimatedMonthly: b.estimatedMonthly,
-        date: b.lastDate,
-      });
-    }
   }
   newSubscriptions.sort((a, b) => a.date.localeCompare(b.date));
-  endedSubscriptions.sort((a, b) => a.date.localeCompare(b.date));
-  return { newSubscriptions, endedSubscriptions };
+  return { newSubscriptions };
 }
 
 // ---------------------------------------------------------------------------
@@ -504,7 +489,6 @@ export function reportToCsv(report: FinanceReport): string {
       csvLines([
         ['Subscription change', 'Merchant', 'Category', 'Cadence', 'Amount', 'Est. monthly', 'Date'],
         ...r.newSubscriptions.map((s) => ['New', s.merchantName, s.category, s.cadence, s.amount, s.estimatedMonthly, s.date]),
-        ...r.endedSubscriptions.map((s) => ['Ended', s.merchantName, s.category, s.cadence, s.amount, s.estimatedMonthly, s.date]),
       ]),
     );
   } else {
@@ -620,9 +604,7 @@ export function reportToHtml(report: FinanceReport): string {
       ) +
       `<h2>Net worth</h2><p>${r.netWorth.startDate ? `${esc(r.netWorth.startDate)}: ${money(r.netWorth.startValue)} → ${esc(r.netWorth.endDate)}: ${money(r.netWorth.endValue)} (${signedMoney(r.netWorth.change)})` : 'No balance history for this month.'}</p>` +
       `<h2>New subscriptions</h2>` +
-      table(['Merchant', 'First charge', 'Amount', 'Est. monthly'], r.newSubscriptions.map((s) => [esc(s.merchantName), esc(s.date), money(s.amount), money(s.estimatedMonthly)]), 2) +
-      `<h2>Ended subscriptions</h2>` +
-      table(['Merchant', 'Last charge', 'Amount', 'Est. monthly'], r.endedSubscriptions.map((s) => [esc(s.merchantName), esc(s.date), money(s.amount), money(s.estimatedMonthly)]), 2);
+      table(['Merchant', 'First charge', 'Amount', 'Est. monthly'], r.newSubscriptions.map((s) => [esc(s.merchantName), esc(s.date), money(s.amount), money(s.estimatedMonthly)]), 2);
   } else {
     const r = report;
     title = `Year-end summary: ${r.year}${r.isPartial ? ' (year to date)' : ''}`;

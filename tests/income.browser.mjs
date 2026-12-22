@@ -89,5 +89,26 @@ test('Income tab in the bundled dashboard', async t => {
     await count(1203);
     assert.equal(await f.getByRole('alert').filter({hasText:'6M'}).count(), 0);
   });
+  await t.test('large Income cards are collapsible and expand back', async () => {
+    for (const [heading, bodyId] of [
+      ['Pay-Period Setup', '#pf-income-pay-period-body'],
+      ['Monthly Other Income Breakdown', '#pf-income-monthly-body'],
+      ['Other Income Sources', '#pf-income-sources-body'],
+      ['Recognized Paystubs', '#pf-income-paystubs-body'],
+      ['Recent Other Income Inflows', '#pf-income-recent-body'],
+    ]) {
+      const card = f.locator('.pf-card').filter({ has: f.locator('h3').filter({ hasText: heading }) }).first();
+      const body = card.locator(bodyId);
+      const collapseBtn = card.getByRole('button', { name: 'Collapse', exact: true });
+      assert.ok(await body.isVisible());
+      assert.equal(await collapseBtn.getAttribute('aria-expanded'), 'true');
+      await collapseBtn.click();
+      assert.equal(await body.count(), 0);
+      const expandBtn = card.getByRole('button', { name: 'Expand', exact: true });
+      assert.equal(await expandBtn.getAttribute('aria-expanded'), 'false');
+      await expandBtn.click();
+      assert.ok(await body.isVisible());
+    }
+  });
   assert.deepEqual(errors, []);
 });

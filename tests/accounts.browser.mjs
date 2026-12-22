@@ -281,6 +281,26 @@ test('accounts and investments in the bundled dashboard', async t => {
     assert.ok(await savings.getByRole('alert').isVisible());
     assert.doesNotMatch(await savings.innerText(),/4,321/);
   });
+  await t.test('large Investments cards are collapsible and expand back',async()=>{
+    for (const [heading, bodyId] of [
+      ['Investment Performance', '#pf-inv-performance-body'],
+      ['Monthly Saving Summary', '#pf-inv-savings-body'],
+      ['Asset Allocation', '#pf-inv-allocation-body'],
+      ['Portfolio Positions', '#pf-inv-positions-body'],
+    ]) {
+      const card=section(heading);
+      const body=card.locator(bodyId);
+      const collapseBtn=button('Collapse',card);
+      assert.ok(await body.isVisible());
+      assert.equal(await collapseBtn.getAttribute('aria-expanded'),'true');
+      await collapseBtn.click();
+      assert.equal(await body.count(),0);
+      const expandBtn=button('Expand',card);
+      assert.equal(await expandBtn.getAttribute('aria-expanded'),'false');
+      await expandBtn.click();
+      assert.ok(await body.isVisible());
+    }
+  });
   await t.test('account categories table has no desktop horizontal overflow and keeps headers sticky',async()=>{
     await page.setViewportSize({width:1280,height:800});
     await f.getByRole('button',{name:/Manage Accounts|Connect SimpleFIN/}).click();

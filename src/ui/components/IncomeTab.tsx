@@ -9,7 +9,8 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Calendar, RefreshCw, Wallet } from 'lucide-react';
+import { Calendar, ChevronDown, ChevronRight, RefreshCw, Wallet } from 'lucide-react';
+import { isBool, usePersistedState } from '../uiPrefs.js';
 import type {
   OtherIncomeSummary,
   PayFrequency,
@@ -102,6 +103,33 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
   const [payDom2, setPayDom2] = useState<number>(safeToPay?.paySchedule?.dayOfMonth2 ?? 31);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
+
+  // Collapsible states for Income tab cards
+  const [payPeriodCollapsed, setPayPeriodCollapsed] = usePersistedState<boolean>(
+    'income.payPeriodCollapsed',
+    false,
+    isBool,
+  );
+  const [monthlyBreakdownCollapsed, setMonthlyBreakdownCollapsed] = usePersistedState<boolean>(
+    'income.monthlyBreakdownCollapsed',
+    false,
+    isBool,
+  );
+  const [sourcesCollapsed, setSourcesCollapsed] = usePersistedState<boolean>(
+    'income.sourcesCollapsed',
+    false,
+    isBool,
+  );
+  const [paystubsCollapsed, setPaystubsCollapsed] = usePersistedState<boolean>(
+    'income.paystubsCollapsed',
+    false,
+    isBool,
+  );
+  const [recentInflowsCollapsed, setRecentInflowsCollapsed] = usePersistedState<boolean>(
+    'income.recentInflowsCollapsed',
+    false,
+    isBool,
+  );
 
   useEffect(() => {
     if (months === 6) {
@@ -309,19 +337,52 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
 
       {/* Pay-Period Setup */}
       <div className="pf-card">
-        <div className="pf-card-header">
+        <div
+          className="pf-card-header"
+          style={{ flexWrap: 'wrap', gap: 8, marginBottom: payPeriodCollapsed ? 0 : undefined }}
+        >
           <h3 className="pf-card-title">
-            <Calendar size={15} /> Pay-Period Setup
+            <button
+              type="button"
+              className="pf-card-title"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'inherit',
+                font: 'inherit',
+              }}
+              aria-expanded={!payPeriodCollapsed}
+              aria-controls="pf-income-pay-period-body"
+              onClick={() => setPayPeriodCollapsed((v) => !v)}
+            >
+              {payPeriodCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              <Calendar size={15} /> Pay-Period Setup
+            </button>
           </h3>
-          {safeToPay?.nextPaydayDate && (
-            <span style={{ fontSize: 12, color: 'var(--pf-text-subtle)' }}>
-              Next payday: <strong>{fmtShortDate(safeToPay.nextPaydayDate)}</strong>
-              {safeToPay.estimatedPaycheckAmount
-                ? ` (~${fmtMoney(safeToPay.estimatedPaycheckAmount)})`
-                : ''}
-            </span>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {safeToPay?.nextPaydayDate && (
+              <span style={{ fontSize: 12, color: 'var(--pf-text-subtle)' }}>
+                Next payday: <strong>{fmtShortDate(safeToPay.nextPaydayDate)}</strong>
+                {safeToPay.estimatedPaycheckAmount
+                  ? ` (~${fmtMoney(safeToPay.estimatedPaycheckAmount)})`
+                  : ''}
+              </span>
+            )}
+            <button
+              type="button"
+              className="pf-btn pf-btn-sm"
+              aria-expanded={!payPeriodCollapsed}
+              aria-controls="pf-income-pay-period-body"
+              onClick={() => setPayPeriodCollapsed((v) => !v)}
+            >
+              {payPeriodCollapsed ? 'Expand' : 'Collapse'}
+            </button>
+          </div>
         </div>
+        {!payPeriodCollapsed && (
+          <div id="pf-income-pay-period-body">
         <div className="pf-stp-schedule-controls">
           <div className="pf-stp-window-group" role="group" aria-label="Pay frequency">
             {PAY_FREQUENCY_OPTIONS.map((opt) => (
@@ -430,17 +491,54 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
             {scheduleError}
           </div>
         )}
+          </div>
+        )}
       </div>
 
       {/* Monthly Breakdown */}
       <div className="pf-card">
-        <div className="pf-card-header">
-          <h3 className="pf-card-title">Monthly Other Income Breakdown</h3>
-          <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
-            Click any value to view matching transactions
-          </span>
+        <div
+          className="pf-card-header"
+          style={{ flexWrap: 'wrap', gap: 8, marginBottom: monthlyBreakdownCollapsed ? 0 : undefined }}
+        >
+          <h3 className="pf-card-title">
+            <button
+              type="button"
+              className="pf-card-title"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'inherit',
+                font: 'inherit',
+              }}
+              aria-expanded={!monthlyBreakdownCollapsed}
+              aria-controls="pf-income-monthly-body"
+              onClick={() => setMonthlyBreakdownCollapsed((v) => !v)}
+            >
+              {monthlyBreakdownCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              Monthly Other Income Breakdown
+            </button>
+          </h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
+              Click any value to view matching transactions
+            </span>
+            <button
+              type="button"
+              className="pf-btn pf-btn-sm"
+              aria-expanded={!monthlyBreakdownCollapsed}
+              aria-controls="pf-income-monthly-body"
+              onClick={() => setMonthlyBreakdownCollapsed((v) => !v)}
+            >
+              {monthlyBreakdownCollapsed ? 'Expand' : 'Collapse'}
+            </button>
+          </div>
         </div>
 
+        {!monthlyBreakdownCollapsed && (
+          <div id="pf-income-monthly-body">
         {summary.monthlyBreakdown.length === 0 ? (
           <div className="pf-empty">No checking inflows recorded in this window.</div>
         ) : (
@@ -518,17 +616,54 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
             })}
           </div>
         )}
+          </div>
+        )}
       </div>
 
       {/* Sources Breakdown */}
       <div className="pf-two-col">
         <div className="pf-card">
-          <div className="pf-card-header">
-            <h3 className="pf-card-title">Other Income Sources</h3>
-            <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
-              Excl. paystubs &amp; internal transfers
-            </span>
+          <div
+            className="pf-card-header"
+            style={{ flexWrap: 'wrap', gap: 8, marginBottom: sourcesCollapsed ? 0 : undefined }}
+          >
+            <h3 className="pf-card-title">
+              <button
+                type="button"
+                className="pf-card-title"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  color: 'inherit',
+                  font: 'inherit',
+                }}
+                aria-expanded={!sourcesCollapsed}
+                aria-controls="pf-income-sources-body"
+                onClick={() => setSourcesCollapsed((v) => !v)}
+              >
+                {sourcesCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                Other Income Sources
+              </button>
+            </h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
+                Excl. paystubs &amp; internal transfers
+              </span>
+              <button
+                type="button"
+                className="pf-btn pf-btn-sm"
+                aria-expanded={!sourcesCollapsed}
+                aria-controls="pf-income-sources-body"
+                onClick={() => setSourcesCollapsed((v) => !v)}
+              >
+                {sourcesCollapsed ? 'Expand' : 'Collapse'}
+              </button>
+            </div>
           </div>
+          {!sourcesCollapsed && (
+            <div id="pf-income-sources-body">
           {summary.sources.length === 0 ? (
             <div className="pf-empty">No other income transfers found in this window.</div>
           ) : (
@@ -576,15 +711,52 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
               ))}
             </div>
           )}
+            </div>
+          )}
         </div>
 
         <div className="pf-card">
-          <div className="pf-card-header">
-            <h3 className="pf-card-title">Recognized Paystubs (Excluded)</h3>
-            <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
-              {summary.excludedPaystubCount} deposit{summary.excludedPaystubCount === 1 ? '' : 's'}
-            </span>
+          <div
+            className="pf-card-header"
+            style={{ flexWrap: 'wrap', gap: 8, marginBottom: paystubsCollapsed ? 0 : undefined }}
+          >
+            <h3 className="pf-card-title">
+              <button
+                type="button"
+                className="pf-card-title"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  color: 'inherit',
+                  font: 'inherit',
+                }}
+                aria-expanded={!paystubsCollapsed}
+                aria-controls="pf-income-paystubs-body"
+                onClick={() => setPaystubsCollapsed((v) => !v)}
+              >
+                {paystubsCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                Recognized Paystubs (Excluded)
+              </button>
+            </h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
+                {summary.excludedPaystubCount} deposit{summary.excludedPaystubCount === 1 ? '' : 's'}
+              </span>
+              <button
+                type="button"
+                className="pf-btn pf-btn-sm"
+                aria-expanded={!paystubsCollapsed}
+                aria-controls="pf-income-paystubs-body"
+                onClick={() => setPaystubsCollapsed((v) => !v)}
+              >
+                {paystubsCollapsed ? 'Expand' : 'Collapse'}
+              </button>
+            </div>
           </div>
+          {!paystubsCollapsed && (
+            <div id="pf-income-paystubs-body">
           {summary.payrollSources.length === 0 ? (
             <div className="pf-empty">No recognized paystubs detected in this window.</div>
           ) : (
@@ -612,17 +784,54 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
               ))}
             </div>
           )}
+            </div>
+          )}
         </div>
       </div>
 
       {/* Recent Other Income Inflows */}
       <div className="pf-card">
-        <div className="pf-card-header">
-          <h3 className="pf-card-title">Recent Other Income Inflows</h3>
-          <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
-            Showing {summary.recentInflows.length} of {summary.transactionCount}
-          </span>
+        <div
+          className="pf-card-header"
+          style={{ flexWrap: 'wrap', gap: 8, marginBottom: recentInflowsCollapsed ? 0 : undefined }}
+        >
+          <h3 className="pf-card-title">
+            <button
+              type="button"
+              className="pf-card-title"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'inherit',
+                font: 'inherit',
+              }}
+              aria-expanded={!recentInflowsCollapsed}
+              aria-controls="pf-income-recent-body"
+              onClick={() => setRecentInflowsCollapsed((v) => !v)}
+            >
+              {recentInflowsCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              Recent Other Income Inflows
+            </button>
+          </h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
+              Showing {summary.recentInflows.length} of {summary.transactionCount}
+            </span>
+            <button
+              type="button"
+              className="pf-btn pf-btn-sm"
+              aria-expanded={!recentInflowsCollapsed}
+              aria-controls="pf-income-recent-body"
+              onClick={() => setRecentInflowsCollapsed((v) => !v)}
+            >
+              {recentInflowsCollapsed ? 'Expand' : 'Collapse'}
+            </button>
+          </div>
         </div>
+        {!recentInflowsCollapsed && (
+          <div id="pf-income-recent-body">
         {summary.recentInflows.length === 0 ? (
           <div className="pf-empty">No other income inflows recorded in this window.</div>
         ) : (
@@ -658,6 +867,8 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
           </div>
         )}
       </div>

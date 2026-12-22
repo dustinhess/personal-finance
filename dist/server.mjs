@@ -149578,7 +149578,7 @@ function buildMonthlyReport(store2, mode, month = currentMonthKey()) {
     overCount: budgetRows.filter((c) => c.overBudget).length
   } : null;
   const history = store2.getNetWorthHistory(mode);
-  const { newSubscriptions, endedSubscriptions } = subscriptionChanges(store2, mode, start, end);
+  const { newSubscriptions } = subscriptionChanges(store2, mode, start, end);
   return {
     kind: "monthly",
     month,
@@ -149595,8 +149595,7 @@ function buildMonthlyReport(store2, mode, month = currentMonthKey()) {
     budgetTotals,
     topMerchants: cur.topMerchants,
     netWorth: netWorthChange(history, start, end),
-    newSubscriptions,
-    endedSubscriptions
+    newSubscriptions
   };
 }
 function subscriptionChanges(store2, mode, start, end) {
@@ -149606,7 +149605,6 @@ function subscriptionChanges(store2, mode, start, end) {
     dateById.set(t.transactionId, t.date);
   }
   const newSubscriptions = [];
-  const endedSubscriptions = [];
   for (const b of bills) {
     const ids = b.transactionIds ?? [];
     if (ids.length > 0) {
@@ -149631,20 +149629,9 @@ function subscriptionChanges(store2, mode, start, end) {
         });
       }
     }
-    if (b.isInactive && b.lastDate >= start && b.lastDate <= end) {
-      endedSubscriptions.push({
-        merchantName: b.merchantName,
-        category: b.category,
-        cadence: b.cadence,
-        amount: b.latestAmount,
-        estimatedMonthly: b.estimatedMonthly,
-        date: b.lastDate
-      });
-    }
   }
   newSubscriptions.sort((a, b) => a.date.localeCompare(b.date));
-  endedSubscriptions.sort((a, b) => a.date.localeCompare(b.date));
-  return { newSubscriptions, endedSubscriptions };
+  return { newSubscriptions };
 }
 function buildYearEndReport(store2, mode, year = (/* @__PURE__ */ new Date()).getFullYear()) {
   if (!Number.isInteger(year) || year < 1970 || year > 2200) throw new Error(`Invalid year ${year}.`);
@@ -149762,8 +149749,7 @@ function reportToCsv(report) {
     sections.push(
       csvLines([
         ["Subscription change", "Merchant", "Category", "Cadence", "Amount", "Est. monthly", "Date"],
-        ...r.newSubscriptions.map((s) => ["New", s.merchantName, s.category, s.cadence, s.amount, s.estimatedMonthly, s.date]),
-        ...r.endedSubscriptions.map((s) => ["Ended", s.merchantName, s.category, s.cadence, s.amount, s.estimatedMonthly, s.date])
+        ...r.newSubscriptions.map((s) => ["New", s.merchantName, s.category, s.cadence, s.amount, s.estimatedMonthly, s.date])
       ])
     );
   } else {
@@ -149859,7 +149845,7 @@ function reportToHtml(report) {
         signedMoney(c.changeVsPreviousMonth),
         signedMoney(c.changeVsLastYear)
       ])
-    ) + `<h2>Net worth</h2><p>${r.netWorth.startDate ? `${esc2(r.netWorth.startDate)}: ${money(r.netWorth.startValue)} \u2192 ${esc2(r.netWorth.endDate)}: ${money(r.netWorth.endValue)} (${signedMoney(r.netWorth.change)})` : "No balance history for this month."}</p><h2>New subscriptions</h2>` + table(["Merchant", "First charge", "Amount", "Est. monthly"], r.newSubscriptions.map((s) => [esc2(s.merchantName), esc2(s.date), money(s.amount), money(s.estimatedMonthly)]), 2) + `<h2>Ended subscriptions</h2>` + table(["Merchant", "Last charge", "Amount", "Est. monthly"], r.endedSubscriptions.map((s) => [esc2(s.merchantName), esc2(s.date), money(s.amount), money(s.estimatedMonthly)]), 2);
+    ) + `<h2>Net worth</h2><p>${r.netWorth.startDate ? `${esc2(r.netWorth.startDate)}: ${money(r.netWorth.startValue)} \u2192 ${esc2(r.netWorth.endDate)}: ${money(r.netWorth.endValue)} (${signedMoney(r.netWorth.change)})` : "No balance history for this month."}</p><h2>New subscriptions</h2>` + table(["Merchant", "First charge", "Amount", "Est. monthly"], r.newSubscriptions.map((s) => [esc2(s.merchantName), esc2(s.date), money(s.amount), money(s.estimatedMonthly)]), 2);
   } else {
     const r = report;
     title = `Year-end summary: ${r.year}${r.isPartial ? " (year to date)" : ""}`;

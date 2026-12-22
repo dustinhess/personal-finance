@@ -13,6 +13,8 @@ import {
   ArrowUp,
   ArrowUpDown,
   Briefcase,
+  ChevronDown,
+  ChevronRight,
   Download,
   MessageSquare,
   PiggyBank,
@@ -192,6 +194,33 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
   const [savingsError, setSavingsError] = useState(false);
   const [savingsRetry, setSavingsRetry] = useState(0);
   const savingsCacheRef = useRef<Map<string, InvestmentSavingsSummary>>(new Map());
+
+  // Collapsible states for Investments tab cards
+  const [performanceCollapsed, setPerformanceCollapsed] = usePersistedState<boolean>(
+    'investments.performanceCollapsed',
+    false,
+    isBool,
+  );
+  const [savingsCollapsed, setSavingsCollapsed] = usePersistedState<boolean>(
+    'investments.savingsCollapsed',
+    false,
+    isBool,
+  );
+  const [allocationCollapsed, setAllocationCollapsed] = usePersistedState<boolean>(
+    'investments.allocationCollapsed',
+    false,
+    isBool,
+  );
+  const [dividendsCollapsed, setDividendsCollapsed] = usePersistedState<boolean>(
+    'investments.dividendsCollapsed',
+    false,
+    isBool,
+  );
+  const [positionsCollapsed, setPositionsCollapsed] = usePersistedState<boolean>(
+    'investments.positionsCollapsed',
+    false,
+    isBool,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -602,14 +631,34 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
       {/* Investment Performance Over Time */}
       {onLoadInvestmentHistory && (
         <div className="pf-card" style={{ marginBottom: 16 }}>
-          <div className="pf-card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div
+            className="pf-card-header"
+            style={{ flexWrap: 'wrap', gap: 8, marginBottom: performanceCollapsed ? 0 : undefined }}
+          >
             <h3 className="pf-card-title">
-              <TrendingUp size={15} /> Investment Performance
-              {loadingHistory && (
-                <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--pf-text-subtle)', marginLeft: 6 }}>
-                  Loading…
-                </span>
-              )}
+              <button
+                type="button"
+                className="pf-card-title"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  color: 'inherit',
+                  font: 'inherit',
+                }}
+                aria-expanded={!performanceCollapsed}
+                aria-controls="pf-inv-performance-body"
+                onClick={() => setPerformanceCollapsed((v) => !v)}
+              >
+                {performanceCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                <TrendingUp size={15} /> Investment Performance
+                {loadingHistory && (
+                  <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--pf-text-subtle)', marginLeft: 6 }}>
+                    Loading…
+                  </span>
+                )}
+              </button>
             </h3>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
               <div className="pf-period-bar">
@@ -654,9 +703,20 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                   vs. S&amp;P 500 (SPY)
                 </button>
               )}
+              <button
+                type="button"
+                className="pf-btn pf-btn-sm"
+                aria-expanded={!performanceCollapsed}
+                aria-controls="pf-inv-performance-body"
+                onClick={() => setPerformanceCollapsed((v) => !v)}
+              >
+                {performanceCollapsed ? 'Expand' : 'Collapse'}
+              </button>
             </div>
           </div>
 
+          {!performanceCollapsed && (
+            <div id="pf-inv-performance-body">
           <div className="pf-kpi-sub" style={{ marginBottom: 8 }}>
             Market History tracks positions reported by SimpleFIN in Live Mode. Snapshots use recorded account balances,
             including manual accounts with saved balances. Balance changes can include deposits and withdrawals.
@@ -939,35 +999,70 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
               );
             })()
           )}
+            </div>
+          )}
         </div>
       )}
 
       {/* Monthly Saving Summary */}
       {(savingsSummary || onLoadInvestmentSavings) && (
         <div className="pf-card" style={{ marginBottom: 16 }}>
-          <div className="pf-card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div
+            className="pf-card-header"
+            style={{ flexWrap: 'wrap', gap: 8, marginBottom: savingsCollapsed ? 0 : undefined }}
+          >
             <h3 className="pf-card-title">
-              <PiggyBank size={15} /> Monthly Saving Summary
-              {loadingSavings && (
-                <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--pf-text-subtle)', marginLeft: 6 }}>
-                  Loading…
-                </span>
-              )}
+              <button
+                type="button"
+                className="pf-card-title"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  color: 'inherit',
+                  font: 'inherit',
+                }}
+                aria-expanded={!savingsCollapsed}
+                aria-controls="pf-inv-savings-body"
+                onClick={() => setSavingsCollapsed((v) => !v)}
+              >
+                {savingsCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                <PiggyBank size={15} /> Monthly Saving Summary
+                {loadingSavings && (
+                  <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--pf-text-subtle)', marginLeft: 6 }}>
+                    Loading…
+                  </span>
+                )}
+              </button>
             </h3>
-            <div className="pf-period-bar">
-              {SAVINGS_WINDOWS.map((w) => (
-                <button
-                  key={w.id}
-                  type="button"
-                  className={`pf-btn pf-btn-sm ${savingsWindow === w.id ? 'pf-btn-primary' : ''}`}
-                  onClick={() => setSavingsWindow(w.id)}
-                >
-                  {w.label}
-                </button>
-              ))}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+              <div className="pf-period-bar">
+                {SAVINGS_WINDOWS.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className={`pf-btn pf-btn-sm ${savingsWindow === w.id ? 'pf-btn-primary' : ''}`}
+                    onClick={() => setSavingsWindow(w.id)}
+                  >
+                    {w.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="pf-btn pf-btn-sm"
+                aria-expanded={!savingsCollapsed}
+                aria-controls="pf-inv-savings-body"
+                onClick={() => setSavingsCollapsed((v) => !v)}
+              >
+                {savingsCollapsed ? 'Expand' : 'Collapse'}
+              </button>
             </div>
           </div>
 
+          {!savingsCollapsed && (
+            <div id="pf-inv-savings-body">
           <div className="pf-kpi-sub" style={{ marginBottom: 8 }}>
             Contributions and withdrawals detected in synced and CSV-imported transactions for the selected accounts.
           </div>
@@ -1307,6 +1402,8 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
               })()}
             </div>
           )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1349,25 +1446,60 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
 
             return (
               <div className="pf-card">
-                <div className="pf-card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
-                  <h3 className="pf-card-title">Asset Allocation</h3>
-                  <div className="pf-period-bar">
+                <div
+                  className="pf-card-header"
+                  style={{ flexWrap: 'wrap', gap: 8, marginBottom: allocationCollapsed ? 0 : undefined }}
+                >
+                  <h3 className="pf-card-title">
                     <button
                       type="button"
-                      className={`pf-btn pf-btn-sm ${allocMode === 'ticker' ? 'pf-btn-primary' : ''}`}
-                      onClick={() => setAllocMode('ticker')}
+                      className="pf-card-title"
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        cursor: 'pointer',
+                        color: 'inherit',
+                        font: 'inherit',
+                      }}
+                      aria-expanded={!allocationCollapsed}
+                      aria-controls="pf-inv-allocation-body"
+                      onClick={() => setAllocationCollapsed((v) => !v)}
                     >
-                      By Ticker
+                      {allocationCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                      Asset Allocation
                     </button>
+                  </h3>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    <div className="pf-period-bar">
+                      <button
+                        type="button"
+                        className={`pf-btn pf-btn-sm ${allocMode === 'ticker' ? 'pf-btn-primary' : ''}`}
+                        onClick={() => setAllocMode('ticker')}
+                      >
+                        By Ticker
+                      </button>
+                      <button
+                        type="button"
+                        className={`pf-btn pf-btn-sm ${allocMode === 'accountType' ? 'pf-btn-primary' : ''}`}
+                        onClick={() => setAllocMode('accountType')}
+                      >
+                        By Account Type
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      className={`pf-btn pf-btn-sm ${allocMode === 'accountType' ? 'pf-btn-primary' : ''}`}
-                      onClick={() => setAllocMode('accountType')}
+                      className="pf-btn pf-btn-sm"
+                      aria-expanded={!allocationCollapsed}
+                      aria-controls="pf-inv-allocation-body"
+                      onClick={() => setAllocationCollapsed((v) => !v)}
                     >
-                      By Account Type
+                      {allocationCollapsed ? 'Expand' : 'Collapse'}
                     </button>
                   </div>
                 </div>
+                {!allocationCollapsed && (
+                  <div id="pf-inv-allocation-body">
                 <div className="pf-kpi-sub" style={{ marginBottom: 8 }}>
                   {allocMode === 'ticker'
                     ? 'Uses tracked positions with positive market value. Manual account balances appear under By Account Type.'
@@ -1422,15 +1554,50 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                     })}
                   </div>
                 </div>}
+                  </div>
+                )}
               </div>
             );
           })()}
 
           {performance?.dividendSummary && performance.dividendSummary.dividendCount > 0 && (
             <div className="pf-card">
-              <div className="pf-card-header">
-                <h3 className="pf-card-title">Dividends &amp; Distributions ({performance.periodLabel})</h3>
+              <div
+                className="pf-card-header"
+                style={{ marginBottom: dividendsCollapsed ? 0 : undefined }}
+              >
+                <h3 className="pf-card-title">
+                  <button
+                    type="button"
+                    className="pf-card-title"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      cursor: 'pointer',
+                      color: 'inherit',
+                      font: 'inherit',
+                    }}
+                    aria-expanded={!dividendsCollapsed}
+                    aria-controls="pf-inv-dividends-body"
+                    onClick={() => setDividendsCollapsed((v) => !v)}
+                  >
+                    {dividendsCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                    Dividends &amp; Distributions ({performance.periodLabel})
+                  </button>
+                </h3>
+                <button
+                  type="button"
+                  className="pf-btn pf-btn-sm"
+                  aria-expanded={!dividendsCollapsed}
+                  aria-controls="pf-inv-dividends-body"
+                  onClick={() => setDividendsCollapsed((v) => !v)}
+                >
+                  {dividendsCollapsed ? 'Expand' : 'Collapse'}
+                </button>
               </div>
+              {!dividendsCollapsed && (
+                <div id="pf-inv-dividends-body">
               <div className="pf-kpi-sub" style={{ marginBottom: 8 }}>
                 Payouts detected in synced and CSV-imported transactions for the selected accounts.
               </div>
@@ -1462,15 +1629,37 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                   </div>
                 ))}
               </div>
+                </div>
+              )}
             </div>
           )}
         </div>
       )}
 
       <div className="pf-card">
-        <div className="pf-card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div
+          className="pf-card-header"
+          style={{ flexWrap: 'wrap', gap: 8, marginBottom: positionsCollapsed ? 0 : undefined }}
+        >
           <h3 className="pf-card-title">
-            <Briefcase size={15} /> Portfolio Positions
+            <button
+              type="button"
+              className="pf-card-title"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'inherit',
+                font: 'inherit',
+              }}
+              aria-expanded={!positionsCollapsed}
+              aria-controls="pf-inv-positions-body"
+              onClick={() => setPositionsCollapsed((v) => !v)}
+            >
+              {positionsCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              <Briefcase size={15} /> Portfolio Positions
+            </button>
           </h3>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <input
@@ -1548,9 +1737,20 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                 <MessageSquare size={12} /> Analyze Allocation
               </button>
             )}
+            <button
+              type="button"
+              className="pf-btn pf-btn-sm"
+              aria-expanded={!positionsCollapsed}
+              aria-controls="pf-inv-positions-body"
+              onClick={() => setPositionsCollapsed((v) => !v)}
+            >
+              {positionsCollapsed ? 'Expand' : 'Collapse'}
+            </button>
           </div>
         </div>
 
+        {!positionsCollapsed && (
+          <div id="pf-inv-positions-body">
         <div className="pf-kpi-sub" style={{ marginBottom: 8 }}>
           Position details come from SimpleFIN. CSV statement imports add transactions and can update a saved balance.
         </div>
@@ -1734,6 +1934,8 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
           </div>
         )}
       </div>
