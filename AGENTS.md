@@ -40,14 +40,9 @@ Whenever code, UI, or configuration changes are made to the `personal-finance` p
 5. **Cut and publish a release for every commit**:
    - After every commit pushed to `origin/main` (unless the user explicitly asks not to release), automatically cut and publish a `YYYY.MM.DD.N` release without asking for further approval:
      ```bash
-     npm run release -- --notes "..."
+     npm run release
      ```
-   - **Verbose GitHub Release descriptions required:** Always pass `--notes "<markdown>"` instead of relying on bare `--generate-notes`. Include:
-     - **Summary / Why:** what changed and why it was made.
-     - **Detailed Changes:** bulleted breakdown of user-facing UI, backend/MCP tool, and config changes (referencing affected tabs/features without any personal data).
-     - **Verification:** tests added/updated and verification results.
-     - Use plain literal quoting (no command substitutions or backticks that break prefix-matching).
-   - `scripts/release.mjs` increments the daily sequence number (`YYYY.MM.DD.1`, `YYYY.MM.DD.2`, …, `YYYY.MM.DD.20+`), updates `package.json`, `plugin.json`, `src/version.ts`, and `package-lock.json`, runs `npm test` (rebuilding `dist/`), commits `Release YYYY.MM.DD.N`, creates and pushes the annotated tag, and publishes a GitHub Release via `gh` using the supplied `--notes` (falling back to `--generate-notes` only if omitted).
+   - `scripts/release.mjs` increments the daily sequence number (`YYYY.MM.DD.1`, `YYYY.MM.DD.2`, …, `YYYY.MM.DD.20+`), updates `package.json`, `plugin.json`, `src/version.ts`, and `package-lock.json`, runs `npm test` (rebuilding `dist/`), commits `Release YYYY.MM.DD.N`, creates and pushes the annotated tag, and publishes a GitHub Release with generated notes via `gh`.
    - Do **not** cut another release for the `Release YYYY.MM.DD.N` commit itself.
    - Try `npm run release` sandboxed first; if blocked by sandbox restrictions (`.git` lock/fetch, SSH push, or `gh`), retry with `BypassSandbox: true`.
    - After `npm run release` completes, run `npm run restart-mcp` if a supervisor is attached so the live MCP server reflects the released version.
