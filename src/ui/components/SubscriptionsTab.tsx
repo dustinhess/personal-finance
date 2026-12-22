@@ -237,6 +237,32 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
     'all',
     isCadenceFilter,
   );
+  // Collapsible states for large Bills tab cards
+  const [upcomingCollapsed, setUpcomingCollapsed] = usePersistedState<boolean>(
+    'subscriptions.upcomingCollapsed',
+    false,
+    isBool,
+  );
+  const [recurringCollapsed, setRecurringCollapsed] = usePersistedState<boolean>(
+    'subscriptions.recurringCollapsed',
+    false,
+    isBool,
+  );
+  const [suggestedCollapsed, setSuggestedCollapsed] = usePersistedState<boolean>(
+    'subscriptions.suggestedCollapsed',
+    false,
+    isBool,
+  );
+  const [inactiveCollapsed, setInactiveCollapsed] = usePersistedState<boolean>(
+    'subscriptions.inactiveCollapsed',
+    false,
+    isBool,
+  );
+  const [subChangesCollapsed, setSubChangesCollapsed] = usePersistedState<boolean>(
+    'subscriptions.changesCollapsed',
+    false,
+    isBool,
+  );
   // Collapsible state for Decision History & Saved Rules section
   const [decisionHistoryCollapsed, setDecisionHistoryCollapsed] = usePersistedState<boolean>(
     'subscriptions.decisionHistoryCollapsed',
@@ -1244,9 +1270,29 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
 
         return (
           <div className="pf-card">
-            <div className="pf-card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <div
+              className="pf-card-header"
+              style={{ flexWrap: 'wrap', gap: 8, marginBottom: upcomingCollapsed ? 0 : undefined }}
+            >
               <h3 className="pf-card-title">
-                <Calendar size={15} /> {cardTitle}
+                <button
+                  type="button"
+                  className="pf-card-title"
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    cursor: 'pointer',
+                    color: 'inherit',
+                    font: 'inherit',
+                  }}
+                  aria-expanded={!upcomingCollapsed}
+                  aria-controls="pf-upcoming-bills-body"
+                  onClick={() => setUpcomingCollapsed((v) => !v)}
+                >
+                  {upcomingCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                  <Calendar size={15} /> {cardTitle}
+                </button>
               </h3>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                 <div className="pf-upcoming-filter-bar">
@@ -1303,7 +1349,13 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                 <button
                   className="pf-btn pf-btn-sm"
                   disabled={busy || working}
-                  onClick={() => setShowCombineForm((v) => !v)}
+                  onClick={() =>
+                    setShowCombineForm((v) => {
+                      const next = !v;
+                      if (next) setUpcomingCollapsed(false);
+                      return next;
+                    })
+                  }
                   title="Combine multiple transactions into one recurring bill"
                 >
                   <Repeat size={12} /> {showCombineForm ? 'Close Combine' : 'Combine Transactions'}
@@ -1311,13 +1363,30 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                 <button
                   className="pf-btn pf-btn-sm"
                   disabled={busy || working}
-                  onClick={() => setShowManualForm((v) => !v)}
+                  onClick={() =>
+                    setShowManualForm((v) => {
+                      const next = !v;
+                      if (next) setUpcomingCollapsed(false);
+                      return next;
+                    })
+                  }
                 >
                   <Plus size={12} /> Add Manual Bill
+                </button>
+                <button
+                  type="button"
+                  className="pf-btn pf-btn-sm"
+                  aria-expanded={!upcomingCollapsed}
+                  aria-controls="pf-upcoming-bills-body"
+                  onClick={() => setUpcomingCollapsed((v) => !v)}
+                >
+                  {upcomingCollapsed ? 'Expand' : 'Collapse'}
                 </button>
               </div>
             </div>
 
+            {!upcomingCollapsed && (
+              <div id="pf-upcoming-bills-body">
             {showCombineForm && (() => {
               const q = combineSearch.trim().toLowerCase();
               const outflowTxns = (data.recentTransactions ?? [])
@@ -1713,6 +1782,8 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                 No active bills due in this window.
               </div>
             )}
+              </div>
+            )}
           </div>
         );
       })()}
@@ -1738,9 +1809,29 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
         return (
           <>
       <div className="pf-card">
-        <div className="pf-card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div
+          className="pf-card-header"
+          style={{ flexWrap: 'wrap', gap: 8, marginBottom: recurringCollapsed ? 0 : undefined }}
+        >
           <h3 className="pf-card-title">
-            <Repeat size={15} /> Recurring Bills
+            <button
+              type="button"
+              className="pf-card-title"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'inherit',
+                font: 'inherit',
+              }}
+              aria-expanded={!recurringCollapsed}
+              aria-controls="pf-recurring-bills-body"
+              onClick={() => setRecurringCollapsed((v) => !v)}
+            >
+              {recurringCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              <Repeat size={15} /> Recurring Bills
+            </button>
           </h3>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <input
@@ -1783,36 +1874,82 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
               {isFiltered ? `${visibleActive.length} shown · ` : ''}~{fmtMoney(visibleMonthly)}/mo · ~
               {fmtMoney(visibleMonthly * 12)}/yr
             </span>
+            <button
+              type="button"
+              className="pf-btn pf-btn-sm"
+              aria-expanded={!recurringCollapsed}
+              aria-controls="pf-recurring-bills-body"
+              onClick={() => setRecurringCollapsed((v) => !v)}
+            >
+              {recurringCollapsed ? 'Expand' : 'Collapse'}
+            </button>
           </div>
         </div>
 
-        {(() => {
-          if (activeBills.length === 0) {
-            return (
-              <div className="pf-empty">
-                No active recurring bills detected in the past month. Check Inactive Bills or
-                Decision History below.
-              </div>
-            );
-          }
-          if (visibleActive.length === 0) {
-            return <div className="pf-empty">No recurring bills match your filter.</div>;
-          }
-          return renderBillsTable(visibleActive, false);
-        })()}
+        {!recurringCollapsed && (
+          <div id="pf-recurring-bills-body">
+            {(() => {
+              if (activeBills.length === 0) {
+                return (
+                  <div className="pf-empty">
+                    No active recurring bills detected in the past month. Check Inactive Bills or
+                    Decision History below.
+                  </div>
+                );
+              }
+              if (visibleActive.length === 0) {
+                return <div className="pf-empty">No recurring bills match your filter.</div>;
+              }
+              return renderBillsTable(visibleActive, false);
+            })()}
+          </div>
+        )}
       </div>
 
       {/* Suggested Bills (Lower-confidence detections awaiting user confirmation) */}
       {(data.suggestedBills ?? []).length > 0 && (
         <div className="pf-card">
-          <div className="pf-card-header">
+          <div
+            className="pf-card-header"
+            style={{ marginBottom: suggestedCollapsed ? 0 : undefined }}
+          >
             <h3 className="pf-card-title">
-              <Repeat size={15} /> Suggested Bills
+              <button
+                type="button"
+                className="pf-card-title"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  color: 'inherit',
+                  font: 'inherit',
+                }}
+                aria-expanded={!suggestedCollapsed}
+                aria-controls="pf-suggested-bills-body"
+                onClick={() => setSuggestedCollapsed((v) => !v)}
+              >
+                {suggestedCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                <Repeat size={15} /> Suggested Bills
+              </button>
             </h3>
-            <span className="pf-badge pf-badge-neutral">
-              {(data.suggestedBills ?? []).length} to review
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="pf-badge pf-badge-neutral">
+                {(data.suggestedBills ?? []).length} to review
+              </span>
+              <button
+                type="button"
+                className="pf-btn pf-btn-sm"
+                aria-expanded={!suggestedCollapsed}
+                aria-controls="pf-suggested-bills-body"
+                onClick={() => setSuggestedCollapsed((v) => !v)}
+              >
+                {suggestedCollapsed ? 'Expand' : 'Collapse'}
+              </button>
+            </div>
           </div>
+          {!suggestedCollapsed && (
+            <div id="pf-suggested-bills-body">
           <div className="pf-table-wrap">
             <table className="pf-table">
               <thead>
@@ -1883,33 +2020,70 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
               </tbody>
             </table>
           </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* Inactive Bills (No Charge in Over 1 Month) */}
       <div className="pf-card">
-        <div className="pf-card-header">
+        <div
+          className="pf-card-header"
+          style={{ marginBottom: inactiveCollapsed ? 0 : undefined }}
+        >
           <h3 className="pf-card-title">
-            <Clock size={15} /> Inactive Bills
+            <button
+              type="button"
+              className="pf-card-title"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'inherit',
+                font: 'inherit',
+              }}
+              aria-expanded={!inactiveCollapsed}
+              aria-controls="pf-inactive-bills-body"
+              onClick={() => setInactiveCollapsed((v) => !v)}
+            >
+              {inactiveCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              <Clock size={15} /> Inactive Bills
+            </button>
           </h3>
-          <span className={`pf-badge ${inactiveBills.length > 0 ? 'pf-badge-demo' : 'pf-badge-neutral'}`}>
-            {billCadenceFilter !== 'all' && visibleInactive.length !== inactiveBills.length
-              ? `${visibleInactive.length} of ${inactiveBills.length}`
-              : inactiveBills.length}{' '}
-            inactive · No recent charge
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className={`pf-badge ${inactiveBills.length > 0 ? 'pf-badge-demo' : 'pf-badge-neutral'}`}>
+              {billCadenceFilter !== 'all' && visibleInactive.length !== inactiveBills.length
+                ? `${visibleInactive.length} of ${inactiveBills.length}`
+                : inactiveBills.length}{' '}
+              inactive · No recent charge
+            </span>
+            <button
+              type="button"
+              className="pf-btn pf-btn-sm"
+              aria-expanded={!inactiveCollapsed}
+              aria-controls="pf-inactive-bills-body"
+              onClick={() => setInactiveCollapsed((v) => !v)}
+            >
+              {inactiveCollapsed ? 'Expand' : 'Collapse'}
+            </button>
+          </div>
         </div>
 
-        {inactiveBills.length > 0 && visibleInactive.length === 0 ? (
-          <div className="pf-empty">No inactive bills match your frequency filter.</div>
-        ) : inactiveBills.length === 0 ? (
-          <div className="pf-empty">
-            No inactive bills right now. Any recurring bill that has missed about 1.5 billing
-            cycles (45+ days for monthly plans) automatically moves here and is excluded from your
-            active monthly total.
+        {!inactiveCollapsed && (
+          <div id="pf-inactive-bills-body">
+            {inactiveBills.length > 0 && visibleInactive.length === 0 ? (
+              <div className="pf-empty">No inactive bills match your frequency filter.</div>
+            ) : inactiveBills.length === 0 ? (
+              <div className="pf-empty">
+                No inactive bills right now. Any recurring bill that has missed about 1.5 billing
+                cycles (45+ days for monthly plans) automatically moves here and is excluded from your
+                active monthly total.
+              </div>
+            ) : (
+              renderBillsTable(visibleInactive, true)
+            )}
           </div>
-        ) : (
-          renderBillsTable(visibleInactive, true)
         )}
       </div>
           </>
@@ -1918,69 +2092,104 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
 
       {/* Subscription Changes (New) */}
       <div className="pf-card">
-        <div className="pf-card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div
+          className="pf-card-header"
+          style={{ flexWrap: 'wrap', gap: 8, marginBottom: subChangesCollapsed ? 0 : undefined }}
+        >
           <h3 className="pf-card-title">
-            <Repeat size={15} /> Subscription Changes
-            {subChangesLoading && (
-              <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--pf-text-subtle)', marginLeft: 6 }}>
-                Loading…
-              </span>
-            )}
+            <button
+              type="button"
+              className="pf-card-title"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'inherit',
+                font: 'inherit',
+              }}
+              aria-expanded={!subChangesCollapsed}
+              aria-controls="pf-sub-changes-body"
+              onClick={() => setSubChangesCollapsed((v) => !v)}
+            >
+              {subChangesCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              <Repeat size={15} /> Subscription Changes
+              {subChangesLoading && (
+                <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--pf-text-subtle)', marginLeft: 6 }}>
+                  Loading…
+                </span>
+              )}
+            </button>
           </h3>
-          <select
-            className="pf-input"
-            style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
-            value={effectiveSubChangesMonth}
-            onChange={(e) => setSubChangesMonth(e.target.value)}
-            aria-label="Subscription changes month"
-          >
-            {subChangesMonths.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <select
+              className="pf-input"
+              style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
+              value={effectiveSubChangesMonth}
+              onChange={(e) => setSubChangesMonth(e.target.value)}
+              aria-label="Subscription changes month"
+            >
+              {subChangesMonths.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="pf-btn pf-btn-sm"
+              aria-expanded={!subChangesCollapsed}
+              aria-controls="pf-sub-changes-body"
+              onClick={() => setSubChangesCollapsed((v) => !v)}
+            >
+              {subChangesCollapsed ? 'Expand' : 'Collapse'}
+            </button>
+          </div>
         </div>
 
-        {subChangesError ? (
-          <div className="pf-notice pf-notice-error">{subChangesError}</div>
-        ) : !subChangesReport ? (
-          <div className="pf-empty">Loading subscription changes…</div>
-        ) : (
-          <div>
-            <div style={{ fontWeight: 600, marginBottom: 6 }}>
-              New this month ({subChangesReport.newSubscriptions.length})
-            </div>
-            {subChangesReport.newSubscriptions.length === 0 ? (
-              <div className="pf-kpi-sub">None</div>
+        {!subChangesCollapsed && (
+          <div id="pf-sub-changes-body">
+            {subChangesError ? (
+              <div className="pf-notice pf-notice-error">{subChangesError}</div>
+            ) : !subChangesReport ? (
+              <div className="pf-empty">Loading subscription changes…</div>
             ) : (
-              <div className="pf-table-wrap">
-                <table className="pf-table">
-                  <thead>
-                    <tr>
-                      <th>Merchant</th>
-                      <th>Category</th>
-                      <th>Cadence</th>
-                      <th>First charge</th>
-                      <th style={{ textAlign: 'right' }}>Charge Amount</th>
-                      <th style={{ textAlign: 'right' }}>Est. monthly</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {subChangesReport.newSubscriptions.map((s) => (
-                      <tr key={`${s.merchantName}-${s.date}`}>
-                        <td>{s.merchantName}</td>
-                        <td>{s.category}</td>
-                        <td>{s.cadence}</td>
-                        <td>{s.date}</td>
-                        <td className="pf-amount" style={{ textAlign: 'right' }}>
-                          {fmtMoney(s.amount)}
-                        </td>
-                        <td style={{ textAlign: 'right' }}>{fmtMoney(s.estimatedMonthly)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div>
+                <div style={{ fontWeight: 600, marginBottom: 6 }}>
+                  New this month ({subChangesReport.newSubscriptions.length})
+                </div>
+                {subChangesReport.newSubscriptions.length === 0 ? (
+                  <div className="pf-kpi-sub">None</div>
+                ) : (
+                  <div className="pf-table-wrap">
+                    <table className="pf-table">
+                      <thead>
+                        <tr>
+                          <th>Merchant</th>
+                          <th>Category</th>
+                          <th>Cadence</th>
+                          <th>First charge</th>
+                          <th style={{ textAlign: 'right' }}>Charge Amount</th>
+                          <th style={{ textAlign: 'right' }}>Est. monthly</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {subChangesReport.newSubscriptions.map((s) => (
+                          <tr key={`${s.merchantName}-${s.date}`}>
+                            <td>{s.merchantName}</td>
+                            <td>{s.category}</td>
+                            <td>{s.cadence}</td>
+                            <td>{s.date}</td>
+                            <td className="pf-amount" style={{ textAlign: 'right' }}>
+                              {fmtMoney(s.amount)}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>{fmtMoney(s.estimatedMonthly)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -173,6 +173,27 @@ for (const theme of ['light', 'dark']) {
     await f.getByText('0 saved').waitFor({ state: 'visible' });
     await f.getByText('2 to review').waitFor({ state: 'visible' });
 
+    // 5. Large Bills tab cards are collapsible and expand back on toggle.
+    const collapsibleCards = [
+      { heading: /Upcoming Bills/, body: '#pf-upcoming-bills-body' },
+      { heading: 'Recurring Bills', body: '#pf-recurring-bills-body' },
+      { heading: 'Suggested Bills', body: '#pf-suggested-bills-body' },
+      { heading: 'Inactive Bills', body: '#pf-inactive-bills-body' },
+      { heading: 'Subscription Changes', body: '#pf-sub-changes-body' },
+    ];
+    for (const { heading, body } of collapsibleCards) {
+      const card = f.locator('.pf-card').filter({ has: f.getByRole('heading', { name: heading }) });
+      const headingBtn = card.getByRole('heading', { name: heading }).getByRole('button');
+      assert.equal(await headingBtn.getAttribute('aria-expanded'), 'true');
+      await card.locator(body).waitFor({ state: 'visible' });
+      await card.getByRole('button', { name: 'Collapse', exact: true }).click();
+      await card.locator(body).waitFor({ state: 'hidden' });
+      assert.equal(await headingBtn.getAttribute('aria-expanded'), 'false');
+      await card.getByRole('button', { name: 'Expand', exact: true }).click();
+      await card.locator(body).waitFor({ state: 'visible' });
+      assert.equal(await headingBtn.getAttribute('aria-expanded'), 'true');
+    }
+
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
   });
 }
