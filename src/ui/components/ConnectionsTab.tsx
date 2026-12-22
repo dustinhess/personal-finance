@@ -14,6 +14,8 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
   FileSpreadsheet,
   Landmark,
@@ -116,6 +118,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
   // Optimistic visibility state so checkboxes respond immediately while the server persists.
   const [optimisticExcluded, setOptimisticExcluded] = useState<Record<string, boolean>>({});
   const [showManualFallback, setShowManualFallback] = useState(false);
+  const [setupCollapsed, setSetupCollapsed] = useState(data.simplefin.connected);
   const [confirmUnlinkId, setConfirmUnlinkId] = useState<string | null>(null);
   const [confirmDeleteAccId, setConfirmDeleteAccId] = useState<string | null>(null);
   const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
@@ -214,6 +217,11 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
     }
   }, [data.simplefin.syncDaysWindow]);
 
+  // Auto-collapse SimpleFIN setup once connected (and re-expand if disconnected).
+  useEffect(() => {
+    setSetupCollapsed(data.simplefin.connected);
+  }, [data.simplefin.connected]);
+
   // Never silently move a statement to a different account after a sync or deletion.
   const targetId = liveAccounts.some(a => a.accountId === importAccountId) ? importAccountId : '';
   useEffect(() => {
@@ -293,6 +301,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       if (res.dashboard) onDashboardUpdate(res.dashboard as DashboardPayload);
       setSetupToken('');
       setConnectionLabel('');
+      setSetupCollapsed(true);
       const synced = res.synced as
         | {
             accountsSynced?: number;
@@ -778,37 +787,36 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
 
       {/* Primary SimpleFIN Bridge Setup Card */}
       <div className="pf-card">
-        <div className="pf-card-header">
-          <h3 className="pf-card-title">
-            <Link2 size={15} /> SimpleFIN Bridge Setup (~$1.50/mo)
-          </h3>
-          <a
-            className="pf-btn pf-btn-sm pf-link-btn"
-            href={SIMPLEFIN_ACCOUNT_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => {
-              e.preventDefault();
-              void onOpenLink(SIMPLEFIN_ACCOUNT_URL);
-            }}
-          >
-            <ExternalLink size={12} /> Open SimpleFIN Bridge
-          </a>
-        </div>
-
-        <ol
-          style={{
-            margin: '0 0 14px',
-            paddingLeft: 18,
-            color: 'var(--pf-text-muted)',
-            fontSize: 12.5,
-            lineHeight: 1.6,
-          }}
+        <div
+          className="pf-card-header"
+          style={{ marginBottom: setupCollapsed ? 0 : undefined, flexWrap: 'wrap' }}
         >
-          <li>
-            Sign in to{' '}
+          <h3 className="pf-card-title">
+            <button
+              type="button"
+              className="pf-card-title"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'inherit',
+                font: 'inherit',
+              }}
+              aria-expanded={!setupCollapsed}
+              aria-controls="pf-simplefin-setup-body"
+              onClick={() => setSetupCollapsed((v) => !v)}
+            >
+              {setupCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              <Link2 size={15} /> SimpleFIN Bridge Setup (~$1.50/mo)
+            </button>
+          </h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {data.simplefin.connected && (
+              <span className="pf-badge pf-badge-live">Connected</span>
+            )}
             <a
-              className="pf-link"
+              className="pf-btn pf-btn-sm pf-link-btn"
               href={SIMPLEFIN_ACCOUNT_URL}
               target="_blank"
               rel="noopener noreferrer"
@@ -817,81 +825,120 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                 void onOpenLink(SIMPLEFIN_ACCOUNT_URL);
               }}
             >
-              SimpleFIN Bridge ({SIMPLEFIN_ACCOUNT_URL}) <ExternalLink size={11} />
-            </a>{' '}
-            and connect your bank or credit card accounts from institutions such as{' '}
-            <strong>Chase</strong>, <strong>Bank of America</strong>, or <strong>American Express</strong>.
-          </li>
-          <li>
-            Under <strong>Apps → New Connection</strong>, create a connection named{' '}
-            <code>Antigravity</code> and copy the one-time <strong>Setup Token</strong>.
-          </li>
-          <li>
-            Paste the token below—Antigravity will claim it once, encrypt the Access URL locally,
-            and sync all your balances, transactions, and investment holdings.
-          </li>
-        </ol>
-
-        <form onSubmit={handleConnectSimpleFin}>
-          <div className="pf-form-grid">
-            <div className="pf-field" style={{ gridColumn: '1 / -1' }}>
-              <label>SimpleFIN Setup Token (one-time base64 token)</label>
-              <input
-                className="pf-input"
-                type="password"
-                placeholder="Paste your SimpleFIN Setup Token here..."
-                value={setupToken}
-                onChange={(e) => setSetupToken(e.target.value)}
-              />
-            </div>
-            <div className="pf-field">
-              <label>Connection Label (Optional)</label>
-              <input
-                className="pf-input"
-                placeholder="e.g., Household Banks"
-                value={connectionLabel}
-                onChange={(e) => setConnectionLabel(e.target.value)}
-              />
-            </div>
-            <div className="pf-field">
-              <label>Transaction Sync Window</label>
-              <select
-                className="pf-select"
-                disabled={disabled}
-                value={syncDays}
-                onChange={async (e) => {
-                  const prevDays = syncDays;
-                  const days = Number(e.target.value);
-                  setSyncDays(days);
-                  setWorking(true);
-                  try {
-                    const res = await onCallTool('app_set_sync_window', {
-                      days,
-                      periodDays: data.periodDays,
-                    });
-                    if (res.dashboard) onDashboardUpdate(res.dashboard as DashboardPayload);
-                  } catch (err) {
-                    setSyncDays(prevDays);
-                    onNotify('error', (err as Error).message || 'Failed to update sync window.');
-                  } finally {
-                    setWorking(false);
-                  }
-                }}
-              >
-                <option value={7}>Last 7 days</option>
-                <option value={14}>Last 14 days</option>
-                <option value={30}>Last 30 days</option>
-                <option value={45}>Last 45 days (Max / Recommended)</option>
-              </select>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-            <button className="pf-btn pf-btn-primary" type="submit" disabled={disabled}>
-              <CheckCircle2 size={14} /> Claim Token &amp; Sync Accounts
+              <ExternalLink size={12} /> Open SimpleFIN Bridge
+            </a>
+            <button
+              type="button"
+              className="pf-btn pf-btn-sm"
+              aria-expanded={!setupCollapsed}
+              aria-controls="pf-simplefin-setup-body"
+              onClick={() => setSetupCollapsed((v) => !v)}
+            >
+              {setupCollapsed ? 'Expand' : 'Collapse'}
             </button>
           </div>
-        </form>
+        </div>
+
+        {!setupCollapsed && (
+          <div id="pf-simplefin-setup-body">
+            <ol
+              style={{
+                margin: '0 0 14px',
+                paddingLeft: 18,
+                color: 'var(--pf-text-muted)',
+                fontSize: 12.5,
+                lineHeight: 1.6,
+              }}
+            >
+              <li>
+                Sign in to{' '}
+                <a
+                  className="pf-link"
+                  href={SIMPLEFIN_ACCOUNT_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void onOpenLink(SIMPLEFIN_ACCOUNT_URL);
+                  }}
+                >
+                  SimpleFIN Bridge ({SIMPLEFIN_ACCOUNT_URL}) <ExternalLink size={11} />
+                </a>{' '}
+                and connect your bank or credit card accounts from institutions such as{' '}
+                <strong>Chase</strong>, <strong>Bank of America</strong>, or <strong>American Express</strong>.
+              </li>
+              <li>
+                Under <strong>Apps → New Connection</strong>, create a connection named{' '}
+                <code>Antigravity</code> and copy the one-time <strong>Setup Token</strong>.
+              </li>
+              <li>
+                Paste the token below—Antigravity will claim it once, encrypt the Access URL locally,
+                and sync all your balances, transactions, and investment holdings.
+              </li>
+            </ol>
+
+            <form onSubmit={handleConnectSimpleFin}>
+              <div className="pf-form-grid">
+                <div className="pf-field" style={{ gridColumn: '1 / -1' }}>
+                  <label>SimpleFIN Setup Token (one-time base64 token)</label>
+                  <input
+                    className="pf-input"
+                    type="password"
+                    placeholder="Paste your SimpleFIN Setup Token here..."
+                    value={setupToken}
+                    onChange={(e) => setSetupToken(e.target.value)}
+                  />
+                </div>
+                <div className="pf-field">
+                  <label>Connection Label (Optional)</label>
+                  <input
+                    className="pf-input"
+                    placeholder="e.g., Household Banks"
+                    value={connectionLabel}
+                    onChange={(e) => setConnectionLabel(e.target.value)}
+                  />
+                </div>
+                <div className="pf-field">
+                  <label>Transaction Sync Window</label>
+                  <select
+                    className="pf-select"
+                    disabled={disabled}
+                    value={syncDays}
+                    onChange={async (e) => {
+                      const prevDays = syncDays;
+                      const days = Number(e.target.value);
+                      setSyncDays(days);
+                      setWorking(true);
+                      try {
+                        const res = await onCallTool('app_set_sync_window', {
+                          days,
+                          periodDays: data.periodDays,
+                        });
+                        if (res.dashboard) onDashboardUpdate(res.dashboard as DashboardPayload);
+                      } catch (err) {
+                        setSyncDays(prevDays);
+                        onNotify('error', (err as Error).message || 'Failed to update sync window.');
+                      } finally {
+                        setWorking(false);
+                      }
+                    }}
+                  >
+                    <option value={7}>Last 7 days</option>
+                    <option value={14}>Last 14 days</option>
+                    <option value={30}>Last 30 days</option>
+                    <option value={45}>Last 45 days (Max / Recommended)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                <button className="pf-btn pf-btn-primary" type="submit" disabled={disabled}>
+                  <CheckCircle2 size={14} /> Claim Token &amp; Sync Accounts
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
 
       {/* Connected Feeds List */}

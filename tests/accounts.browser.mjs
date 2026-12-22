@@ -97,6 +97,21 @@ test('accounts and investments in the bundled dashboard', async t => {
   const settle=()=>f.locator('body').evaluate(el=>new Promise(resolve=>el.ownerDocument.defaultView.requestAnimationFrame(
     ()=>el.ownerDocument.defaultView.requestAnimationFrame(()=>resolve(true)))));
   await button('Manage Accounts').click();
+  await t.test('SimpleFIN Bridge Setup starts collapsed when connected and toggles',async()=>{
+    const setupCard=section('SimpleFIN Bridge Setup');
+    const toggle=button('Expand',setupCard);
+    assert.ok(await toggle.isVisible());
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await setupCard.locator('#pf-simplefin-setup-body').count(),0);
+    assert.equal(await setupCard.getByPlaceholder('Paste your SimpleFIN Setup Token here...').count(),0);
+    await toggle.click();
+    assert.ok(await setupCard.locator('#pf-simplefin-setup-body').isVisible());
+    assert.ok(await setupCard.getByPlaceholder('Paste your SimpleFIN Setup Token here...').isVisible());
+    const collapseBtn=button('Collapse',setupCard);
+    assert.equal(await collapseBtn.getAttribute('aria-expanded'),'true');
+    await collapseBtn.click();
+    assert.equal(await setupCard.locator('#pf-simplefin-setup-body').count(),0);
+  });
   await button('Show',section('Optional Fallback')).click();
   await t.test('failed credit limit changes restore the saved amount',async()=>{
     const limit=f.getByPlaceholder('e.g. 15000');
@@ -288,4 +303,70 @@ test('accounts and investments in the bundled dashboard', async t => {
     assert.ok(mobile.docOverflow<=1,`expected no page horizontal overflow on mobile (overflow=${mobile.docOverflow}px)`);
   });
   assert.deepEqual(errors,[]);
+});
+
+test('SimpleFIN Bridge Setup auto-collapses after connecting', async t => {
+  const store = await createStore(t);
+  const dashboard = store.getDashboardPayload({periodDays:30});
+  dashboard.simplefin.connected = false;
+  const browser = await chromium.launch({channel:'chrome',headless:true});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3000);
+  await page.route('**/*', route => route.abort());
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.evaluate(({html, dashboard}) => {
+    window.addEventListener('message', event => {
+      const {method, id, params} = event.data;
+      if (id === undefined) return;
+      const result = {content: [], structuredContent: {}};
+      const name = params?.name;
+      if (method === 'ui/initialize') {
+        Object.assign(result, {
+          protocolVersion: params.protocolVersion,
+          hostInfo: {name: 'test', version: '1'},
+          hostCapabilities: {},
+          hostContext: {theme: 'light'},
+        });
+      } else if (name === 'app_get_dashboard') {
+        result.structuredContent = dashboard;
+      } else if (name === 'app_connect_simplefin') {
+        dashboard.simplefin.connected = true;
+        result.structuredContent = {
+          dashboard,
+          synced: {accountsSynced: 1, transactionsSynced: 0, holdingsSynced: 0},
+        };
+      }
+      event.source.postMessage({jsonrpc: '2.0', id, result}, '*');
+    });
+    const iframe = document.createElement('iframe');
+    iframe.width = 1200;
+    iframe.height = 900;
+    iframe.srcdoc = html;
+    document.body.append(iframe);
+  }, {html: readFileSync('dist/app.html', 'utf8'), dashboard});
+  const f = page.frameLocator('iframe');
+  const button = (name, root = f) => root.getByRole('button', {name, exact: true}).first();
+  const section = name => f.locator('.pf-card').filter({has: f.locator('h3').filter({hasText: name})}).first();
+
+  await button('Connect SimpleFIN').click();
+  const setupCard = section('SimpleFIN Bridge Setup');
+  const tokenInput = setupCard.getByPlaceholder('Paste your SimpleFIN Setup Token here...');
+  assert.ok(await tokenInput.isVisible());
+  assert.equal(await button('Collapse', setupCard).getAttribute('aria-expanded'), 'true');
+
+  // Manual collapse and re-expand before connecting
+  await button('Collapse', setupCard).click();
+  assert.equal(await setupCard.locator('#pf-simplefin-setup-body').count(), 0);
+  await button('Expand', setupCard).click();
+  assert.ok(await tokenInput.isVisible());
+
+  // Submitting a setup token auto-collapses the panel
+  await tokenInput.fill('dGVzdC10b2tlbi1wbGFjZWhvbGRlcg==');
+  await button('Claim Token & Sync Accounts', setupCard).click();
+  await setupCard.getByText('Connected', {exact: true}).waitFor();
+  assert.equal(await button('Expand', setupCard).getAttribute('aria-expanded'), 'false');
+  assert.equal(await setupCard.locator('#pf-simplefin-setup-body').count(), 0);
+  assert.deepEqual(errors, []);
 });
