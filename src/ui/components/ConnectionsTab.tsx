@@ -118,7 +118,9 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
   // Optimistic visibility state so checkboxes respond immediately while the server persists.
   const [optimisticExcluded, setOptimisticExcluded] = useState<Record<string, boolean>>({});
   const [showManualFallback, setShowManualFallback] = useState(false);
+  const [dataSourceCollapsed, setDataSourceCollapsed] = useState(data.simplefin.connected);
   const [setupCollapsed, setSetupCollapsed] = useState(data.simplefin.connected);
+  const [connectionsCollapsed, setConnectionsCollapsed] = useState(data.simplefin.connected);
   const [confirmUnlinkId, setConfirmUnlinkId] = useState<string | null>(null);
   const [confirmDeleteAccId, setConfirmDeleteAccId] = useState<string | null>(null);
   const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
@@ -217,9 +219,11 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
     }
   }, [data.simplefin.syncDaysWindow]);
 
-  // Auto-collapse SimpleFIN setup once connected (and re-expand if disconnected).
+  // Auto-collapse SimpleFIN setup, data source, and connections once connected (and re-expand if disconnected).
   useEffect(() => {
+    setDataSourceCollapsed(data.simplefin.connected);
     setSetupCollapsed(data.simplefin.connected);
+    setConnectionsCollapsed(data.simplefin.connected);
   }, [data.simplefin.connected]);
 
   // Never silently move a statement to a different account after a sync or deletion.
@@ -301,7 +305,9 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       if (res.dashboard) onDashboardUpdate(res.dashboard as DashboardPayload);
       setSetupToken('');
       setConnectionLabel('');
+      setDataSourceCollapsed(true);
       setSetupCollapsed(true);
+      setConnectionsCollapsed(true);
       const synced = res.synced as
         | {
             accountsSynced?: number;
@@ -755,34 +761,69 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Active Data Mode Card */}
       <div className="pf-card">
-        <div className="pf-card-header" style={{ marginBottom: 8 }}>
+        <div
+          className="pf-card-header"
+          style={{ marginBottom: dataSourceCollapsed ? 0 : 8, flexWrap: 'wrap' }}
+        >
           <h3 className="pf-card-title">
-            <Landmark size={15} /> Active Data Source
+            <button
+              type="button"
+              className="pf-card-title"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'inherit',
+                font: 'inherit',
+              }}
+              aria-expanded={!dataSourceCollapsed}
+              aria-controls="pf-data-source-body"
+              onClick={() => setDataSourceCollapsed((v) => !v)}
+            >
+              {dataSourceCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              <Landmark size={15} /> Active Data Source
+            </button>
           </h3>
-          <span className={`pf-badge ${data.mode === 'demo' ? 'pf-badge-demo' : 'pf-badge-live'}`}>
-            {data.mode === 'demo' ? 'Demo Mode (Sample Data)' : 'SimpleFIN / Live Accounts'}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span className={`pf-badge ${data.mode === 'demo' ? 'pf-badge-demo' : 'pf-badge-live'}`}>
+              {data.mode === 'demo' ? 'Demo Mode (Sample Data)' : 'SimpleFIN / Live Accounts'}
+            </span>
+            <button
+              type="button"
+              className="pf-btn pf-btn-sm"
+              aria-expanded={!dataSourceCollapsed}
+              aria-controls="pf-data-source-body"
+              onClick={() => setDataSourceCollapsed((v) => !v)}
+            >
+              {dataSourceCollapsed ? 'Expand' : 'Collapse'}
+            </button>
+          </div>
         </div>
-        <p style={{ margin: '0 0 12px', color: 'var(--pf-text-muted)', fontSize: 12.5 }}>
-          Demo data and your real SimpleFIN accounts are stored in completely separate local
-          partitions.
-        </p>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button
-            className={`pf-btn ${data.mode === 'demo' ? 'pf-btn-primary' : ''}`}
-            disabled={disabled}
-            onClick={() => handleSetMode('demo')}
-          >
-            Demo Mode
-          </button>
-          <button
-            className={`pf-btn ${data.mode === 'live' ? 'pf-btn-primary' : ''}`}
-            disabled={disabled}
-            onClick={() => handleSetMode('live')}
-          >
-            My SimpleFIN Accounts
-          </button>
-        </div>
+        {!dataSourceCollapsed && (
+          <div id="pf-data-source-body">
+            <p style={{ margin: '0 0 12px', color: 'var(--pf-text-muted)', fontSize: 12.5 }}>
+              Demo data and your real SimpleFIN accounts are stored in completely separate local
+              partitions.
+            </p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                className={`pf-btn ${data.mode === 'demo' ? 'pf-btn-primary' : ''}`}
+                disabled={disabled}
+                onClick={() => handleSetMode('demo')}
+              >
+                Demo Mode
+              </button>
+              <button
+                className={`pf-btn ${data.mode === 'live' ? 'pf-btn-primary' : ''}`}
+                disabled={disabled}
+                onClick={() => handleSetMode('live')}
+              >
+                My SimpleFIN Accounts
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Primary SimpleFIN Bridge Setup Card */}
@@ -943,180 +984,215 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
 
       {/* Connected Feeds List */}
       <div className="pf-card">
-        <div className="pf-card-header">
-          <h3 className="pf-card-title">
-            Active Connections ({data.mode === 'demo' ? 'Demo' : 'Live'})
-          </h3>
-          {data.simplefin.lastSyncedAt &&
-            data.mode === 'live' &&
-            fmtIsoDateTime(data.simplefin.lastSyncedAt) && (
-              <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
-                Last synced {fmtIsoDateTime(data.simplefin.lastSyncedAt)}
-              </span>
-            )}
-        </div>
-
-        {(() => {
-          const cachedSyncNotice =
-            data.mode === 'live'
-              ? getCachedSyncNotice(data.simplefin.lastSyncedAt, data.accounts)
-              : null;
-          if (!cachedSyncNotice) return null;
-          return (
-            <div
-              role="status"
-              style={{
-                background: 'var(--pf-warn-soft)',
-                border: '1px solid rgba(245, 158, 11, 0.35)',
-                borderRadius: 'var(--pf-radius-sm)',
-                padding: '8px 10px',
-                fontSize: 12,
-                marginBottom: 10,
-              }}
-            >
-              {cachedSyncNotice.note}
-            </div>
-          );
-        })()}
-
         <div
-          style={{
-            marginBottom: 12,
-            paddingBottom: 10,
-            borderBottom: '1px solid var(--pf-border-subtle)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            flexWrap: 'wrap',
-            fontSize: 12,
-          }}
+          className="pf-card-header"
+          style={{ marginBottom: connectionsCollapsed ? 0 : undefined, flexWrap: 'wrap' }}
         >
-          {data.simplefin.connected && (
+          <h3 className="pf-card-title">
             <button
-              className="pf-btn"
               type="button"
-              disabled={disabled}
-              onClick={handleSyncSimpleFin}
-            >
-              <RefreshCw size={13} className={working ? 'pf-spin' : ''} /> Full Sync
-            </button>
-          )}
-          <label
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap',
-              fontWeight: 500,
-            }}
-          >
-            Auto-sync schedule
-            <select
-              className="pf-select"
-              style={{ width: 'auto', minWidth: 150, padding: '4px 8px', fontSize: 12 }}
-              value={
-                data.simplefin.autoSyncFrequency ??
-                (data.simplefin.autoSyncWeekly ? 'weekly' : 'off')
-              }
-              disabled={disabled}
-              onChange={async (e) => {
-                const frequency = e.target.value as AutoSyncFrequency;
-                setWorking(true);
-                try {
-                  const res = await onCallTool('app_set_auto_sync', {
-                    frequency,
-                    periodDays: data.periodDays,
-                  });
-                  if (res.dashboard) onDashboardUpdate(res.dashboard as DashboardPayload);
-                  onNotify(
-                    'info',
-                    frequency === 'off'
-                      ? 'Automatic SimpleFIN sync disabled.'
-                      : `Automatic SimpleFIN sync set to ${frequency}.`,
-                  );
-                } catch (err) {
-                  onNotify('error', (err as Error).message || 'Failed to update auto-sync setting.');
-                } finally {
-                  setWorking(false);
-                }
+              className="pf-card-title"
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'inherit',
+                font: 'inherit',
               }}
+              aria-expanded={!connectionsCollapsed}
+              aria-controls="pf-active-connections-body"
+              onClick={() => setConnectionsCollapsed((v) => !v)}
             >
-              <option value="daily">Daily (recommended)</option>
-              <option value="weekly">Weekly</option>
-              <option value="off">Off</option>
-            </select>
-          </label>
-          <span style={{ color: 'var(--pf-text-subtle)', fontSize: 11.5 }}>
-            {(data.simplefin.autoSyncFrequency ?? (data.simplefin.autoSyncWeekly ? 'weekly' : 'off')) !==
-              'off' &&
-            data.simplefin.nextAutoSyncAt &&
-            fmtIsoDateTime(data.simplefin.nextAutoSyncAt)
-              ? `Next auto-sync: ${fmtIsoDateTime(data.simplefin.nextAutoSyncAt)}`
-              : 'Auto-sync off · History is retained locally beyond 45 days'}
-          </span>
+              {connectionsCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              Active Connections ({data.mode === 'demo' ? 'Demo' : 'Live'})
+            </button>
+          </h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {data.simplefin.lastSyncedAt &&
+              data.mode === 'live' &&
+              fmtIsoDateTime(data.simplefin.lastSyncedAt) && (
+                <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
+                  Last synced {fmtIsoDateTime(data.simplefin.lastSyncedAt)}
+                </span>
+              )}
+            <button
+              type="button"
+              className="pf-btn pf-btn-sm"
+              aria-expanded={!connectionsCollapsed}
+              aria-controls="pf-active-connections-body"
+              onClick={() => setConnectionsCollapsed((v) => !v)}
+            >
+              {connectionsCollapsed ? 'Expand' : 'Collapse'}
+            </button>
+          </div>
         </div>
 
-        {data.connections.length === 0 ? (
-          <div className="pf-empty">
-            No SimpleFIN connection yet. Paste your SimpleFIN Setup Token above to sync your banks.
-          </div>
-        ) : (
-          <div className="pf-account-list">
-            {data.connections.map((conn) => (
-              <div
-                key={conn.itemId}
-                className="pf-account-row"
-                style={{ cursor: 'default' }}
-              >
-                <div className="pf-account-left">
-                  <span className="pf-dot" style={{ background: conn.accentColor }} />
-                  <div>
-                    <div className="pf-account-name">{conn.label}</div>
-                    <div className="pf-account-sub">
-                      <span className="pf-badge pf-badge-neutral">{conn.provider}</span>
-                      <span>{conn.accountCount} account(s)</span>
-                      {conn.lastSyncedAt && fmtIsoDate(conn.lastSyncedAt) && (
-                        <span>Synced {fmtIsoDate(conn.lastSyncedAt)}</span>
-                      )}
-                      {conn.lastError && (
-                        <span className="pf-danger-text">{conn.lastError}</span>
-                      )}
-                    </div>
-                  </div>
+        {!connectionsCollapsed && (
+          <div id="pf-active-connections-body">
+            {(() => {
+              const cachedSyncNotice =
+                data.mode === 'live'
+                  ? getCachedSyncNotice(data.simplefin.lastSyncedAt, data.accounts)
+                  : null;
+              if (!cachedSyncNotice) return null;
+              return (
+                <div
+                  role="status"
+                  style={{
+                    background: 'var(--pf-warn-soft)',
+                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                    borderRadius: 'var(--pf-radius-sm)',
+                    padding: '8px 10px',
+                    fontSize: 12,
+                    marginBottom: 10,
+                  }}
+                >
+                  {cachedSyncNotice.note}
                 </div>
-                {!conn.isDemo && (
-                  <div style={{ display: 'inline-flex', gap: 6, flexShrink: 0 }}>
-                    {confirmUnlinkId === conn.itemId ? (
-                      <>
-                        <button
-                          className="pf-btn pf-btn-sm pf-btn-danger"
-                          disabled={disabled}
-                          onClick={() => handleUnlink(conn.itemId, conn.label)}
-                          title="Permanently delete this connection and all locally cached accounts, snapshots, and transactions"
-                        >
-                          <Trash2 size={12} /> Confirm Delete
-                        </button>
-                        <button
-                          className="pf-btn pf-btn-sm"
-                          disabled={disabled}
-                          onClick={() => setConfirmUnlinkId(null)}
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        className="pf-btn pf-btn-sm pf-btn-danger"
-                        disabled={disabled}
-                        onClick={() => setConfirmUnlinkId(conn.itemId)}
-                      >
-                        <Trash2 size={12} /> Disconnect
-                      </button>
+              );
+            })()}
+
+            <div
+              style={{
+                marginBottom: 12,
+                paddingBottom: 10,
+                borderBottom: '1px solid var(--pf-border-subtle)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                flexWrap: 'wrap',
+                fontSize: 12,
+              }}
+            >
+              {data.simplefin.connected && (
+                <button
+                  className="pf-btn"
+                  type="button"
+                  disabled={disabled}
+                  onClick={handleSyncSimpleFin}
+                >
+                  <RefreshCw size={13} className={working ? 'pf-spin' : ''} /> Full Sync
+                </button>
+              )}
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  fontWeight: 500,
+                }}
+              >
+                Auto-sync schedule
+                <select
+                  className="pf-select"
+                  style={{ width: 'auto', minWidth: 150, padding: '4px 8px', fontSize: 12 }}
+                  value={
+                    data.simplefin.autoSyncFrequency ??
+                    (data.simplefin.autoSyncWeekly ? 'weekly' : 'off')
+                  }
+                  disabled={disabled}
+                  onChange={async (e) => {
+                    const frequency = e.target.value as AutoSyncFrequency;
+                    setWorking(true);
+                    try {
+                      const res = await onCallTool('app_set_auto_sync', {
+                        frequency,
+                        periodDays: data.periodDays,
+                      });
+                      if (res.dashboard) onDashboardUpdate(res.dashboard as DashboardPayload);
+                      onNotify(
+                        'info',
+                        frequency === 'off'
+                          ? 'Automatic SimpleFIN sync disabled.'
+                          : `Automatic SimpleFIN sync set to ${frequency}.`,
+                      );
+                    } catch (err) {
+                      onNotify('error', (err as Error).message || 'Failed to update auto-sync setting.');
+                    } finally {
+                      setWorking(false);
+                    }
+                  }}
+                >
+                  <option value="daily">Daily (recommended)</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="off">Off</option>
+                </select>
+              </label>
+              <span style={{ color: 'var(--pf-text-subtle)', fontSize: 11.5 }}>
+                {(data.simplefin.autoSyncFrequency ?? (data.simplefin.autoSyncWeekly ? 'weekly' : 'off')) !==
+                  'off' &&
+                data.simplefin.nextAutoSyncAt &&
+                fmtIsoDateTime(data.simplefin.nextAutoSyncAt)
+                  ? `Next auto-sync: ${fmtIsoDateTime(data.simplefin.nextAutoSyncAt)}`
+                  : 'Auto-sync off · History is retained locally beyond 45 days'}
+              </span>
+            </div>
+
+            {data.connections.length === 0 ? (
+              <div className="pf-empty">
+                No SimpleFIN connection yet. Paste your SimpleFIN Setup Token above to sync your banks.
+              </div>
+            ) : (
+              <div className="pf-account-list">
+                {data.connections.map((conn) => (
+                  <div
+                    key={conn.itemId}
+                    className="pf-account-row"
+                    style={{ cursor: 'default' }}
+                  >
+                    <div className="pf-account-left">
+                      <span className="pf-dot" style={{ background: conn.accentColor }} />
+                      <div>
+                        <div className="pf-account-name">{conn.label}</div>
+                        <div className="pf-account-sub">
+                          <span className="pf-badge pf-badge-neutral">{conn.provider}</span>
+                          <span>{conn.accountCount} account(s)</span>
+                          {conn.lastSyncedAt && fmtIsoDate(conn.lastSyncedAt) && (
+                            <span>Synced {fmtIsoDate(conn.lastSyncedAt)}</span>
+                          )}
+                          {conn.lastError && (
+                            <span className="pf-danger-text">{conn.lastError}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    {!conn.isDemo && (
+                      <div style={{ display: 'inline-flex', gap: 6, flexShrink: 0 }}>
+                        {confirmUnlinkId === conn.itemId ? (
+                          <>
+                            <button
+                              className="pf-btn pf-btn-sm pf-btn-danger"
+                              disabled={disabled}
+                              onClick={() => handleUnlink(conn.itemId, conn.label)}
+                              title="Permanently delete this connection and all locally cached accounts, snapshots, and transactions"
+                            >
+                              <Trash2 size={12} /> Confirm Delete
+                            </button>
+                            <button
+                              className="pf-btn pf-btn-sm"
+                              disabled={disabled}
+                              onClick={() => setConfirmUnlinkId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            className="pf-btn pf-btn-sm pf-btn-danger"
+                            disabled={disabled}
+                            onClick={() => setConfirmUnlinkId(conn.itemId)}
+                          >
+                            <Trash2 size={12} /> Disconnect
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
+                ))}
               </div>
-            ))}
+            )}
           </div>
         )}
       </div>

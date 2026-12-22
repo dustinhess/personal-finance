@@ -97,20 +97,24 @@ test('accounts and investments in the bundled dashboard', async t => {
   const settle=()=>f.locator('body').evaluate(el=>new Promise(resolve=>el.ownerDocument.defaultView.requestAnimationFrame(
     ()=>el.ownerDocument.defaultView.requestAnimationFrame(()=>resolve(true)))));
   await button('Manage Accounts').click();
-  await t.test('SimpleFIN Bridge Setup starts collapsed when connected and toggles',async()=>{
-    const setupCard=section('SimpleFIN Bridge Setup');
-    const toggle=button('Expand',setupCard);
-    assert.ok(await toggle.isVisible());
-    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
-    assert.equal(await setupCard.locator('#pf-simplefin-setup-body').count(),0);
-    assert.equal(await setupCard.getByPlaceholder('Paste your SimpleFIN Setup Token here...').count(),0);
-    await toggle.click();
-    assert.ok(await setupCard.locator('#pf-simplefin-setup-body').isVisible());
-    assert.ok(await setupCard.getByPlaceholder('Paste your SimpleFIN Setup Token here...').isVisible());
-    const collapseBtn=button('Collapse',setupCard);
-    assert.equal(await collapseBtn.getAttribute('aria-expanded'),'true');
-    await collapseBtn.click();
-    assert.equal(await setupCard.locator('#pf-simplefin-setup-body').count(),0);
+  await t.test('Active Data Source, SimpleFIN Bridge Setup, and Active Connections start collapsed when connected and toggle',async()=>{
+    for (const [heading, bodyId] of [
+      ['Active Data Source', '#pf-data-source-body'],
+      ['SimpleFIN Bridge Setup', '#pf-simplefin-setup-body'],
+      ['Active Connections', '#pf-active-connections-body'],
+    ]) {
+      const card=section(heading);
+      const toggle=button('Expand',card);
+      assert.ok(await toggle.isVisible());
+      assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+      assert.equal(await card.locator(bodyId).count(),0);
+      await toggle.click();
+      assert.ok(await card.locator(bodyId).isVisible());
+      const collapseBtn=button('Collapse',card);
+      assert.equal(await collapseBtn.getAttribute('aria-expanded'),'true');
+      await collapseBtn.click();
+      assert.equal(await card.locator(bodyId).count(),0);
+    }
   });
   await button('Show',section('Optional Fallback')).click();
   await t.test('failed credit limit changes restore the saved amount',async()=>{
@@ -351,10 +355,20 @@ test('SimpleFIN Bridge Setup auto-collapses after connecting', async t => {
   const section = name => f.locator('.pf-card').filter({has: f.locator('h3').filter({hasText: name})}).first();
 
   await button('Connect SimpleFIN').click();
+  const dataSourceCard = section('Active Data Source');
   const setupCard = section('SimpleFIN Bridge Setup');
+  const connectionsCard = section('Active Connections');
   const tokenInput = setupCard.getByPlaceholder('Paste your SimpleFIN Setup Token here...');
-  assert.ok(await tokenInput.isVisible());
-  assert.equal(await button('Collapse', setupCard).getAttribute('aria-expanded'), 'true');
+
+  // All three panels start expanded when not connected
+  for (const [card, bodyId] of [
+    [dataSourceCard, '#pf-data-source-body'],
+    [setupCard, '#pf-simplefin-setup-body'],
+    [connectionsCard, '#pf-active-connections-body'],
+  ]) {
+    assert.ok(await card.locator(bodyId).isVisible());
+    assert.equal(await button('Collapse', card).getAttribute('aria-expanded'), 'true');
+  }
 
   // Manual collapse and re-expand before connecting
   await button('Collapse', setupCard).click();
@@ -362,11 +376,17 @@ test('SimpleFIN Bridge Setup auto-collapses after connecting', async t => {
   await button('Expand', setupCard).click();
   assert.ok(await tokenInput.isVisible());
 
-  // Submitting a setup token auto-collapses the panel
+  // Submitting a setup token auto-collapses all three panels
   await tokenInput.fill('dGVzdC10b2tlbi1wbGFjZWhvbGRlcg==');
   await button('Claim Token & Sync Accounts', setupCard).click();
   await setupCard.getByText('Connected', {exact: true}).waitFor();
-  assert.equal(await button('Expand', setupCard).getAttribute('aria-expanded'), 'false');
-  assert.equal(await setupCard.locator('#pf-simplefin-setup-body').count(), 0);
+  for (const [card, bodyId] of [
+    [dataSourceCard, '#pf-data-source-body'],
+    [setupCard, '#pf-simplefin-setup-body'],
+    [connectionsCard, '#pf-active-connections-body'],
+  ]) {
+    assert.equal(await button('Expand', card).getAttribute('aria-expanded'), 'false');
+    assert.equal(await card.locator(bodyId).count(), 0);
+  }
   assert.deepEqual(errors, []);
 });
