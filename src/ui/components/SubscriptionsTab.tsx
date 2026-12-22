@@ -243,7 +243,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
     false,
     isBool,
   );
-  // Subscription changes (new / ended this month) state
+  // Subscription changes (new this month) state
   const [subChangesMonth, setSubChangesMonth] = usePersistedState<string>(
     'subscriptions.changesMonth',
     '',
@@ -252,7 +252,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
   const effectiveSubChangesMonth = subChangesMonth || localMonthKey();
   const subChangesMonths = useMemo(() => subChangeMonthOptions(24), []);
   const [subChangesReport, setSubChangesReport] = useState<
-    Pick<MonthlyReport, 'month' | 'label' | 'newSubscriptions' | 'endedSubscriptions'> | null
+    Pick<MonthlyReport, 'month' | 'label' | 'newSubscriptions'> | null
   >(null);
   const [subChangesLoading, setSubChangesLoading] = useState(false);
   const [subChangesError, setSubChangesError] = useState<string | null>(null);
@@ -1916,7 +1916,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
         );
       })()}
 
-      {/* Subscription Changes (New & Ended) */}
+      {/* Subscription Changes (New) */}
       <div className="pf-card">
         <div className="pf-card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
           <h3 className="pf-card-title">
@@ -1948,53 +1948,41 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
           <div className="pf-empty">Loading subscription changes…</div>
         ) : (
           <div>
-            {(
-              [
-                ['New this month', 'First charge', subChangesReport.newSubscriptions],
-                ['Ended this month', 'Last charge', subChangesReport.endedSubscriptions],
-              ] as const
-            ).map(([title, dateLabel, items], idx) => (
-              <div key={title} style={idx > 0 ? { marginTop: 12 } : undefined}>
-                <div style={{ fontWeight: 600, marginBottom: 6 }}>
-                  {title} ({items.length})
-                </div>
-                {items.length === 0 ? (
-                  <div className="pf-kpi-sub">None</div>
-                ) : (
-                  <div className="pf-table-wrap">
-                    <table className="pf-table">
-                      <thead>
-                        <tr>
-                          <th>Merchant</th>
-                          <th>Category</th>
-                          <th>Cadence</th>
-                          <th>{dateLabel}</th>
-                          <th style={{ textAlign: 'right' }}>Charge Amount</th>
-                          <th style={{ textAlign: 'right' }}>Est. monthly</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {items.map((s) => (
-                          <tr key={`${s.merchantName}-${s.date}`}>
-                            <td>{s.merchantName}</td>
-                            <td>{s.category}</td>
-                            <td>{s.cadence}</td>
-                            <td>{s.date}</td>
-                            <td className="pf-amount" style={{ textAlign: 'right' }}>
-                              {fmtMoney(s.amount)}
-                            </td>
-                            <td style={{ textAlign: 'right' }}>{fmtMoney(s.estimatedMonthly)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            ))}
-            <div className="pf-kpi-sub" style={{ marginTop: 8 }}>
-              Ended means the last charge landed this month and no charge has followed since.
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>
+              New this month ({subChangesReport.newSubscriptions.length})
             </div>
+            {subChangesReport.newSubscriptions.length === 0 ? (
+              <div className="pf-kpi-sub">None</div>
+            ) : (
+              <div className="pf-table-wrap">
+                <table className="pf-table">
+                  <thead>
+                    <tr>
+                      <th>Merchant</th>
+                      <th>Category</th>
+                      <th>Cadence</th>
+                      <th>First charge</th>
+                      <th style={{ textAlign: 'right' }}>Charge Amount</th>
+                      <th style={{ textAlign: 'right' }}>Est. monthly</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {subChangesReport.newSubscriptions.map((s) => (
+                      <tr key={`${s.merchantName}-${s.date}`}>
+                        <td>{s.merchantName}</td>
+                        <td>{s.category}</td>
+                        <td>{s.cadence}</td>
+                        <td>{s.date}</td>
+                        <td className="pf-amount" style={{ textAlign: 'right' }}>
+                          {fmtMoney(s.amount)}
+                        </td>
+                        <td style={{ textAlign: 'right' }}>{fmtMoney(s.estimatedMonthly)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </div>
