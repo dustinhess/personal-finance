@@ -806,6 +806,10 @@ export async function syncSimpleFinConnection(
       }
     }
 
+    if (!options?.balancesOnly) {
+      store.reconcileDividendReinvestments(0);
+    }
+
     store.updateConnectionStatus(
       itemId,
       connectionFailedAll ? 'error' : 'connected',

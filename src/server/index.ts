@@ -406,7 +406,30 @@ server.registerTool(
     const mode = store.getDataMode();
     const summary = store.getNetWorthSummary(mode);
     const allAccounts = sanitizeDeep(store.getAccounts(mode, { includeExcluded: true }));
-    const accounts = allAccounts.filter((a) => !a.isExcluded);
+    // Activity and balance freshness are separate from missing-provider exclusions.
+    const ranges = new Map(store.getAccountTransactionDateRanges(mode).map((row) => [row.accountId, row]));
+    const holdings = new Map<string, number>();
+    for (const h of store.getHoldings(mode)) holdings.set(h.accountId, (holdings.get(h.accountId) ?? 0) + 1);
+    const accounts = allAccounts.filter((a) => !a.isExcluded).map((a) => {
+      const range = ranges.get(a.accountId);
+      const updated = Date.parse(a.updatedAt);
+      const freshness = !Number.isFinite(updated) ? 'unknown' : accountFreshness(updated, a).isStale ? 'stale' : 'current';
+      return {
+        ...a,
+        freshness,
+        transactionCount: range?.transactionCount ?? 0,
+        earliestTransactionDate: range?.earliestDate ?? null,
+        holdingCount: holdings.get(a.accountId) ?? 0,
+      };
+    });
+    const coverage = {
+      included: accounts.length,
+      excluded: allAccounts.length - accounts.length,
+      currencies: [...new Set(accounts.map((a) => a.currency))],
+      stale: accounts.filter((a) => a.freshness === 'stale').length,
+      unknown: accounts.filter((a) => a.freshness === 'unknown').length,
+      withoutTransactions: accounts.filter((a) => !a.transactionCount).length,
+    };
     const excluded = allAccounts.filter((a) => a.isExcluded);
     const safeToPay = sanitizeDeep(store.getSafeToPaySummary(mode));
 
@@ -463,6 +486,7 @@ server.registerTool(
       mode,
       summary,
       accounts,
+      coverage,
       excludedAccounts: excluded,
     });
   },
@@ -589,7 +613,7 @@ server.registerTool(
       `Found ${txns.length} transaction(s) in ${mode} mode (net ${formatMoney(totalNet)}):`,
       ...txns.map(
         (t) =>
-          `- ${t.date} | ${t.merchantName} | ${formatMoney(t.categoryAmount ?? t.amount)} | ${t.matchedCategory ?? t.category}${t.categoryAmount != null ? ` (allocated from ${formatMoney(t.amount)})` : ''} | ${t.institutionName} — ${t.accountName}${t.pending ? ' [PENDING]' : ''}${t.tags && t.tags.length > 0 ? ` | #${t.tags.join(' #')}` : ''}${t.note ? ` | note: ${t.note}` : ''} [${t.transactionId}]`,
+          `- ${t.date} | ${t.merchantName} | ${formatMoney(t.categoryAmount ?? t.amount)} | ${t.matchedCategory ?? t.category}${t.categoryAmount != null ? ` (allocated from ${formatMoney(t.amount)})` : ''}${t.isDividendReinvestment ? ' [Dividend Reinvestment]' : ''} | ${t.institutionName} — ${t.accountName}${t.pending ? ' [PENDING]' : ''}${t.tags && t.tags.length > 0 ? ` | #${t.tags.join(' #')}` : ''}${t.note ? ` | note: ${t.note}` : ''} [${t.transactionId}]`,
       ),
     ];
 
@@ -2202,6 +2226,9 @@ server.registerTool(
           isDemo: false,
         });
         imported++;
+      }
+      if (target.type === 'investment' && imported > 0) {
+        store.reconcileDividendReinvestments(0, target.accountId);
       }
 
       if (updateBalanceFromStatement && parsed.detectedBalance !== null && balanceDate) {

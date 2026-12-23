@@ -357,6 +357,11 @@ export const MIGRATIONS: Migration[] = [
     name: 'statement balance dates',
     up: db => db.exec('ALTER TABLE accounts ADD COLUMN statement_balance_date TEXT;'),
   },
+  {
+    version: 3,
+    name: 'dividend reinvestment pairing',
+    up: db => db.exec('ALTER TABLE transactions ADD COLUMN drip_role TEXT;'),
+  },
 ];
 
 const userVersion = (db: DatabaseSync): number =>

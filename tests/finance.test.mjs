@@ -180,3 +180,95 @@ test('cash-flow comparisons preserve a prior net refund when measuring change', 
   assert.equal(dining.changeAmount, 60);
   assert.equal(dining.changePct, null);
 });
+
+test('same-fund investment DRIP pairs collapse to one positive dividend reinvestment row', async t => {
+  t.mock.timers.enable({apis:['Date'], now:new Date(2026, 11, 23, 12).getTime()});
+  const store = await createStore(t);
+  const brokerage = bank(store, 'investment');
+  const add = (id, date, amount, name, merchantName = 'Acme Brokerage') =>
+    store.upsertTransaction({
+      transactionId: id,
+      accountId: brokerage.accountId,
+      itemId: brokerage.itemId,
+      date,
+      name,
+      merchantName,
+      amount,
+      category: 'Transfer',
+      pending: false,
+      isDemo: false,
+    });
+
+  add('drip-pos', '2026-12-22', 83.84, 'Acme Total Stock Index Admiral');
+  add('drip-neg', '2026-12-22', -83.84, 'Acme Total Stock Index Admiral');
+  store.reconcileDividendReinvestments(0);
+
+  const visible = store.queryTransactions('live', { accountId: brokerage.accountId });
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0].transactionId, 'drip-pos');
+  assert.equal(visible[0].amount, 83.84);
+  assert.equal(visible[0].category, 'Income');
+  assert.equal(visible[0].isDividendReinvestment, true);
+
+  assert.equal(store.countTransactions('live', { accountId: brokerage.accountId }), 1);
+  assert.equal(store.summarizeTransactions('live', { accountId: brokerage.accountId }).netAmount, 83.84);
+  assert.equal(store.hasAccountTransaction(brokerage.accountId, 'drip-neg'), true);
+
+  const payout = store.getInvestmentPerformance({ period: '30d' }).dividendSummary;
+  assert.equal(payout.totalDividends, 83.84);
+  assert.equal(payout.dividendCount, 1);
+  assert.equal(payout.recentDividends[0].description, 'Acme Total Stock Index Admiral');
+
+  const savings = store.getInvestmentSavingsSummary({ accountId: brokerage.accountId });
+  assert.equal(savings.totalContributions, 0);
+  assert.equal(savings.totalWithdrawals, 0);
+
+  const cashFlow = store.getCashFlowAndSpending('live', { period: 'this_month' }).cashFlow;
+  assert.equal(cashFlow.totalIncome, 0);
+  assert.equal(cashFlow.totalSpending, 0);
+
+  // Re-upserting both raw legs on a subsequent sync keeps the single visible row.
+  add('drip-pos', '2026-12-22', 83.84, 'Acme Total Stock Index Admiral');
+  add('drip-neg', '2026-12-22', -83.84, 'Acme Total Stock Index Admiral');
+  store.reconcileDividendReinvestments(0);
+  assert.equal(store.countTransactions('live', { accountId: brokerage.accountId }), 1);
+});
+
+test('different-fund exchanges, depository offsets, and CASH pairs are not treated as DRIP', async t => {
+  t.mock.timers.enable({apis:['Date'], now:new Date(2026, 11, 23, 12).getTime()});
+  const store = await createStore(t);
+  const brokerage = bank(store, 'investment');
+  const checking = bank(store, 'depository');
+  const add = (acc, id, date, amount, name, merchantName = 'Acme') =>
+    store.upsertTransaction({
+      transactionId: id,
+      accountId: acc.accountId,
+      itemId: acc.itemId,
+      date,
+      name,
+      merchantName,
+      amount,
+      category: 'Transfer',
+      pending: false,
+      isDemo: false,
+    });
+
+  // Same-day fund exchange (different funds).
+  add(brokerage, 'ex-pos', '2026-12-16', 5000, 'Acme Bond Index Admiral');
+  add(brokerage, 'ex-neg', '2026-12-16', -5000, 'Acme Total Stock Index Admiral');
+  // Same-day CASH sweep pair.
+  add(brokerage, 'cash-pos', '2026-12-18', 100, 'CASH', 'CASH');
+  add(brokerage, 'cash-neg', '2026-12-18', -100, 'CASH', 'CASH');
+  // Depository account with identical opposite-sign rows.
+  add(checking, 'chk-pos', '2026-12-20', 50, 'Acme Total Stock Index Admiral');
+  add(checking, 'chk-neg', '2026-12-20', -50, 'Acme Total Stock Index Admiral');
+
+  store.reconcileDividendReinvestments(0);
+
+  const visible = store.queryTransactions('live');
+  assert.equal(visible.length, 6);
+  assert.ok(visible.every((txn) => !txn.isDividendReinvestment && txn.category === 'Transfer'));
+  const payout = store.getInvestmentPerformance({ period: '30d' }).dividendSummary;
+  assert.equal(payout.totalDividends, 0);
+  assert.equal(payout.dividendCount, 0);
+});

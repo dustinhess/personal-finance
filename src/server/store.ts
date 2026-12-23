@@ -163,9 +163,33 @@ const INVESTMENT_PAYOUT = /\b(?:dividends?|div|distributions?|reinv(?:est\w*)?|i
 const INVESTMENT_CONTRIBUTION = /\b(?:contributions?|deposits?|ach\s*(?:in|credit)|(?:electronic\s*)?bank\s*transfer|wire\s*in|transfer\s*from|auto[\s-]*invest|employee\s+deferrals?|employer\s+match(?:ing)?)\b/i;
 const INVESTMENT_WITHDRAWAL = /\b(?:withdrawals?|withdraw|ach\s*(?:out|debit)|wire\s*out|transfer\s*to|(?:required\s+minimum|retirement|participant|hardship)\s+distributions?|rmd)\b/i;
 const INVESTMENT_TRADE_PROCEEDS = /\b(?:sale\s+of|sold|sell|redemption|trade\s+proceeds)\b/i;
+const DRIP_EXCLUDE_PATTERN =
+  /\b(?:transfer|xfer|trnsfr|ach|wire|sweep|deposit|withdrawal|contribution|exchange|buy|bought|sell|sold|redemption)\b/i;
+
+function normalizeDripSecurityKey(name: string, merchantName: string): string {
+  const rawName = name.trim();
+  const rawMerchant = merchantName.trim();
+  if (/^cash$/i.test(rawName) || /^cash$/i.test(rawMerchant)) return '';
+  const combined = `${rawMerchant} ${rawName}`;
+  if (
+    INVESTMENT_CONTRIBUTION.test(combined) ||
+    INVESTMENT_WITHDRAWAL.test(combined) ||
+    INVESTMENT_TRADE_PROCEEDS.test(combined) ||
+    DRIP_EXCLUDE_PATTERN.test(combined)
+  ) {
+    return '';
+  }
+  const base = (rawName || rawMerchant)
+    .toLowerCase()
+    .replace(/\b(?:dividends?|div|distributions?|reinv(?:est(?:ment)?)?|drip)\b/gi, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return base.length >= 3 ? base : '';
+}
 
 function isInvestmentPayout(transaction: FinanceTransaction): boolean {
   if (transaction.pending || transaction.amount <= 0) return false;
+  if (transaction.isDividendReinvestment) return true;
   const description = `${transaction.merchantName} ${transaction.name}`;
   if (INVESTMENT_PAYOUT.test(description)) return true;
   // Income remains a fallback for older or custom entries with no specific description.
@@ -469,7 +493,7 @@ export class FinanceStore {
     // One-time re-categorization of stored live transactions whenever the merchant
     // categorization rules change (v5: brand/keyword tables in providers/categorizer.ts with
     // Insurance, Telecom and Gas & Fuel), preserving hand-set, merchant-rule and CSV categories.
-    const CATEGORY_RULES_VERSION = '7';
+    const CATEGORY_RULES_VERSION = '8';
     if (this.getSetting('category_rules_version') !== CATEGORY_RULES_VERSION) {
       this.recategorizeTransactions({ isDemo: 0 });
       this.setSetting('category_rules_version', CATEGORY_RULES_VERSION);
@@ -1398,6 +1422,9 @@ export class FinanceStore {
           .prepare('UPDATE account_snapshots SET type = ? WHERE account_id = ? AND is_demo = 0')
           .run(input.type, input.accountId);
       }
+      if (prevType === 'investment' || input.type === 'investment') {
+        this.reconcileDividendReinvestments(0, input.accountId);
+      }
       return true;
     });
   }
@@ -1851,6 +1878,7 @@ export class FinanceStore {
           const category = categorizeMerchant(text, r.amount, r.account_type ?? undefined);
           update.run(deleted.has(category) ? 'Other' : category, r.transaction_id);
         }
+        this.reconcileDividendReinvestments(isDemo);
         // Re-apply pattern rules on top of the fresh built-in categories.
         this.patternRules.applyAll(isDemo);
 
@@ -1950,6 +1978,155 @@ export class FinanceStore {
       'SELECT MAX(date) AS date FROM transactions WHERE account_id = ? AND is_demo = 0 AND pending = 0',
     ).get(accountId) as { date: string | null };
     return row.date;
+  }
+
+  /**
+   * Pairs same-account, same-fund opposite-sign transactions on investment accounts
+   * (such as Vanguard DRIP entries synced via SimpleFIN) into a single positive
+   * dividend row while keeping the offsetting negative row in SQLite for sync dedup.
+   */
+  public reconcileDividendReinvestments(isDemo: number, accountId?: string): void {
+    this.runInTransaction(() => {
+      const deleted = new Set(
+        (
+          this.db
+            .prepare("SELECT name FROM user_categories WHERE is_demo = ? AND kind = 'deleted'")
+            .all(isDemo) as Array<{ name: string }>
+        ).map((r) => r.name),
+      );
+      const params: Array<string | number> = [isDemo];
+      const accountFilter = accountId ? 'AND t.account_id = ?' : '';
+      if (accountId) params.push(accountId);
+
+      const rows = this.db
+        .prepare(
+          `SELECT t.transaction_id, t.account_id, t.date, t.name, t.merchant_name,
+                  t.amount, t.category, t.category_overridden, t.pending, t.drip_role,
+                  a.type AS account_type,
+                  EXISTS (
+                    SELECT 1 FROM transaction_splits sp WHERE sp.transaction_id = t.transaction_id
+                  ) AS has_splits
+           FROM transactions t
+           JOIN accounts a ON a.account_id = t.account_id
+           WHERE t.is_demo = ? ${accountFilter}
+             AND (a.type = 'investment' OR t.drip_role IS NOT NULL)`,
+        )
+        .all(...params) as Array<{
+        transaction_id: string;
+        account_id: string;
+        date: string;
+        name: string;
+        merchant_name: string;
+        amount: number;
+        category: string;
+        category_overridden: number;
+        pending: number;
+        drip_role: string | null;
+        account_type: string;
+        has_splits: number;
+      }>;
+
+      if (rows.length === 0) return;
+
+      const byAccount = new Map<string, typeof rows>();
+      for (const r of rows) {
+        const list = byAccount.get(r.account_id) ?? [];
+        list.push(r);
+        byAccount.set(r.account_id, list);
+      }
+
+      const toEpochDays = (isoDate: string): number =>
+        Math.round(new Date(`${isoDate}T12:00:00Z`).getTime() / 86_400_000);
+
+      const desiredRoles = new Map<string, 'dividend' | 'reinvestment' | null>();
+      for (const r of rows) desiredRoles.set(r.transaction_id, null);
+
+      for (const accRows of byAccount.values()) {
+        if (accRows[0].account_type !== 'investment') continue;
+        const posByKey = new Map<string, typeof rows>();
+        const negByKey = new Map<string, typeof rows>();
+
+        for (const r of accRows) {
+          if (r.pending !== 0 || r.amount === 0 || r.has_splits !== 0) continue;
+          if (
+            r.category_overridden === 1 &&
+            r.category !== 'Transfer' &&
+            r.category !== 'Income'
+          ) {
+            continue;
+          }
+          const securityKey = normalizeDripSecurityKey(r.name, r.merchant_name);
+          if (!securityKey) continue;
+          const cents = Math.round(Math.abs(r.amount) * 100);
+          if (cents <= 0) continue;
+          const key = `${cents}|${securityKey}`;
+          const target = r.amount > 0 ? posByKey : negByKey;
+          const list = target.get(key) ?? [];
+          list.push(r);
+          target.set(key, list);
+        }
+
+        for (const [key, positives] of posByKey) {
+          const negatives = negByKey.get(key);
+          if (!negatives?.length) continue;
+          positives.sort((a, b) => a.date.localeCompare(b.date) || a.transaction_id.localeCompare(b.transaction_id));
+          negatives.sort((a, b) => a.date.localeCompare(b.date) || a.transaction_id.localeCompare(b.transaction_id));
+
+          const usedPos = new Set<string>();
+          const usedNeg = new Set<string>();
+
+          // Pass 1: exact same calendar date; Pass 2: 1 day apart.
+          for (const maxDiff of [0, 1]) {
+            for (const pos of positives) {
+              if (usedPos.has(pos.transaction_id)) continue;
+              const posDay = toEpochDays(pos.date);
+              const match = negatives.find(
+                (neg) =>
+                  !usedNeg.has(neg.transaction_id) &&
+                  Math.abs(toEpochDays(neg.date) - posDay) <= maxDiff,
+              );
+              if (match) {
+                usedPos.add(pos.transaction_id);
+                usedNeg.add(match.transaction_id);
+                desiredRoles.set(pos.transaction_id, 'dividend');
+                desiredRoles.set(match.transaction_id, 'reinvestment');
+              }
+            }
+          }
+        }
+      }
+
+      const updateRole = this.db.prepare('UPDATE transactions SET drip_role = ? WHERE transaction_id = ?');
+      const updateRoleAndCategory = this.db.prepare(
+        'UPDATE transactions SET drip_role = ?, category = ? WHERE transaction_id = ?',
+      );
+
+      for (const r of rows) {
+        const desired = desiredRoles.get(r.transaction_id) ?? null;
+        if (desired === 'dividend') {
+          const needsCategory = r.category_overridden === 0 && r.category !== 'Income' && !deleted.has('Income');
+          if (r.drip_role !== 'dividend' || needsCategory) {
+            if (needsCategory) {
+              updateRoleAndCategory.run('dividend', 'Income', r.transaction_id);
+            } else {
+              updateRole.run('dividend', r.transaction_id);
+            }
+          }
+        } else if (desired === 'reinvestment') {
+          if (r.drip_role !== 'reinvestment') {
+            updateRole.run('reinvestment', r.transaction_id);
+          }
+        } else if (r.drip_role !== null) {
+          if (r.drip_role === 'dividend' && r.category_overridden === 0 && r.category === 'Income') {
+            const text = [r.merchant_name, r.name].filter(Boolean).join(' ');
+            const fallback = categorizeMerchant(text, r.amount, r.account_type);
+            updateRoleAndCategory.run(null, deleted.has(fallback) ? 'Other' : fallback, r.transaction_id);
+          } else {
+            updateRole.run(null, r.transaction_id);
+          }
+        }
+      }
+    });
   }
 
   public upsertTransaction(input: {
@@ -2738,7 +2915,11 @@ export class FinanceStore {
     query: TransactionQuery,
   ): { source: string; amount: string; whereSql: string; params: Array<string | number> } {
     const isDemo = mode === 'demo' ? 1 : 0;
-    const where: string[] = ['t.is_demo = ?', "COALESCE(NULLIF(UPPER(TRIM(a.currency)), ''), 'USD') = 'USD'"];
+    const where: string[] = [
+      't.is_demo = ?',
+      "COALESCE(NULLIF(UPPER(TRIM(a.currency)), ''), 'USD') = 'USD'",
+      "COALESCE(t.drip_role, '') != 'reinvestment'",
+    ];
     const params: Array<string | number> = [isDemo];
 
     if (query.accountId) {
@@ -3032,7 +3213,7 @@ export class FinanceStore {
                 COALESCE(a.institution_name, i.institution_name) AS institution_name,
                 a.item_id AS item_id, t.date, t.name, t.merchant_name,
                 t.amount, ${amount} AS filtered_amount, t.category, t.pending, t.payment_channel, t.is_demo,
-                t.category_overridden, t.note, t.exclude_from_spending, t.tags, t.display_name
+                t.category_overridden, t.note, t.exclude_from_spending, t.tags, t.display_name, t.drip_role
          FROM ${source}
          JOIN accounts a ON a.account_id = t.account_id
          JOIN items i ON i.item_id = a.item_id
@@ -3061,6 +3242,7 @@ export class FinanceStore {
       exclude_from_spending: number;
       tags: string | null;
       display_name: string | null;
+      drip_role: string | null;
     }>;
 
     const splitsByTxn = new Map<string, Array<{ splitId: string; category: string; amount: number; note: string | null }>>();
@@ -3125,6 +3307,7 @@ export class FinanceStore {
         excludeFromSpending: r.exclude_from_spending === 1,
         ...(parsedTags.length > 0 ? { tags: parsedTags } : {}),
         ...(r.display_name ? { displayName: r.display_name } : {}),
+        ...(r.drip_role === 'dividend' ? { isDividendReinvestment: true } : {}),
         ...(splits && splits.length > 0 ? { splits } : {}),
       };
     });
@@ -6424,7 +6607,7 @@ export class FinanceStore {
       annualEstimate: round2(annualEstimate),
       recentDividends: invTxns.slice(0, 8).map((t) => ({
         date: t.date,
-        description: t.merchantName || t.name,
+        description: t.displayName || (t.isDividendReinvestment ? t.name : t.merchantName) || t.name,
         amount: round2(t.amount),
         accountName: t.accountName,
       })),

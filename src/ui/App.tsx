@@ -3621,6 +3621,11 @@ export const AppView: React.FC = () => {
                         <td>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
                             <span className="pf-badge pf-badge-neutral">{t.matchedCategory ?? t.category}</span>
+                            {t.isDividendReinvestment && (
+                              <span className="pf-badge pf-badge-live" style={{ fontSize: 10 }}>
+                                Dividend Reinvestment
+                              </span>
+                            )}
                             {t.splits && t.splits.length > 0 && (
                               <span className="pf-badge pf-badge-indigo" style={{ fontSize: 10 }}>
                                 Split ({t.splits.length})

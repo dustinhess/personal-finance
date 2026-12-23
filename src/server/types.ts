@@ -149,6 +149,8 @@ export interface FinanceTransaction {
   matchedCategory?: string;
   /** Display name set by a pattern rule; UI shows it in place of merchantName. */
   displayName?: string;
+  /** True for the positive payout leg of a detected same-fund dividend reinvestment pair. */
+  isDividendReinvestment?: boolean;
 }
 
 export interface MerchantCategoryRule {
