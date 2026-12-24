@@ -90,3 +90,35 @@ test('savings surplus reserves pending debits when the bank omits availability',
   assert.equal(read().savingsAvailable, 550);
   assert.equal(read().savingsSurplus, 50);
 });
+
+test('negative safe-to-pay values are returned un-clamped when outflows and buffer exceed checking', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 1, 27, 12).getTime() });
+  const store = await createStore(t);
+  const checking = store.upsertManualAccount({
+    name: 'Bills', institutionName: 'Test', type: 'depository', subtype: 'checking',
+    currentBalance: 1000, availableBalance: null,
+  });
+  store.setAccountBuffer(checking.accountId, 500);
+  store.upsertManualBill({
+    name: 'Rent', amount: 700, accountName: 'Bills', category: 'Housing', cadence: 'monthly',
+    nextDueDate: '2026-02-28',
+  });
+  // Without pending debits: 1000 - 700 - 500 = -200
+  const noPending = store.getSafeToPaySummary('live', { windowDays: 14 });
+  assert.equal(noPending.safeToPayFromChecking, -200);
+  assert.equal(noPending.safeToPayIfPendingIncluded, -200);
+  assert.equal(noPending.checkingBufferShortfall, 200);
+
+  // With a 150 pending debit (unreported available):
+  // checking estimate = 1000 - 150 = 850; 850 - 700 - 500 = -350
+  // if pending already included: -350 + 150 = -200
+  store.upsertTransaction({
+    name: 'Groceries', amount: -150, pending: true, date: '2026-02-27',
+    merchantName: 'Groceries', transactionId: 'groceries-pending', category: 'Groceries',
+    accountId: checking.accountId, itemId: checking.itemId,
+  });
+  const withPending = store.getSafeToPaySummary('live', { windowDays: 14 });
+  assert.equal(withPending.safeToPayFromChecking, -350);
+  assert.equal(withPending.safeToPayIfPendingIncluded, -200);
+  assert.equal(withPending.checkingBufferShortfall, 350);
+});

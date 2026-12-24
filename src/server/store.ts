@@ -7885,7 +7885,7 @@ export class FinanceStore {
     const upcomingCheckingOutflows = round2(upcomingItems.reduce((s, item) => s + item.amount, 0));
     const projectedCheckingAfterOutflows = round2(checkingAvailable - upcomingCheckingOutflows);
     const safeToPayFromChecking = round2(
-      Math.max(0, projectedCheckingAfterOutflows - checkingBufferTotal),
+      projectedCheckingAfterOutflows - checkingBufferTotal,
     );
     const checkingBufferShortfall = round2(
       Math.max(0, checkingBufferTotal - projectedCheckingAfterOutflows),
@@ -7904,9 +7904,9 @@ export class FinanceStore {
       estimatedPaycheckAmount,
       checkingAvailable: round2(checkingAvailable),
       pendingDebitsWithoutAvailable: round2(pendingDebitsWithoutAvailable),
-      safeToPayIfPendingIncluded: round2(Math.max(0,
+      safeToPayIfPendingIncluded: round2(
         projectedCheckingAfterOutflows + pendingDebitsWithoutAvailable - checkingBufferTotal,
-      )),
+      ),
       checkingBufferTotal: round2(checkingBufferTotal),
       upcomingCheckingOutflows,
       safeToPayFromChecking,

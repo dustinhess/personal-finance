@@ -171,11 +171,11 @@ export const SafeToPayCard: React.FC<SafeToPayCardProps> = ({
 
   if (!hasAnyDepository) return null;
 
-  const isShortfall = safeToPay.checkingBufferShortfall > 0;
+  const isShortfall = safeToPay.checkingBufferShortfall > 0 || safeToPay.safeToPayFromChecking < 0;
   const uncertain = safeToPay.pendingDebitsWithoutAvailable > 0;
   const overdue = safeToPay.upcomingItems.filter((item) => item.unresolvedManual);
   const ccCoveragePct =
-    safeToPay.totalCreditCardDebt > 0
+    safeToPay.totalCreditCardDebt > 0 && safeToPay.safeToPayFromChecking > 0
       ? Math.min(100, Math.round((safeToPay.safeToPayFromChecking / safeToPay.totalCreditCardDebt) * 100))
       : null;
 

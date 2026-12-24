@@ -101,7 +101,7 @@ test('Safe to Pay uses available checking less buffer and bills, separate from s
   assert.equal(summary.totalCreditCardDebt, 450);
   store.setAccountBuffer(bank.accountId, 850);
   const low = store.getSafeToPaySummary('live', { windowDays: 7 });
-  assert.equal(low.safeToPayFromChecking, 0);
+  assert.equal(low.safeToPayFromChecking, -40);
   assert.equal(low.checkingBufferShortfall, 40);
 });
 
