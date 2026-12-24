@@ -108164,7 +108164,7 @@ function accountFreshness(balanceMs, source) {
 }
 
 // src/version.ts
-var APP_VERSION = "2026.12.23.2";
+var APP_VERSION = "2026.12.24.1";
 
 // src/server/index.ts
 import crypto5 from "node:crypto";
@@ -141807,11 +141807,15 @@ async function fetchSingleQuote(symbol2, timeoutMs) {
       );
       if (!res.ok) continue;
       const data = await res.json();
-      const meta3 = data?.chart?.result?.[0]?.meta;
+      const chart = data?.chart?.result?.[0];
+      const meta3 = chart?.meta;
       if (!meta3) continue;
       const rawPrice = Number(meta3.regularMarketPrice);
       if (!Number.isFinite(rawPrice) || rawPrice <= 0) continue;
-      const rawPrev = Number(meta3.chartPreviousClose ?? meta3.previousClose);
+      const closes = (chart?.indicators?.quote?.[0]?.close ?? []).filter(
+        (c) => typeof c === "number" && Number.isFinite(c) && c > 0
+      );
+      const rawPrev = closes.length >= 2 ? closes[closes.length - 2] : Number(meta3.previousClose);
       const previousClose = Number.isFinite(rawPrev) && rawPrev > 0 ? round4(rawPrev) : null;
       const price = round4(rawPrice);
       const dayChange = previousClose != null ? round4(price - previousClose) : null;
@@ -142049,6 +142053,18 @@ function isoDateDaysAgo(days) {
   const now = /* @__PURE__ */ new Date();
   const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days, 12, 0, 0, 0);
   return localIsoDate(d);
+}
+function isRealIsoDate(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+var MAX_CATEGORY_LENGTH = 60;
+function assertCategoryLength(category) {
+  if (category.trim().length > MAX_CATEGORY_LENGTH) {
+    throw new Error(`Category name must be ${MAX_CATEGORY_LENGTH} characters or fewer.`);
+  }
 }
 function addDays(isoDate, days) {
   const d = /* @__PURE__ */ new Date(`${isoDate}T12:00:00Z`);
@@ -146823,6 +146839,8 @@ var FinanceStore = class {
         throw new Error("Split amounts cannot exceed the original expense.");
       }
     }
+    if (input2.category) assertCategoryLength(input2.category);
+    for (const split of input2.splits ?? []) assertCategoryLength(split.category);
     const nextCategory = input2.category?.trim() || existing.category;
     const nextExcluded = input2.excludeFromSpending !== void 0 ? input2.excludeFromSpending ? 1 : 0 : existing.exclude_from_spending;
     const nextNote = input2.note !== void 0 ? input2.note?.trim() || null : void 0;
@@ -146888,6 +146906,7 @@ var FinanceStore = class {
     if (ids.length === 0) return { updated: 0, tagLimitSkipped: 0 };
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const cleanCat = input2.category?.trim();
+    if (cleanCat) assertCategoryLength(cleanCat);
     const cleanTag = input2.addTag?.trim().toLowerCase().replace(/^#+/, "");
     const removeTag = input2.removeTag?.trim().toLowerCase().replace(/^#+/, "");
     let updated = 0;
@@ -146979,7 +146998,7 @@ var FinanceStore = class {
   addCategory(name, mode = this.getDataMode()) {
     const clean = name.trim();
     if (!clean) throw new Error("Category name is required.");
-    if (clean.length > 60) throw new Error("Category name must be 60 characters or fewer.");
+    assertCategoryLength(clean);
     const isDemo = mode === "demo" ? 1 : 0;
     const now = (/* @__PURE__ */ new Date()).toISOString();
     this.db.prepare(
@@ -147078,6 +147097,7 @@ var FinanceStore = class {
   setCategoryBudget(category, limit, mode = this.getDataMode(), opts = {}) {
     const clean = category.trim();
     if (!clean) throw new Error("Category is required.");
+    assertCategoryLength(clean);
     if (!Number.isFinite(limit) || limit <= 0) {
       throw new Error("Budget limit must be greater than 0.");
     }
@@ -147123,6 +147143,10 @@ var FinanceStore = class {
     if (!Number.isFinite(input2.amount) || input2.amount <= 0) {
       throw new Error("Bill amount must be greater than 0.");
     }
+    if (!isRealIsoDate(input2.nextDueDate)) {
+      throw new Error("Next due date must be a real date (YYYY-MM-DD).");
+    }
+    assertCategoryLength(input2.category);
     const isDemo = mode === "demo" ? 1 : 0;
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const resolvedCategory = input2.category.trim() || "Subscriptions";
@@ -148448,7 +148472,8 @@ async function syncSimpleFinConnection(store2, itemId, accessUrl, options) {
     holdingsSynced,
     quotesUpdated,
     institutions,
-    warnings: uniqueWarnings
+    warnings: uniqueWarnings,
+    connectionFailed: connectionFailedAll
   };
 }
 function sleepMs(ms) {
@@ -152709,13 +152734,18 @@ function runSerializedSimpleFinSync(conns, options, kind = "full") {
           },
           performance.now() - syncStart
         );
-        autoSyncFailedAt.delete(conn.itemId);
-        store.setSetting(`autosync_failed_${conn.itemId}`, "");
+        if (r.connectionFailed) {
+          autoSyncFailedAt.set(conn.itemId, Date.now());
+          store.setSetting(`autosync_failed_${conn.itemId}`, String(Date.now()));
+        } else {
+          autoSyncFailedAt.delete(conn.itemId);
+          store.setSetting(`autosync_failed_${conn.itemId}`, "");
+        }
         results.push({
           itemId: conn.itemId,
           label: conn.label,
-          ok: true,
-          detail: `${r.accountsSynced} accounts, ${r.transactionsSynced} txns, ${r.holdingsSynced} holdings`,
+          ok: !r.connectionFailed,
+          detail: r.connectionFailed ? r.warnings.join(" | ") : `${r.accountsSynced} accounts, ${r.transactionsSynced} txns, ${r.holdingsSynced} holdings`,
           warnings: r.warnings
         });
       } catch (err) {
