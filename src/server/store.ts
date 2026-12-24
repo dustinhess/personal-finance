@@ -4150,20 +4150,35 @@ export class FinanceStore {
    * active data mode so merchants revert to automatic detection.
    */
   public resetRecurringRules(
-    options: { actions?: Array<RecurringRule['action']>; includeManual?: boolean } = {},
+    options: {
+      actions?: Array<RecurringRule['action']>;
+      merchantKeys?: string[];
+      includeManual?: boolean;
+    } = {},
     mode: DataMode = this.getDataMode(),
   ): { deletedRules: number; deletedManualBills: number } {
     const isDemo = mode === 'demo' ? 1 : 0;
     let deletedRules = 0;
     let deletedManualBills = 0;
 
+    const actionSet =
+      options.actions && options.actions.length > 0 ? new Set(options.actions) : null;
+    const keySet =
+      options.merchantKeys && options.merchantKeys.length > 0
+        ? new Set(options.merchantKeys.map((k) => k.trim().toLowerCase()).filter(Boolean))
+        : null;
+    const hasFilter = Boolean(actionSet) || Boolean(keySet && keySet.size > 0);
+
     this.runInTransaction(() => {
-      if (options.actions && options.actions.length > 0) {
-        const actionSet = new Set(options.actions);
+      if (hasFilter) {
         const rows = this.db
           .prepare('SELECT merchant_key, action FROM recurring_rules WHERE is_demo = ?')
           .all(isDemo) as Array<{ merchant_key: string; action: RecurringRule['action'] }>;
-        const matching = rows.filter((r) => actionSet.has(r.action));
+        const matching = rows.filter(
+          (r) =>
+            (!actionSet || actionSet.has(r.action)) &&
+            (!keySet || keySet.has(r.merchant_key.trim().toLowerCase())),
+        );
         for (const row of matching) {
           const del = this.db
             .prepare('DELETE FROM recurring_rules WHERE merchant_key = ? AND is_demo = ?')

@@ -166,18 +166,26 @@ test('borderline candidates appear in suggestedBills and not recurringBills', as
   assert.ok(suggested.some((b) => b.merchantName === 'Municipal Water Co'));
 });
 
-test('resetRecurringRules clears all or action-filtered rules and optionally manual bills', async (t) => {
+test('resetRecurringRules clears all, action-filtered, or merchantKey-filtered rules and optionally manual bills', async (t) => {
   const { store } = await makeStore(t);
   store.setRecurringRule({ merchantKey: 'acme', action: 'dismissed', note: 'One-off' });
   store.setRecurringRule({ merchantKey: 'streamco', action: 'corrected', displayName: 'StreamCo', cadence: 'monthly', amount: 15 });
+  store.setRecurringRule({ merchantKey: 'otherco', action: 'corrected', displayName: 'OtherCo', cadence: 'monthly', amount: 25 });
   store.upsertManualBill({ name: 'Gym', category: 'Health', cadence: 'monthly', amount: 40, nextDueDate: daysAgo(-10) });
+
+  // Filter to a single merchant key (case-insensitive)
+  const single = store.resetRecurringRules({ merchantKeys: ['STREAMCO'], includeManual: false }, 'live');
+  assert.equal(single.deletedRules, 1);
+  assert.equal(single.deletedManualBills, 0);
+  assert.equal(store.getRecurringRules('live').length, 2);
+  assert.ok(!store.getRecurringRules('live').some((r) => r.merchantKey === 'streamco'));
 
   // Filter to dismissed only
   const partial = store.resetRecurringRules({ actions: ['dismissed'], includeManual: false }, 'live');
   assert.equal(partial.deletedRules, 1);
   assert.equal(partial.deletedManualBills, 0);
   assert.equal(store.getRecurringRules('live').length, 1);
-  assert.equal(store.getRecurringRules('live')[0].merchantKey, 'streamco');
+  assert.equal(store.getRecurringRules('live')[0].merchantKey, 'otherco');
 
   // Reset remaining rules + manual bills
   const full = store.resetRecurringRules({ includeManual: true }, 'live');
@@ -311,19 +319,33 @@ test('MCP get_recurring_bills formats annual bills and reset_bill_decisions prev
   assert.doesNotMatch(rec.content[0].text, /avg \$10\.00\/mo, est \$10\.00\/mo/);
   assert.ok(rec.structuredContent.suggestedCount >= 1);
 
-  // 2. reset_bill_decisions preview does not mutate rules.
-  const preview = await client.callTool({ name: 'reset_bill_decisions', arguments: { confirm: false } });
-  assert.ok(!preview.isError, preview.content[0]?.text);
-  assert.equal(preview.structuredContent.preview, true);
-  assert.equal(preview.structuredContent.applied, false);
-  assert.equal(preview.structuredContent.ruleCount, 2);
+  // 2. reset_bill_decisions preview with merchantKeys only targets the matching rule.
+  const singlePreview = await client.callTool({
+    name: 'reset_bill_decisions',
+    arguments: { merchantKeys: ['OLD_CORRECTED'], confirm: false },
+  });
+  assert.ok(!singlePreview.isError, singlePreview.content[0]?.text);
+  assert.equal(singlePreview.structuredContent.preview, true);
+  assert.equal(singlePreview.structuredContent.ruleCount, 1);
+  assert.equal(singlePreview.structuredContent.rules[0].merchantKey, 'old_corrected');
   assert.equal(store.getRecurringRules('live').length, 2);
 
-  // 3. reset_bill_decisions confirm applies and returns fresh bills + suggestedBills.
+  // 3. reset_bill_decisions confirm with merchantKeys removes only that rule.
+  const singleApplied = await client.callTool({
+    name: 'reset_bill_decisions',
+    arguments: { merchantKeys: ['OLD_CORRECTED'], confirm: true },
+  });
+  assert.ok(!singleApplied.isError, singleApplied.content[0]?.text);
+  assert.equal(singleApplied.structuredContent.applied, true);
+  assert.equal(singleApplied.structuredContent.deletedRules, 1);
+  assert.equal(store.getRecurringRules('live').length, 1);
+  assert.equal(store.getRecurringRules('live')[0].merchantKey, 'old_dismissed');
+
+  // 4. reset_bill_decisions confirm without filters removes the remaining rule and returns fresh bills.
   const applied = await client.callTool({ name: 'reset_bill_decisions', arguments: { confirm: true } });
   assert.ok(!applied.isError, applied.content[0]?.text);
   assert.equal(applied.structuredContent.applied, true);
-  assert.equal(applied.structuredContent.deletedRules, 2);
+  assert.equal(applied.structuredContent.deletedRules, 1);
   assert.ok(Array.isArray(applied.structuredContent.bills));
   assert.ok(Array.isArray(applied.structuredContent.suggestedBills));
   assert.equal(store.getRecurringRules('live').length, 0);

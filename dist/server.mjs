@@ -144811,11 +144811,15 @@ var FinanceStore = class {
     const isDemo = mode === "demo" ? 1 : 0;
     let deletedRules = 0;
     let deletedManualBills = 0;
+    const actionSet = options.actions && options.actions.length > 0 ? new Set(options.actions) : null;
+    const keySet = options.merchantKeys && options.merchantKeys.length > 0 ? new Set(options.merchantKeys.map((k) => k.trim().toLowerCase()).filter(Boolean)) : null;
+    const hasFilter = Boolean(actionSet) || Boolean(keySet && keySet.size > 0);
     this.runInTransaction(() => {
-      if (options.actions && options.actions.length > 0) {
-        const actionSet = new Set(options.actions);
+      if (hasFilter) {
         const rows = this.db.prepare("SELECT merchant_key, action FROM recurring_rules WHERE is_demo = ?").all(isDemo);
-        const matching = rows.filter((r) => actionSet.has(r.action));
+        const matching = rows.filter(
+          (r) => (!actionSet || actionSet.has(r.action)) && (!keySet || keySet.has(r.merchant_key.trim().toLowerCase()))
+        );
         for (const row of matching) {
           const del = this.db.prepare("DELETE FROM recurring_rules WHERE merchant_key = ? AND is_demo = ?").run(row.merchant_key, isDemo);
           deletedRules += Number(del.changes ?? 0);
@@ -149553,15 +149557,19 @@ ${errors.map((e) => `- ${e}`).join("\n")}`;
       description: "Resets saved recurring-bill decisions (and optionally manual bills) so transactions are re-evaluated by automatic bill detection. Returns a preview unless confirm is true.",
       inputSchema: {
         actions: external_exports.array(external_exports.enum(["dismissed", "corrected", "split", "combined"])).optional().describe("Optional filter to reset only rules with these action types."),
+        merchantKeys: external_exports.array(external_exports.string().min(1)).optional().describe("Optional filter to reset only rules matching these merchant keys (case-insensitive)."),
         includeManual: external_exports.boolean().optional().describe("Also delete manual recurring bills when true (default false)."),
         confirm: external_exports.boolean().optional().describe("Returns a preview unless confirm is true. Call again with confirm: true after user agreement.")
       },
       annotations: WRITE
     },
-    async ({ actions, includeManual, confirm }) => {
+    async ({ actions, merchantKeys, includeManual, confirm }) => {
       const mode = store2.getDataMode();
       const allRules = store2.getRecurringRules(mode);
-      const matchingRules = actions && actions.length > 0 ? allRules.filter((r) => actions.includes(r.action)) : allRules;
+      const keySet = merchantKeys && merchantKeys.length > 0 ? new Set(merchantKeys.map((k) => k.trim().toLowerCase()).filter(Boolean)) : null;
+      const matchingRules = allRules.filter(
+        (r) => (!actions || actions.length === 0 || actions.includes(r.action)) && (!keySet || keySet.has(r.merchantKey.trim().toLowerCase()))
+      );
       const manualBills = includeManual ? store2.getRecurringBills(mode).filter((b) => b.isManual) : [];
       const previewLines = matchingRules.map((r) => {
         const label = untrustedText(r.displayName || r.merchantKey);
@@ -149593,7 +149601,7 @@ ${errors.map((e) => `- ${e}`).join("\n")}`;
         );
       }
       const { deletedRules, deletedManualBills } = store2.resetRecurringRules(
-        { actions, includeManual: Boolean(includeManual) },
+        { actions, merchantKeys, includeManual: Boolean(includeManual) },
         mode
       );
       const bills = sanitizeDeep(store2.getRecurringBills(mode));

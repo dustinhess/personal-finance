@@ -928,6 +928,10 @@ export function registerAssistantTools(
           .array(z.enum(['dismissed', 'corrected', 'split', 'combined']))
           .optional()
           .describe('Optional filter to reset only rules with these action types.'),
+        merchantKeys: z
+          .array(z.string().min(1))
+          .optional()
+          .describe('Optional filter to reset only rules matching these merchant keys (case-insensitive).'),
         includeManual: z
           .boolean()
           .optional()
@@ -939,13 +943,18 @@ export function registerAssistantTools(
       },
       annotations: WRITE,
     },
-    async ({ actions, includeManual, confirm }) => {
+    async ({ actions, merchantKeys, includeManual, confirm }) => {
       const mode = store.getDataMode();
       const allRules = store.getRecurringRules(mode);
-      const matchingRules =
-        actions && actions.length > 0
-          ? allRules.filter((r) => actions.includes(r.action))
-          : allRules;
+      const keySet =
+        merchantKeys && merchantKeys.length > 0
+          ? new Set(merchantKeys.map((k) => k.trim().toLowerCase()).filter(Boolean))
+          : null;
+      const matchingRules = allRules.filter(
+        (r) =>
+          (!actions || actions.length === 0 || actions.includes(r.action)) &&
+          (!keySet || keySet.has(r.merchantKey.trim().toLowerCase())),
+      );
       const manualBills = includeManual
         ? store.getRecurringBills(mode).filter((b) => b.isManual)
         : [];
@@ -982,7 +991,7 @@ export function registerAssistantTools(
       }
 
       const { deletedRules, deletedManualBills } = store.resetRecurringRules(
-        { actions, includeManual: Boolean(includeManual) },
+        { actions, merchantKeys, includeManual: Boolean(includeManual) },
         mode,
       );
       const bills = sanitizeDeep(store.getRecurringBills(mode));
