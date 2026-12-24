@@ -33,6 +33,7 @@ Whenever code, UI, or configuration changes are made to the `personal-finance` p
 
 4. **Auto-commit and push to Git**:
    - After rebuilding and passing `npm test` (and restarting the MCP server in step 2 only if skipping a release), automatically stage, commit (with a concise descriptive message), and push the changes in `~/.gemini/config/plugins/personal-finance` to `origin` without asking for further approval (this overrides the global `git-commit-prompt.md` prompt rule for this repository).
+   - **Keep `dist/` fresh on every push:** Always stage and commit rebuilt `dist/` (`dist/app.html`, `dist/server.mjs`) alongside any `src/` changes. If you `git pull --rebase` or merge newer `origin/main` commits before pushing, rerun `npm run build` (or `npm test`) afterward and amend/commit any updated `dist/` before running `git push` so CI's `dist/` freshness check does not fail.
    - Run `git add`, `git commit`, and `git push` as **separate, standalone commands**—do not chain them with `&&` or `;`, and do not use command substitutions (`$(...)`), backticks, or heredocs in commit messages (use a plain literal `-m "..."` string). This keeps commands prefix-matchable for **Always Allow** approvals.
    - Keep `git status`, `git diff`, `git add`, and `git commit` **sandboxed** (`BypassSandbox: false`) so local Git operations run without requiring unsandboxed approval.
    - Run `git push` by itself: try sandboxed first; if blocked by sandbox network/SSH restrictions, retry only `git push` with `BypassSandbox: true`.
