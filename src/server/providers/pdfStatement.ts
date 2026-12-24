@@ -80,8 +80,10 @@ async function readDocumentLines(doc: PDFDocumentProxy): Promise<PositionedLine[
   return lines;
 }
 
-const MONEY = String.raw`\(?-?\$?\s?\d[\d,]*\.\d{2}\)?-?(?:\s?CR|\s?DR)?`;
-const MONEY_G = new RegExp(`(?<![\\w.])${MONEY}(?![\\w.])`, 'g');
+// The digit run is capped (31 chars, far beyond any real amount) so a long unbroken run of digits and
+// commas cannot make the matcher rescan the run from every comma, which was quadratic in its length.
+const MONEY = String.raw`\(?-?\$?\s?\d[\d,]{0,30}\.\d{2}\)?-?(?:\s?CR|\s?DR)?`;
+export const MONEY_G = new RegExp(`(?<![\\w.])${MONEY}(?![\\w.])`, 'g');
 const DATE_LEAD = /^(\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(?:,? \d{4})?)\b\s*(?:\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\s+)?/i;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 

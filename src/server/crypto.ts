@@ -191,21 +191,15 @@ function readMacKeychain(): KeychainReadResult {
  * Adds the key without `-U` so an existing item (created by a concurrent process, or holding a
  * key we could not read because Keychain was locked) is never silently overwritten.
  */
-function writeMacKeychain(hexKey: string): boolean {
+export function writeMacKeychain(hexKey: string, service = KEYCHAIN_SERVICE, account = KEYCHAIN_ACCOUNT): boolean {
   try {
-    execFileSync(
-      'security',
-      [
-        'add-generic-password',
-        '-s',
-        KEYCHAIN_SERVICE,
-        '-a',
-        KEYCHAIN_ACCOUNT,
-        '-w',
-        hexKey,
-      ],
-      { stdio: 'ignore', timeout: 2000 },
-    );
+    // The key goes to `security -i` on stdin: as an `-w` argument it would sit in the process
+    // list, readable by other processes, while the tool runs.
+    execFileSync('security', ['-i'], {
+      input: `add-generic-password -s ${service} -a ${account} -w ${hexKey}\n`,
+      stdio: ['pipe', 'ignore', 'ignore'],
+      timeout: 2000,
+    });
     return true;
   } catch {
     return false;

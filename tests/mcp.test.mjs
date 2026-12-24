@@ -64,11 +64,14 @@ test('MCP dashboard, model, transaction totals and CSV agree above 10,000 rows',
   const transactionIds = ['sample1'];
   store.updateTransactionMeta({transactionId:'sample1', tags:Array.from({length:12}, (_, i) => 'tag' + i)});
   for (const name of ['app_bulk_update_txns', 'tag_transactions']) {
-    const result = await call(name, {transactionIds, addTag:'trip', ...(name === 'tag_transactions' ? {confirm:true} : {})});
+    const args = {transactionIds, addTag:'trip'};
+    const previewId = name === 'tag_transactions' ? (await call(name, args)).previewId : undefined;
+    const result = await call(name, previewId ? {...args, confirm:true, previewId} : args);
     assert.equal(result.updated, 0);
     assert.equal(result.tagLimitSkipped, 1);
   }
-  const swap = await call('tag_transactions', {transactionIds, addTag:'trip', removeTag:'tag0', confirm:true});
+  const swapArgs = {transactionIds, addTag:'trip', removeTag:'tag0'};
+  const swap = await call('tag_transactions', {...swapArgs, confirm:true, previewId:(await call('tag_transactions', swapArgs)).previewId});
   assert.equal(swap.updated, 1);
   assert.equal(swap.tagLimitSkipped, 0);
   await t.test('explicitly empty drill-downs never expand to the whole ledger', async () => {

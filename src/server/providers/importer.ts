@@ -107,8 +107,24 @@ export function normalizeBillMerchantKey(merchantName: string): string {
 // Credit card issuers whose payment descriptors appear on the paying checking account
 // (e.g., `CAPITAL ONE MOBILE PMT`, `AMEX EPAYMENT ACH PMT`, `CHASE AUTO PAY`). Mortgage/loan
 // payments to the same banks are excluded so they are not hidden as transfers.
-const CARD_ISSUER_PAYMENT_PATTERN =
-  /^(?!.*\b(?:mortgage|mtg|loan|lease)\b).*\b(?:chase|amex|american express|capital one|discover|citi(?:bank|card)?|barclay\w*|synchrony|apple card|gs bank)\b.*\b(?:payment|pmt|e-?payment|epay|auto\s*pay)\b/i;
+const CARD_LOAN_WORD = /\b(?:mortgage|mtg|loan|lease)\b/i;
+const CARD_ISSUER_WORD = /\b(?:chase|amex|american express|capital one|discover|citi(?:bank|card)?|barclay\w*|synchrony|apple card|gs bank)\b/gi;
+const CARD_PAYMENT_WORD = /\b(?:payment|pmt|e-?payment|epay|auto\s*pay)\b/gi;
+
+/**
+ * True when the first line of `text` names a card issuer followed later by a payment word and no
+ * mortgage/loan word. Equivalent to one anchored regex with two `.*` gaps, but that form
+ * backtracked quadratically on long descriptions full of issuer words; this scans linearly.
+ */
+export function isCardIssuerPayment(text: string): boolean {
+  const line = text.split(/[\n\r\u2028\u2029]/, 1)[0];
+  if (CARD_LOAN_WORD.test(line)) return false;
+  CARD_ISSUER_WORD.lastIndex = 0;
+  const issuer = CARD_ISSUER_WORD.exec(line);
+  if (!issuer) return false;
+  CARD_PAYMENT_WORD.lastIndex = issuer.index + issuer[0].length;
+  return CARD_PAYMENT_WORD.exec(line) !== null;
+}
 
 // Brokerage and investment firms whose transfers from/to checking or savings represent
 // asset allocation rather than spending or income.
@@ -157,7 +173,7 @@ export function categorizeMerchant(rawName: string, amount: number, accountType?
   if (TRANSFER_PATTERN.test(rawName)) {
     return amount < 0 && RENT_VIA_APP_PATTERN.test(rawName) ? 'Housing' : 'Transfer';
   }
-  if (CARD_ISSUER_PAYMENT_PATTERN.test(rawName) || INVESTMENT_TRANSFER_PATTERN.test(rawName)) return 'Transfer';
+  if (isCardIssuerPayment(rawName) || INVESTMENT_TRANSFER_PATTERN.test(rawName)) return 'Transfer';
   const match = matchCategoryTerms(rawName);
   // Inflows from a merchant (refunds, returns) keep the merchant's category so they offset spending.
   if (match) return match.category;

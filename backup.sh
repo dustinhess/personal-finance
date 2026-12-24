@@ -22,7 +22,7 @@ OUT_PATH="$HOME/Backups/personal-finance/personal-finance-backup-${TIMESTAMP}.ta
 INCLUDE_KEY=1
 PASSPHRASE_FILE=""
 
-KEYCHAIN_SERVICE="antigravity-personal-finance-plugin"
+KEYCHAIN_SERVICE="${PERSONAL_FINANCE_KEYCHAIN_SERVICE:-antigravity-personal-finance-plugin}"
 KEYCHAIN_ACCOUNT="local-master-key"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

@@ -24,7 +24,7 @@ PASSPHRASE_FILE=""
 ASSUME_YES=0
 FORCE_RUNNING=0
 
-KEYCHAIN_SERVICE="antigravity-personal-finance-plugin"
+KEYCHAIN_SERVICE="${PERSONAL_FINANCE_KEYCHAIN_SERVICE:-antigravity-personal-finance-plugin}"
 KEYCHAIN_ACCOUNT="local-master-key"
 
 usage() {
@@ -282,9 +282,14 @@ if [[ -n "$KEY_HEX" ]]; then
     # Keep the previous key(s) so the pre-restore safety backup of finance.db can still decrypt
     # its SimpleFIN tokens. They go into the Keychain under a dated account name, never into a
     # plaintext file next to the database.
+    # Keys go to `security -i` on stdin, never in an argument list that other processes can read.
+    keychain_set_key() {
+      local account="$1" key="$2"
+      printf 'add-generic-password -U -s %s -a %s -w %s\n' "$KEYCHAIN_SERVICE" "$account" "$key" | security -i
+    }
     stash_key_in_keychain() {
       local account="$1" key="$2"
-      security add-generic-password -U -s "$KEYCHAIN_SERVICE" -a "$account" -w "$key"
+      keychain_set_key "$account" "$key"
       echo "Saved previous master key in Keychain: service $KEYCHAIN_SERVICE, account $account"
       echo "  (read it with: security find-generic-password -s $KEYCHAIN_SERVICE -a $account -w)"
     }
@@ -293,7 +298,7 @@ if [[ -n "$KEY_HEX" ]]; then
       stash_key_in_keychain "${KEYCHAIN_ACCOUNT}-pre-restore-${TIMESTAMP}" "$OLD_KEY"
     fi
     OLD_KEY=""
-    security add-generic-password -U -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w "$KEY_HEX"
+    keychain_set_key "$KEYCHAIN_ACCOUNT" "$KEY_HEX"
     if [[ -f "$KEYFILE_PATH" ]]; then
       # The keyfile takes precedence over Keychain at startup, so it must go; stash its key
       # in Keychain (not a plaintext .bak) in case the safety backup was encrypted with it.

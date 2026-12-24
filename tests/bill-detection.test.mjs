@@ -333,7 +333,7 @@ test('MCP get_recurring_bills formats annual bills and reset_bill_decisions prev
   // 3. reset_bill_decisions confirm with merchantKeys removes only that rule.
   const singleApplied = await client.callTool({
     name: 'reset_bill_decisions',
-    arguments: { merchantKeys: ['OLD_CORRECTED'], confirm: true },
+    arguments: { merchantKeys: ['OLD_CORRECTED'], confirm: true, previewId: singlePreview.structuredContent.previewId },
   });
   assert.ok(!singleApplied.isError, singleApplied.content[0]?.text);
   assert.equal(singleApplied.structuredContent.applied, true);
@@ -342,7 +342,11 @@ test('MCP get_recurring_bills formats annual bills and reset_bill_decisions prev
   assert.equal(store.getRecurringRules('live')[0].merchantKey, 'old_dismissed');
 
   // 4. reset_bill_decisions confirm without filters removes the remaining rule and returns fresh bills.
-  const applied = await client.callTool({ name: 'reset_bill_decisions', arguments: { confirm: true } });
+  const fullPreview = await client.callTool({ name: 'reset_bill_decisions', arguments: {} });
+  const applied = await client.callTool({
+    name: 'reset_bill_decisions',
+    arguments: { confirm: true, previewId: fullPreview.structuredContent.previewId },
+  });
   assert.ok(!applied.isError, applied.content[0]?.text);
   assert.equal(applied.structuredContent.applied, true);
   assert.equal(applied.structuredContent.deletedRules, 1);
