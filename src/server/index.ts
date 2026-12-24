@@ -2418,13 +2418,22 @@ function runSerializedSimpleFinSync(
           },
           performance.now() - syncStart,
         );
-        autoSyncFailedAt.delete(conn.itemId);
-        store.setSetting(`autosync_failed_${conn.itemId}`, '');
+        if (r.connectionFailed) {
+          // An error-only answer leaves last_synced_at behind, so without a backoff auto-sync
+          // would call SimpleFIN again every hour against its daily request limit.
+          autoSyncFailedAt.set(conn.itemId, Date.now());
+          store.setSetting(`autosync_failed_${conn.itemId}`, String(Date.now()));
+        } else {
+          autoSyncFailedAt.delete(conn.itemId);
+          store.setSetting(`autosync_failed_${conn.itemId}`, '');
+        }
         results.push({
           itemId: conn.itemId,
           label: conn.label,
-          ok: true,
-          detail: `${r.accountsSynced} accounts, ${r.transactionsSynced} txns, ${r.holdingsSynced} holdings`,
+          ok: !r.connectionFailed,
+          detail: r.connectionFailed
+            ? r.warnings.join(' | ')
+            : `${r.accountsSynced} accounts, ${r.transactionsSynced} txns, ${r.holdingsSynced} holdings`,
           warnings: r.warnings,
         });
       } catch (err) {

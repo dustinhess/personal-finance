@@ -435,6 +435,8 @@ export interface SimpleFinSyncSummary {
   quotesUpdated: number;
   institutions: string[];
   warnings: string[];
+  /** The bridge answered but returned no usable accounts, only errors (e.g. a login needing attention). */
+  connectionFailed: boolean;
 }
 
 export async function syncSimpleFinConnection(
@@ -835,6 +837,7 @@ export async function syncSimpleFinConnection(
     quotesUpdated,
     institutions,
     warnings: uniqueWarnings,
+    connectionFailed: connectionFailedAll,
   };
 }
 

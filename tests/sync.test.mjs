@@ -204,3 +204,13 @@ test('account freshness uses strict provider cutoffs and the latest manual activ
   assert.equal(stale.ageLabel, '61d ago');
   assert.match(stale.tooltip, /Import a statement/);
 });
+
+test('an error-only SimpleFIN answer is reported as a failed connection, a normal one is not', async t => {
+  const store = await createStore(t);
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ accounts: [], errlist: [{ code: 'gen.auth', msg: 'Reconnect the bank.' }] }));
+  const failed = await syncSimpleFinConnection(store, 'item', url);
+  assert.equal(failed.connectionFailed, true);
+  assert.deepEqual(failed.warnings, ['Reconnect the bank.']);
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ accounts: [{ id: 'a', name: 'Checking', balance: '10' }] }));
+  assert.equal((await syncSimpleFinConnection(store, 'item', url)).connectionFailed, false);
+});

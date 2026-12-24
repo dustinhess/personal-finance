@@ -85,7 +85,6 @@ export function isSaneLivePrice(
 
 interface YahooChartMeta {
   regularMarketPrice?: number;
-  chartPreviousClose?: number;
   previousClose?: number;
   regularMarketTime?: number;
   currency?: string;
@@ -110,15 +109,26 @@ async function fetchSingleQuote(symbol: string, timeoutMs: number): Promise<Live
       if (!res.ok) continue;
 
       const data = (await res.json()) as {
-        chart?: { result?: Array<{ meta?: YahooChartMeta }> };
+        chart?: {
+          result?: Array<{
+            meta?: YahooChartMeta;
+            indicators?: { quote?: Array<{ close?: Array<number | null> }> };
+          }>;
+        };
       };
-      const meta = data?.chart?.result?.[0]?.meta;
+      const chart = data?.chart?.result?.[0];
+      const meta = chart?.meta;
       if (!meta) continue;
 
       const rawPrice = Number(meta.regularMarketPrice);
       if (!Number.isFinite(rawPrice) || rawPrice <= 0) continue;
 
-      const rawPrev = Number(meta.chartPreviousClose ?? meta.previousClose);
+      // `chartPreviousClose` is the close before the 5-day range starts, so it would turn the
+      // day change into a five-day change. The prior session is the second-to-last daily bar.
+      const closes = (chart?.indicators?.quote?.[0]?.close ?? []).filter(
+        (c): c is number => typeof c === 'number' && Number.isFinite(c) && c > 0,
+      );
+      const rawPrev = closes.length >= 2 ? closes[closes.length - 2] : Number(meta.previousClose);
       const previousClose =
         Number.isFinite(rawPrev) && rawPrev > 0 ? round4(rawPrev) : null;
       const price = round4(rawPrice);

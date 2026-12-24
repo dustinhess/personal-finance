@@ -145,7 +145,7 @@ export function BudgetsCard(props: BudgetsCardProps) {
         periodDays: props.periodDays,
       });
       if (res.dashboard) props.onDashboard(res.dashboard as DashboardPayload);
-      props.notify('info', `Saved $${limit.toFixed(0)}/${form.period === 'annual' ? 'yr' : 'mo'} budget for ${form.category}.`);
+      props.notify('info', `Saved $${Number.isInteger(limit) ? limit : limit.toFixed(2)}/${form.period === 'annual' ? 'yr' : 'mo'} budget for ${form.category}.`);
       setForm(null);
     } catch (err) {
       props.notify('error', (err as Error).message || 'Could not save budget');
