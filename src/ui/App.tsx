@@ -2223,7 +2223,7 @@ export const AppView: React.FC = () => {
             },
             transactions: {
               icon: <Receipt size={14} />,
-              label: `Transactions (${(data.historyStats?.totalStoredTransactions ?? data.recentTransactions.length).toLocaleString()})`,
+              label: 'Transactions',
             },
             spending: {
               icon: <PieChart size={14} />,
