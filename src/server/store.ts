@@ -267,6 +267,22 @@ function isoDateDaysAgo(days: number): string {
   return localIsoDate(d);
 }
 
+/** True for a real calendar date written YYYY-MM-DD (rejects 2026-02-31 and 2026-13-01). */
+function isRealIsoDate(value: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+const MAX_CATEGORY_LENGTH = 60;
+
+function assertCategoryLength(category: string): void {
+  if (category.trim().length > MAX_CATEGORY_LENGTH) {
+    throw new Error(`Category name must be ${MAX_CATEGORY_LENGTH} characters or fewer.`);
+  }
+}
+
 function addDays(isoDate: string, days: number): string {
   const d = new Date(`${isoDate}T12:00:00Z`);
   if (Number.isNaN(d.getTime())) return isoDate;
@@ -6929,6 +6945,8 @@ export class FinanceStore {
       }
     }
 
+    if (input.category) assertCategoryLength(input.category);
+    for (const split of input.splits ?? []) assertCategoryLength(split.category);
     const nextCategory = input.category?.trim() || existing.category;
     const nextExcluded =
       input.excludeFromSpending !== undefined
@@ -7025,6 +7043,7 @@ export class FinanceStore {
     if (ids.length === 0) return { updated: 0, tagLimitSkipped: 0 };
     const now = new Date().toISOString();
     const cleanCat = input.category?.trim();
+    if (cleanCat) assertCategoryLength(cleanCat);
     const cleanTag = input.addTag?.trim().toLowerCase().replace(/^#+/, '');
 
     const removeTag = input.removeTag?.trim().toLowerCase().replace(/^#+/, '');
@@ -7152,7 +7171,7 @@ export class FinanceStore {
   public addCategory(name: string, mode: DataMode = this.getDataMode()): string {
     const clean = name.trim();
     if (!clean) throw new Error('Category name is required.');
-    if (clean.length > 60) throw new Error('Category name must be 60 characters or fewer.');
+    assertCategoryLength(clean);
     const isDemo = mode === 'demo' ? 1 : 0;
     const now = new Date().toISOString();
     this.db
@@ -7292,6 +7311,7 @@ export class FinanceStore {
   ): void {
     const clean = category.trim();
     if (!clean) throw new Error('Category is required.');
+    assertCategoryLength(clean);
     if (!Number.isFinite(limit) || limit <= 0) {
       throw new Error('Budget limit must be greater than 0.');
     }
@@ -7360,6 +7380,10 @@ export class FinanceStore {
     if (!Number.isFinite(input.amount) || input.amount <= 0) {
       throw new Error('Bill amount must be greater than 0.');
     }
+    if (!isRealIsoDate(input.nextDueDate)) {
+      throw new Error('Next due date must be a real date (YYYY-MM-DD).');
+    }
+    assertCategoryLength(input.category);
     const isDemo = mode === 'demo' ? 1 : 0;
     const now = new Date().toISOString();
     const resolvedCategory = input.category.trim() || 'Subscriptions';

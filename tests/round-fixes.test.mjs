@@ -54,3 +54,20 @@ test('reversed date and amount ranges still find the transactions in range', asy
   const reversed = store.queryTransactions('demo', orderTransactionRanges({ startDate: to, endDate: from, limit: 500 }));
   assert.equal(reversed.length, ordered.length);
 });
+
+test('manual bills need a real due date and categories stay within 60 characters', async t => {
+  const store = await createStore(t);
+  const bill = { name: 'Gym', category: 'Health & Fitness', cadence: 'monthly', amount: 30, nextDueDate: '2026-03-15' };
+  for (const nextDueDate of ['2026-02-31', '2026-13-01', '2026-00-10', '2026-3-5'])
+    assert.throws(() => store.upsertManualBill({ ...bill, nextDueDate }), /real date/);
+  assert.ok(store.upsertManualBill(bill));
+  const long = 'x'.repeat(61);
+  assert.throws(() => store.upsertManualBill({ ...bill, category: long }), /60 characters/);
+  assert.throws(() => store.setCategoryBudget(long, 50), /60 characters/);
+  const account = store.upsertManualAccount({ name: 'Checking', type: 'depository', subtype: 'checking', institutionName: 'Fixture', currentBalance: 10 });
+  store.upsertTransaction({ transactionId: 'tx', accountId: account.accountId, itemId: account.itemId, name: 'Shop', merchantName: 'Shop', amount: -5, category: 'Other', date: '2026-03-01' });
+  assert.throws(() => store.updateTransactionMeta({ transactionId: 'tx', category: long }), /60 characters/);
+  assert.throws(() => store.updateTransactionMeta({ transactionId: 'tx', splits: [{ category: long, amount: 1 }] }), /60 characters/);
+  assert.throws(() => store.bulkUpdateTransactions({ transactionIds: ['tx'], category: long }), /60 characters/);
+  assert.equal(store.queryTransactions('live', {})[0].category, 'Other');
+});
