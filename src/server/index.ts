@@ -2167,6 +2167,11 @@ server.registerTool(
     _meta: APP_ONLY_META,
   },
   async ({ accountId, statementText, invertCreditCardSigns, updateBalanceFromStatement, periodDays }) => {
+    // Refuse an import for a missing account before any parsing (as app_preview_statement does),
+    // so statement and PDF bytes are never read for an account that cannot take them.
+    if (!store.getAccounts('live', { includeExcluded: true }).some((a) => a.accountId === accountId)) {
+      throw new Error('Target live/manual account not found. Create or sync an account first.');
+    }
     const parsed = await parseStatementAny(statementText, accountId, {
       invertCreditCardSigns: Boolean(invertCreditCardSigns),
     });

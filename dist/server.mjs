@@ -137672,6 +137672,11 @@ function loadOrCreateMasterKey(dataDir) {
     const raced = readMacKeychain();
     if (raced.status === "found") return raced.key;
   }
+  if (process.platform === "darwin" && !useMacKeychain) {
+    console.warn(
+      `[personal-finance] Data directory ${dataDir} is under the OS temp directory, so the macOS Keychain is not used; the master key is saved to ${keyFilePath}.`
+    );
+  }
   try {
     fs.writeFileSync(keyFilePath, hex3, { mode: 384, flag: "wx" });
   } catch (err) {
@@ -152545,6 +152550,9 @@ server.registerTool(
     _meta: APP_ONLY_META4
   },
   async ({ accountId, statementText, invertCreditCardSigns, updateBalanceFromStatement, periodDays }) => {
+    if (!store.getAccounts("live", { includeExcluded: true }).some((a) => a.accountId === accountId)) {
+      throw new Error("Target live/manual account not found. Create or sync an account first.");
+    }
     const parsed = await parseStatementAny(statementText, accountId, {
       invertCreditCardSigns: Boolean(invertCreditCardSigns)
     });

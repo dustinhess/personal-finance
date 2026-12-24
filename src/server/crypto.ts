@@ -111,6 +111,12 @@ export function loadOrCreateMasterKey(dataDir: string): Buffer {
     if (raced.status === 'found') return raced.key;
   }
 
+  if (process.platform === 'darwin' && !useMacKeychain) {
+    console.warn(
+      `[personal-finance] Data directory ${dataDir} is under the OS temp directory, so the macOS Keychain is not used; the master key is saved to ${keyFilePath}.`,
+    );
+  }
+
   try {
     // `wx` fails if a concurrent process created the keyfile first; adopt its key instead.
     fs.writeFileSync(keyFilePath, hex, { mode: 0o600, flag: 'wx' });

@@ -39,7 +39,7 @@ A local-first, strictly **read-only** Personal Finance hub built directly into A
 ## Security & Privacy
 
 - **Strictly Read-Only**: SimpleFIN Bridge and this plugin cannot transfer money or modify bank accounts.
-- **Encrypted Local Storage**: Your SimpleFIN Access URL is encrypted at rest using AES-256-GCM in `${PLUGIN_DATA}/finance.db` with a master key stored in macOS Keychain (with `0600` keyfile fallback).
+- **Encrypted Local Storage**: Your SimpleFIN Access URL is encrypted at rest using AES-256-GCM in `${PLUGIN_DATA}/finance.db` with a master key stored in macOS Keychain (with `0600` keyfile fallback). A data directory under the operating system's temporary directory never uses the Keychain: its key is always kept in `.master.key` in that directory.
 - **Model Isolation**: Setup token claiming, syncing, and account management use `app`-only MCP tools (`visibility: ["app"]`) so the AI model never sees your SimpleFIN token or Access URL.
 
 ## Financial accuracy checks
