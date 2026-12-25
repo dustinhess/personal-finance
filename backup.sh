@@ -188,6 +188,11 @@ FILES_TO_PACK=("finance.db" "manifest.json")
 if [[ "$KEY_INCLUDED" == "true" ]]; then
   FILES_TO_PACK+=("master.key.enc")
 fi
+if [[ -f "$SCRIPT_DIR/restore.sh" ]]; then
+  cp "$SCRIPT_DIR/restore.sh" "$STAGE_DIR/restore.sh"
+  chmod 700 "$STAGE_DIR/restore.sh"
+  FILES_TO_PACK+=("restore.sh")
+fi
 
 tar -czf "$OUT_PATH" -C "$STAGE_DIR" "${FILES_TO_PACK[@]}"
 chmod 600 "$OUT_PATH"

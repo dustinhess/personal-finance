@@ -17,6 +17,8 @@ test('backup restores WAL data and key, rejects incorrect passphrases and saves 
   store.setSetting('test', 'from WAL');
   writeFileSync(pass, 'temporary test secret');
   execFileSync('bash', ['backup.sh', '--data-dir', dir, '--out', archive, '--passphrase-file', pass], opts);
+  const members = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' }).trim().split('\n');
+  assert.ok(members.includes('restore.sh'), 'archive should include restore.sh');
   mkdirSync(dest);
   const key = join(dest, '.master.key');
   writeFileSync(key, 'a'.repeat(64));
