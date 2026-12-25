@@ -259,60 +259,98 @@ if [[ -f "$TARGET_DB" ]]; then
   echo "Saved pre-restore safety backup: $SAFETY_BAK"
 fi
 
-rm -f "$DATA_DIR/finance.db-wal" "$DATA_DIR/finance.db-shm"
-cp "$STAGED_DB" "$TARGET_DB"
-chmod 600 "$TARGET_DB"
-echo "Restored database: $TARGET_DB"
+# -----------------------------------------------------------------------------
+# Master Key Restore (saved BEFORE the database is replaced)
+# -----------------------------------------------------------------------------
+# If the key cannot be saved, the script stops here with the old database and old key untouched.
+# If installing the database then fails, rollback_key puts the previous key back, so the existing
+# database still opens. The pre-restore copies of the old keys are always kept.
+KEYFILE_PATH="$DATA_DIR/.master.key"
+KEY_MODE="none"          # where the new key went: none | keyfile | keychain (used by rollback_key)
+OLD_KEYFILE_BAK=""       # keyfile mode: copy of the previous keyfile, if there was one
+OLD_KEYCHAIN_KEY=""      # keychain mode: previous Keychain key, if there was one
+HAD_OLD_KEYFILE=0        # keychain mode: a keyfile exists and must be removed after the swap
 
-# -----------------------------------------------------------------------------
-# Master Key Restore (key was already decrypted above, before the DB was replaced)
-# -----------------------------------------------------------------------------
+# Keys go to `security -i` on stdin, never in an argument list that other processes can read.
+keychain_set_key() {
+  local account="$1" key="$2"
+  printf 'add-generic-password -U -s %s -a %s -w %s\n' "$KEYCHAIN_SERVICE" "$account" "$key" | security -i
+}
+# Keep a previous key under a dated Keychain account so the pre-restore safety backup of
+# finance.db can still decrypt its SimpleFIN tokens (never a plaintext file beside the database).
+stash_key_in_keychain() {
+  local account="$1" key="$2"
+  keychain_set_key "$account" "$key"
+  echo "Saved previous master key in Keychain: service $KEYCHAIN_SERVICE, account $account"
+  echo "  (read it with: security find-generic-password -s $KEYCHAIN_SERVICE -a $account -w)"
+}
+rollback_key() {
+  case "$KEY_MODE" in
+    keyfile)
+      if [[ -n "$OLD_KEYFILE_BAK" ]]; then cp -p "$OLD_KEYFILE_BAK" "$KEYFILE_PATH"; else rm -f "$KEYFILE_PATH"; fi ;;
+    keychain)
+      if [[ -n "$OLD_KEYCHAIN_KEY" ]]; then
+        keychain_set_key "$KEYCHAIN_ACCOUNT" "$OLD_KEYCHAIN_KEY"
+      else
+        security delete-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" >/dev/null 2>&1
+      fi ;;
+  esac
+}
+
 if [[ -n "$KEY_HEX" ]]; then
-  KEYFILE_PATH="$DATA_DIR/.master.key"
   if [[ "$USE_KEYFILE" -eq 1 || "$(uname -s)" != "Darwin" ]] || ! command -v security >/dev/null 2>&1; then
     if [[ -f "$KEYFILE_PATH" ]]; then
       # Keyfile mode has no Keychain to stash into; keep the old key beside the new one, 0600.
-      cp -p "$KEYFILE_PATH" "${KEYFILE_PATH}.pre-restore-${TIMESTAMP}.bak"
-      chmod 600 "${KEYFILE_PATH}.pre-restore-${TIMESTAMP}.bak"
+      OLD_KEYFILE_BAK="${KEYFILE_PATH}.pre-restore-${TIMESTAMP}.bak"
+      cp -p "$KEYFILE_PATH" "$OLD_KEYFILE_BAK"
+      chmod 600 "$OLD_KEYFILE_BAK"
     fi
+    KEY_MODE="keyfile"
     printf '%s' "$KEY_HEX" > "$KEYFILE_PATH"
     chmod 600 "$KEYFILE_PATH"
     echo "Restored master key to keyfile: $KEYFILE_PATH"
   else
-    # Keep the previous key(s) so the pre-restore safety backup of finance.db can still decrypt
-    # its SimpleFIN tokens. They go into the Keychain under a dated account name, never into a
-    # plaintext file next to the database.
-    # Keys go to `security -i` on stdin, never in an argument list that other processes can read.
-    keychain_set_key() {
-      local account="$1" key="$2"
-      printf 'add-generic-password -U -s %s -a %s -w %s\n' "$KEYCHAIN_SERVICE" "$account" "$key" | security -i
-    }
-    stash_key_in_keychain() {
-      local account="$1" key="$2"
-      keychain_set_key "$account" "$key"
-      echo "Saved previous master key in Keychain: service $KEYCHAIN_SERVICE, account $account"
-      echo "  (read it with: security find-generic-password -s $KEYCHAIN_SERVICE -a $account -w)"
-    }
-    OLD_KEY="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null | tr -d '[:space:]' || true)"
-    if [[ -n "$OLD_KEY" && "$OLD_KEY" != "$KEY_HEX" ]]; then
-      stash_key_in_keychain "${KEYCHAIN_ACCOUNT}-pre-restore-${TIMESTAMP}" "$OLD_KEY"
+    OLD_KEYCHAIN_KEY="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ -n "$OLD_KEYCHAIN_KEY" && "$OLD_KEYCHAIN_KEY" != "$KEY_HEX" ]]; then
+      stash_key_in_keychain "${KEYCHAIN_ACCOUNT}-pre-restore-${TIMESTAMP}" "$OLD_KEYCHAIN_KEY"
     fi
-    OLD_KEY=""
-    keychain_set_key "$KEYCHAIN_ACCOUNT" "$KEY_HEX"
     if [[ -f "$KEYFILE_PATH" ]]; then
-      # The keyfile takes precedence over Keychain at startup, so it must go; stash its key
-      # in Keychain (not a plaintext .bak) in case the safety backup was encrypted with it.
+      # The keyfile takes precedence over Keychain at startup, so it is removed after the database
+      # swap (until then the old database still opens with it); stash its key in Keychain now.
+      HAD_OLD_KEYFILE=1
       OLD_FILE_KEY="$(tr -d '[:space:]' < "$KEYFILE_PATH")"
       if [[ -n "$OLD_FILE_KEY" && "$OLD_FILE_KEY" != "$KEY_HEX" ]]; then
         stash_key_in_keychain "${KEYCHAIN_ACCOUNT}-pre-restore-${TIMESTAMP}-keyfile" "$OLD_FILE_KEY"
       fi
       OLD_FILE_KEY=""
-      rm -f "$KEYFILE_PATH"
     fi
+    KEY_MODE="keychain"
+    keychain_set_key "$KEYCHAIN_ACCOUNT" "$KEY_HEX"
     echo "Restored master key to macOS Keychain ($KEYCHAIN_SERVICE)."
   fi
 elif [[ "$SKIP_KEY" -eq 0 ]]; then
   echo "Note: Archive does not contain master.key.enc; existing key left unchanged."
+fi
+
+# -----------------------------------------------------------------------------
+# Database Install (copy beside the target, then rename, so the old database is never half-written)
+# -----------------------------------------------------------------------------
+swap_db() {
+  local tmp="${TARGET_DB}.restoring"
+  cp "$STAGED_DB" "$tmp" && chmod 600 "$tmp" \
+    && rm -f "$DATA_DIR/finance.db-wal" "$DATA_DIR/finance.db-shm" \
+    && mv -f "$tmp" "$TARGET_DB"
+}
+if ! swap_db; then
+  rm -f "${TARGET_DB}.restoring"
+  echo "Error: could not install the restored database; putting the previous master key back." >&2
+  rollback_key || echo "Error: could not put the previous master key back. Pre-restore copies of it were kept (see messages above)." >&2
+  exit 1
+fi
+OLD_KEYCHAIN_KEY=""
+echo "Restored database: $TARGET_DB"
+if [[ "$KEY_MODE" == "keychain" && "$HAD_OLD_KEYFILE" -eq 1 ]]; then
+  rm -f "$KEYFILE_PATH"
 fi
 
 cat <<EOF
