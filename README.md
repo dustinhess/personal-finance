@@ -73,10 +73,10 @@ Releases use `YYYY.MM.DD.N` calendar versioning (local date plus a 1-based daily
 npm run release -- --dry-run
 
 # Cut a release: bump version files, run npm test, commit, tag, push, and publish on GitHub
-npm run release
+npm run release -- --notes '<release notes in Markdown>'
 ```
 
-Optional flags: `--no-push` (local commit and tag only), `--no-github` (push commit and tag without creating a GitHub release), `--skip-tests` (build only), `--date YYYY.MM.DD`, `--title <text>`, and `--notes <text>`.
+Optional flags: `--no-push` (local commit and tag only), `--no-github` (push commit and tag without creating a GitHub release), `--skip-tests` (build and run only the MCP startup check), `--date YYYY.MM.DD`, and `--title <text>`. Without `--notes`, GitHub generates the notes.
 
 
 ## Backup & Restore
