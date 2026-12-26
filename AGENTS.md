@@ -32,7 +32,7 @@ Whenever code, UI, or configuration changes are made to the `personal-finance` p
    - If neither a supervisor nor the Antigravity endpoint is available, notify the user to restart the `personal-finance` server manually from **MCP Servers** settings.
 
 4. **Auto-commit and push to Git**:
-   - After rebuilding and passing `npm test` (and restarting the MCP server in step 2 only if skipping a release), automatically stage, commit (with a concise descriptive message), and push the changes in `~/.gemini/config/plugins/personal-finance` to `origin` without asking for further approval (this overrides the global `git-commit-prompt.md` prompt rule for this repository).
+   - After rebuilding and passing `npm test` (and restarting the MCP server in step 2 only if skipping a release), automatically stage, commit (with a concise descriptive message), and push the changes in `~/.gemini/config/plugins/personal-finance` to `origin` without asking for further approval.
    - **Keep `dist/` fresh on every push:** Always stage and commit rebuilt `dist/` (`dist/app.html`, `dist/server.mjs`) alongside any `src/` changes. If you `git pull --rebase` or merge newer `origin/main` commits before pushing, rerun `npm run build` (or `npm test`) afterward and amend/commit any updated `dist/` before running `git push` so CI's `dist/` freshness check does not fail.
    - Run `git add`, `git commit`, and `git push` as **separate, standalone commands**—do not chain them with `&&` or `;`, and do not use command substitutions (`$(...)`), backticks, or heredocs in commit messages (use a plain literal `-m "..."` string). This keeps commands prefix-matchable for **Always Allow** approvals.
    - Keep `git status`, `git diff`, `git add`, and `git commit` **sandboxed** (`BypassSandbox: false`) so local Git operations run without requiring unsandboxed approval.
@@ -41,9 +41,10 @@ Whenever code, UI, or configuration changes are made to the `personal-finance` p
 5. **Cut and publish a release for every commit**:
    - After every commit pushed to `origin/main` (unless the user explicitly asks not to release), automatically cut and publish a `YYYY.MM.DD.N` release without asking for further approval:
      ```bash
-     npm run release
+     npm run release -- --notes '<release notes in Markdown>'
      ```
-   - `scripts/release.mjs` increments the daily sequence number (`YYYY.MM.DD.1`, `YYYY.MM.DD.2`, …, `YYYY.MM.DD.20+`), updates `package.json`, `plugin.json`, `src/version.ts`, and `package-lock.json`, runs `npm test` (rebuilding `dist/`), commits `Release YYYY.MM.DD.N`, creates and pushes the annotated tag, and publishes a GitHub Release with generated notes via `gh`.
+   - Always write the notes yourself, as the global Git rules describe. Without `--notes`, the script falls back to GitHub's auto-generated notes. Keep the single quotes so the shell doesn't run Markdown backticks as commands.
+   - `scripts/release.mjs` increments the daily sequence number (`YYYY.MM.DD.1`, `YYYY.MM.DD.2`, …, `YYYY.MM.DD.20+`), updates `package.json`, `plugin.json`, `src/version.ts`, and `package-lock.json`, runs `npm test` (rebuilding `dist/`), commits `Release YYYY.MM.DD.N`, creates and pushes the annotated tag, and publishes a GitHub Release with your notes via `gh`.
    - Do **not** cut another release for the `Release YYYY.MM.DD.N` commit itself.
    - Try `npm run release` sandboxed first; if blocked by sandbox restrictions (`.git` lock/fetch, SSH push, or `gh`), retry with `BypassSandbox: true`.
    - After `npm run release` completes, run `npm run restart-mcp` if a supervisor is attached so the live MCP server reflects the released version.
