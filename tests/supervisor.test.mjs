@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 
+import { assertPrivateDir } from '../bin/registry.mjs';
 import { probeProcess } from '../bin/restart-mcp.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -210,4 +212,62 @@ test('restart-mcp preserves registry file and exits non-zero on EPERM', async (t
 
   assert.equal(fs.existsSync(regFile), true);
   assert.equal(fs.readFileSync(regFile, 'utf8'), payload);
+});
+
+test('the registry is refused unless it is a private directory of this user', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-registry-test-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const real = path.join(tmpDir, 'real');
+  const link = path.join(tmpDir, 'link');
+  const shared = path.join(tmpDir, 'shared');
+  fs.mkdirSync(real, { mode: 0o700 });
+  fs.symlinkSync(real, link);
+  fs.mkdirSync(shared);
+  fs.chmodSync(shared, 0o777);
+
+  assert.doesNotThrow(() => assertPrivateDir(real));
+  assert.throws(() => assertPrivateDir(link), /not a private directory/);
+  assert.throws(() => assertPrivateDir(shared), /not a private directory/);
+  // Root owns the filesystem root, and only root passes the owner check there.
+  if (process.getuid() !== 0) assert.throws(() => assertPrivateDir('/'), /not a private directory/);
+
+  // restart-mcp must not delete anything through a planted link.
+  fs.writeFileSync(path.join(real, '1.json'), '{}');
+  const restart = (dir) => execFileAsync(process.execPath, [path.resolve('bin/restart-mcp.mjs')], {
+    env: { ...process.env, PERSONAL_FINANCE_SUPERVISOR_DIR: dir },
+  });
+  await assert.rejects(restart(link), (err) => err.code === 1 && /not a private directory/.test(err.stderr));
+  assert.ok(fs.existsSync(path.join(real, '1.json')));
+
+  // In its own directory it clears stale entries only, never other JSON files.
+  fs.writeFileSync(path.join(real, 'settings.json'), '{}');
+  await restart(real);
+  assert.deepEqual(fs.readdirSync(real), ['settings.json']);
+});
+
+test('the supervisor never writes through a planted registry link but still serves', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-registry-test-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const real = path.join(tmpDir, 'real');
+  const link = path.join(tmpDir, 'link');
+  const server = path.join(tmpDir, 'server.mjs');
+  fs.mkdirSync(real);
+  fs.symlinkSync(real, link);
+  fs.writeFileSync(server, "process.stdin.on('data', (chunk) => process.stdout.write(chunk));");
+
+  const supervisor = spawn(process.execPath, [path.resolve('bin/mcp-supervisor.mjs'), server], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, PERSONAL_FINANCE_SUPERVISOR_DIR: link },
+  });
+  t.after(() => supervisor.kill('SIGKILL'));
+  let stderr = '';
+  supervisor.stderr.on('data', (chunk) => { stderr += chunk; });
+
+  supervisor.stdin.write('{"id":1}\n');
+  const [reply] = await once(supervisor.stdout, 'data');
+  assert.equal(String(reply), '{"id":1}\n');
+  assert.deepEqual(fs.readdirSync(real), []);
+  supervisor.stdin.end();
+  await once(supervisor, 'exit');
+  assert.match(stderr, /not a private directory/);
 });

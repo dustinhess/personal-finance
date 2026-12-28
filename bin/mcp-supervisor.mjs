@@ -13,6 +13,8 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { assertPrivateDir, registryDir } from './registry.mjs';
+
 // ---------------------------------------------------------------------------
 // Configuration & Registry State
 // ---------------------------------------------------------------------------
@@ -25,10 +27,6 @@ if (!serverEntry) {
   process.exit(1);
 }
 
-const uid = typeof process.getuid === 'function' ? process.getuid() : 'default';
-const registryDir =
-  process.env.PERSONAL_FINANCE_SUPERVISOR_DIR?.trim() ||
-  path.join('/tmp', `personal-finance-mcp-${uid}`);
 const registryFile = path.join(registryDir, `${process.pid}.json`);
 
 const startedAt = new Date().toISOString();
@@ -54,6 +52,7 @@ const pendingClientLines = [];
 function writeRegistry() {
   try {
     fs.mkdirSync(registryDir, { recursive: true, mode: 0o700 });
+    assertPrivateDir(registryDir);
     const payload = {
       pid: process.pid,
       childPid: child?.pid ?? null,
@@ -72,9 +71,10 @@ function writeRegistry() {
 
 function removeRegistry() {
   try {
+    assertPrivateDir(registryDir);
     fs.unlinkSync(registryFile);
   } catch {
-    // Ignore ENOENT or cleanup races on exit.
+    // Ignore a missing or refused directory, ENOENT and cleanup races on exit.
   }
 }
 

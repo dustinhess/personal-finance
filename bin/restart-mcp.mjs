@@ -11,14 +11,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { assertPrivateDir, registryDir } from './registry.mjs';
+
 // ---------------------------------------------------------------------------
 // Configuration & Helpers
 // ---------------------------------------------------------------------------
 
-const uid = typeof process.getuid === 'function' ? process.getuid() : 'default';
-const registryDir =
-  process.env.PERSONAL_FINANCE_SUPERVISOR_DIR?.trim() ||
-  path.join('/tmp', `personal-finance-mcp-${uid}`);
 const strict = process.argv.includes('--strict');
 const TIMEOUT_MS = 5000;
 const POLL_MS = 50;
@@ -60,7 +58,15 @@ async function main() {
     process.exit(strict ? 1 : 0);
   }
 
-  const entries = fs.readdirSync(registryDir).filter((f) => f.endsWith('.json'));
+  try {
+    assertPrivateDir(registryDir);
+  } catch (err) {
+    console.error(`[restart-mcp] ${err.message}`);
+    process.exit(1);
+  }
+
+  // Unreadable entries are deleted below, so only consider files that a supervisor names.
+  const entries = fs.readdirSync(registryDir).filter((f) => /^\d+\.json$/.test(f));
   const liveTargets = [];
   const blockedTargets = [];
 
