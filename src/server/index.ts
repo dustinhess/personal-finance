@@ -132,12 +132,6 @@ function downsampleNetWorthHistory(
 }
 
 /**
- * Ensures `open_personal_finance` stays comfortably below Antigravity's 1 MiB
- * trajectory `CallToolResult` cap. If a huge history/portfolio exceeds the budget,
- * trims bulk arrays progressively and, as a last resort, omits `structuredContent`
- * so the app hydrates the full dataset via its app-only `app_get_dashboard` tool.
- */
-/**
  * Trims bulk dashboard arrays progressively when a serialized payload exceeds
  * `MAX_TRAJECTORY_RESULT_BYTES` so app-only dashboard responses stay under the
  * 1 MiB MCP transport limit.
@@ -159,48 +153,6 @@ function capDashboardPayload(payload: DashboardPayload, extraBytes = 0): Dashboa
     ...payload,
     recentTransactions: [],
     netWorthHistory: downsampleNetWorthHistory(payload.netWorthHistory, 120),
-  };
-}
-
-function buildCappedDashboardResult(text: string, payload: DashboardPayload) {
-  const safeText = truncateTrajectoryText(text);
-  const fits = (sc?: Record<string, unknown>) =>
-    Buffer.byteLength(
-      JSON.stringify(
-        sc !== undefined
-          ? { content: [{ type: 'text', text: safeText }], structuredContent: sc }
-          : { content: [{ type: 'text', text: safeText }] },
-      ),
-      'utf8',
-    ) <= MAX_TRAJECTORY_RESULT_BYTES;
-
-  const fullSc = payload as unknown as Record<string, unknown>;
-  if (fits(fullSc)) {
-    return {
-      content: [{ type: 'text' as const, text: safeText }],
-      structuredContent: fullSc,
-    };
-  }
-
-  for (const txnCap of [150, 50, 20, 0]) {
-    const trimmed: DashboardPayload = {
-      ...payload,
-      recentTransactions: payload.recentTransactions.slice(0, txnCap),
-      netWorthHistory: downsampleNetWorthHistory(payload.netWorthHistory, 365),
-    };
-    const sc = trimmed as unknown as Record<string, unknown>;
-    if (fits(sc)) {
-      return {
-        content: [{ type: 'text' as const, text: safeText }],
-        structuredContent: sc,
-      };
-    }
-  }
-
-  // Last resort: return text-only so the app's post-connect `app_get_dashboard`
-  // call fetches the complete payload outside the 1 MiB trajectory cap.
-  return {
-    content: [{ type: 'text' as const, text: safeText }],
   };
 }
 
@@ -388,7 +340,6 @@ server.registerTool(
     const modeLabel = mode === 'demo' ? 'Demo Mode (sample data)' : 'SimpleFIN / Live Accounts';
     const text = [
       `Personal Finance (${modeLabel})`,
-      ...(payload.currencyWarning ? [payload.currencyWarning] : []),
       `• Net Worth: ${formatMoney(summary.netWorth)} (Assets ${formatMoney(summary.totalAssets)} − Liabilities ${formatMoney(summary.totalLiabilities)})`,
       `• Liquid Cash: ${formatMoney(summary.liquidCash)} (Checking ${formatMoney(summary.checkingTotal)}, Savings ${formatMoney(summary.savingsTotal)})`,
       `• Investments: ${formatMoney(summary.investmentsTotal)} (${payload.holdings.length} holdings) | Credit Cards: ${formatMoney(summary.creditCardDebt)} | Loans: ${formatMoney(summary.loansTotal)}`,
@@ -396,7 +347,14 @@ server.registerTool(
       `• Accounts Tracked: ${summary.accountCount}${payload.duplicateAccountCount > 0 ? ` (${payload.duplicateAccountCount} duplicate account(s) excluded)` : ''}`,
     ].join('\n');
 
-    return buildCappedDashboardResult(text, payload);
+    // The model can read this result, so it holds totals and the requested view only. The dashboard
+    // loads everything else, which includes raw bank text, through the app-only `app_get_dashboard`.
+    return buildCappedReadResult(text, {
+      mode,
+      cashFlow,
+      ...(payload.initialTab ? { initialTab: payload.initialTab } : {}),
+      ...(accountId ? { selectedAccountId: accountId } : {}),
+    });
   },
 );
 

@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import type { FinanceStore } from '../store.js';
 import type { AccountType } from '../types.js';
+import { untrustedText } from '../untrusted.js';
 import { categorizeMerchant, cleanMerchantName, MAX_MONEY } from './importer.js';
 import { fetchLiveQuotes, isSaneLivePrice, type LiveQuote } from './quotes.js';
 
@@ -244,6 +245,11 @@ async function readErrorText(res: Response, maxChars: number): Promise<string> {
   return redactUrlCredentials(text).slice(0, maxChars);
 }
 
+/** The server's account id, or a hash of it when it holds hidden characters, line breaks or very long text. */
+function safeAccountId(id: string): string {
+  return untrustedText(id, 128) === id ? id : `h_${crypto.createHash('sha256').update(id).digest('hex').slice(0, 32)}`;
+}
+
 /** Parses an account response, cutting overlong fields and refusing absurd row counts. */
 async function readAccounts(res: Response): Promise<SimpleFinResponse> {
   const text = await readBody(res, MAX_RESPONSE_BYTES);
@@ -265,6 +271,10 @@ async function readAccounts(res: Response): Promise<SimpleFinResponse> {
     ['transactions', count('transactions'), MAX_TRANSACTIONS],
   ] as const) {
     if (found > max) throw new Error(`SimpleFIN returned more than ${max.toLocaleString('en-US')} ${label}, so nothing was saved.`);
+  }
+  // Account ids reach the assistant, and tools match on them, so they are made safe once, here.
+  for (const acc of accounts) {
+    if (typeof acc?.id === 'string' && acc.id.trim()) acc.id = safeAccountId(acc.id);
   }
   return data;
 }

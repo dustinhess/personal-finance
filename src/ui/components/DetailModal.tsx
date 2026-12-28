@@ -31,6 +31,7 @@ import type {
   RecurringCadence,
   RecurringRule,
 } from '../../server/types.js';
+import { QUOTED_NAMES_NOTE, quotedName } from '../../server/untrusted.js';
 import { CadenceBadge, PriceTrendBadge } from './PriceTrendBadge.js';
 import { CategoryCombobox } from './CategoryCombobox.js';
 
@@ -1121,7 +1122,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                       onClick={() => {
                         onSelectTarget(null);
                         onAskAi(
-                          `Look up details and spending history for my ${txn.date} transaction at "${txn.merchantName}" (${fmtMoney(txn.amount, true)}, ${txn.category}, ${txn.institutionName} — ${txn.accountName}).`,
+                          `Look up details and spending history for my ${txn.date} transaction at ${quotedName(txn.merchantName)} (${fmtMoney(txn.amount, true)}, category ${quotedName(txn.category)}, account ${quotedName(`${txn.institutionName} — ${txn.accountName}`, 128)}). ${QUOTED_NAMES_NOTE}`,
                         );
                       }}
                     >
@@ -1429,7 +1430,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                       onClick={() => {
                         onSelectTarget(null);
                         onAskAi(
-                          `Review my recurring "${bill.merchantName}" subscription (~${fmtMoney(bill.expectedAmount ?? bill.latestAmount)} ${bill.cadence}, ~${fmtMoney(bill.estimatedMonthly)}/mo) and check if its price has changed over time.`,
+                          `Review my recurring ${quotedName(bill.merchantName)} subscription (~${fmtMoney(bill.expectedAmount ?? bill.latestAmount)} ${bill.cadence}, ~${fmtMoney(bill.estimatedMonthly)}/mo) and check if its price has changed over time. ${QUOTED_NAMES_NOTE}`,
                         );
                       }}
                     >
@@ -1691,7 +1692,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                       onClick={() => {
                         onSelectTarget(null);
                         onAskAi(
-                          `Review my transactions for "${label}" (marked as ${
+                          `Review my transactions for ${quotedName(label)} (marked as ${
                             isDismissed
                               ? 'removed from subscriptions'
                               : isSplit
@@ -1699,7 +1700,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                                 : isCombined
                                   ? 'combined into one recurring bill'
                                   : 'corrected'
-                          }${rule.note ? `, note: "${rule.note}"` : ''}).`,
+                          }${rule.note ? `, note: ${quotedName(rule.note, 200)}` : ''}). ${QUOTED_NAMES_NOTE}`,
                         );
                       }}
                     >

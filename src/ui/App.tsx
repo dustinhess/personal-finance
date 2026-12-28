@@ -73,6 +73,7 @@ import type {
   RecurringRule,
   SpendingPeriod,
 } from '../server/types.js';
+import { QUOTED_NAMES_NOTE, quotedName } from '../server/untrusted.js';
 import { ConnectionsTab } from './components/ConnectionsTab.js';
 import { CategoryCombobox } from './components/CategoryCombobox.js';
 import { PatternRulesPanel, usePatternRulesOpen } from './components/PatternRulesPanel.js';
@@ -962,12 +963,9 @@ export const AppView: React.FC = () => {
     app.ontoolresult = (result) => {
       if (disposed) return;
       const payload = result.structuredContent as DashboardPayload | undefined;
-      if (payload && payload.summary) {
-        dashboardReqIdRef.current += 1;
-        setBusy(false);
+      if (payload?.cashFlow) {
         // A fresh open from the assistant uses default ranges; re-apply remembered ones.
         viewPrefsAppliedRef.current = false;
-        setData(payload);
         setDetailTarget(null);
         if (payload.selectedAccountId || payload.initialTab === 'transactions') {
           drillIntoTransactions({ accountId: payload.selectedAccountId ?? undefined });
@@ -975,9 +973,19 @@ export const AppView: React.FC = () => {
         if (payload.initialTab && VALID_TABS.has(payload.initialTab)) {
           setActiveTab(payload.initialTab);
         }
-        if (payload.periodDays) {
-          periodDaysRef.current = payload.periodDays;
-          setPeriodDays(payload.periodDays);
+        if (payload.summary) {
+          // A server from before this page was updated still sends the whole dashboard.
+          dashboardReqIdRef.current += 1;
+          setBusy(false);
+          setData(payload);
+          if (payload.periodDays) {
+            periodDaysRef.current = payload.periodDays;
+            setPeriodDays(payload.periodDays);
+          }
+        } else if (appRef.current) {
+          // The assistant can read this result, so it only names the view. Before the app has
+          // connected, the first load below picks that view up.
+          void fetchDashboard();
         }
       }
     };
@@ -1023,14 +1031,12 @@ export const AppView: React.FC = () => {
         setCanContext(Boolean(caps?.updateModelContext));
         setCanOpenLinks(Boolean(caps?.openLinks));
 
-        const initReqId = ++dashboardReqIdRef.current;
+        dashboardReqIdRef.current += 1;
         const initialPayload = (await callServerTool('app_get_dashboard', {
           periodDays: periodDaysRef.current,
         })) as unknown as DashboardPayload;
         if (disposed) return;
-        if (initReqId === dashboardReqIdRef.current && initialPayload?.summary) {
-          setData((prev) => prev ?? initialPayload);
-        }
+        if (initialPayload?.summary) setData((prev) => prev ?? initialPayload);
 
         // Automatically refresh live SimpleFIN connections on startup only if
         // auto-sync is on and the last successful sync is older than the cooldown window.
@@ -1090,7 +1096,7 @@ export const AppView: React.FC = () => {
       appRef.current = null;
       void app.close();
     };
-  }, [applyDashboardUpdate, callServerTool, drillIntoTransactions, notify]);
+  }, [applyDashboardUpdate, callServerTool, drillIntoTransactions, fetchDashboard, notify]);
 
   const openExternalLink = useCallback(
     async (url: string) => {
@@ -1146,11 +1152,13 @@ export const AppView: React.FC = () => {
   const attachSnapshotContext = useCallback(async () => {
     const app = appRef.current;
     if (!app || !canContext || !data) return;
+    const spendingAccount = data.accounts.find(a => a.accountId === data.spendingAccountId);
     const text = [
       `Personal Finance Snapshot (${data.mode} mode):`,
       `Net Worth: ${fmtMoney(data.summary.netWorth)} | Cash: ${fmtMoney(data.summary.liquidCash)} | Investments: ${fmtMoney(data.summary.investmentsTotal)} | Credit Debt: ${fmtMoney(data.summary.creditCardDebt)} | Loans: ${fmtMoney(data.summary.loansTotal)}`,
       ...(data.currencyWarning ? [data.currencyWarning] : []),
-      `Spending view ${data.cashFlow.startDate} to ${data.cashFlow.endDate} (${data.accounts.find(a => a.accountId === data.spendingAccountId)?.name ?? 'all accounts'}): Income ${fmtMoney(data.cashFlow.totalIncome)}, Spending ${fmtMoney(data.cashFlow.totalSpending)}, Net ${fmtMoney(data.cashFlow.netCashFlow)}`,
+      `Spending view ${data.cashFlow.startDate} to ${data.cashFlow.endDate} (${spendingAccount ? `account ${quotedName(spendingAccount.name)}` : 'all accounts'}): Income ${fmtMoney(data.cashFlow.totalIncome)}, Spending ${fmtMoney(data.cashFlow.totalSpending)}, Net ${fmtMoney(data.cashFlow.netCashFlow)}`,
+      ...(spendingAccount ? [QUOTED_NAMES_NOTE] : []),
     ].join('\n');
     try {
       await app.updateModelContext({
@@ -3052,7 +3060,7 @@ export const AppView: React.FC = () => {
                 className="pf-btn pf-btn-sm"
                 onClick={() =>
                   askInChat(
-                    `Analyze my recent transactions${txnCategory !== 'all' ? ` in ${txnCategory}` : ''}${txnSearch ? ` matching "${txnSearch}"` : ''} and highlight notable patterns.`,
+                    `Analyze my recent transactions${txnCategory !== 'all' ? ` in ${quotedName(txnCategory)}` : ''}${txnSearch ? ` matching ${quotedName(txnSearch)}` : ''} and highlight notable patterns.${txnCategory !== 'all' || txnSearch ? ` ${QUOTED_NAMES_NOTE}` : ''}`,
                   )
                 }
               >

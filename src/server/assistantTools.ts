@@ -170,7 +170,7 @@ export function registerAssistantTools(
   const line = (t: FinanceTransaction) =>
     `- ${t.date} | ${untrustedText(t.merchantName, 64)} | ${formatMoney(t.amount)} | ${untrustedText(t.category, 60)}${
       t.tags && t.tags.length > 0 ? ` | #${t.tags.map((x) => untrustedText(x, 40)).join(' #')}` : ''
-    }${t.note ? ` | note: ${untrustedText(t.note, 200)}` : ''} [${t.transactionId}]`;
+    }${t.note ? ` | note: ${untrustedText(t.note, 200)}` : ''} [${untrustedText(t.transactionId, 200)}]`;
 
   /**
    * Resolves the selection and either returns a preview (no confirm), an

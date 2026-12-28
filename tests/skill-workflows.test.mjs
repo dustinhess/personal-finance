@@ -53,6 +53,20 @@ test('financial discovery derives views and separates missing history from a zer
   assert.equal((await call('get_monthly_trend', { months: 2 })).completedMonthChanges, null);
 });
 
+test('opening the dashboard gives the assistant totals and the view, never bank text', async t => {
+  const { store, account, tools, call } = await fixture(t);
+  store.upsertAccount({ accountId: 'bank', itemId: account.itemId, institutionName: 'BANKTEXT', name: 'BANKTEXT',
+    type: 'depository', subtype: 'checking', currentBalance: 5 });
+  store.db.prepare(`INSERT INTO transactions(transaction_id,account_id,item_id,date,name,merchant_name,amount,category)
+    VALUES('one','bank',?,date('now','localtime'),'BANKTEXT','BANKTEXT',-20,'Dining')`).run(account.itemId);
+  assert.ok(tools.some(x => x.name === 'app_get_dashboard' && x._meta.ui.visibility.join() === 'app'));
+  assert.ok(JSON.stringify(await call('app_get_dashboard')).includes('BANKTEXT'));
+  const opened = await call('open_personal_finance', { tab: 'transactions', accountId: 'bank', periodDays: 7 });
+  assert.ok(!JSON.stringify(opened).includes('BANKTEXT'));
+  assert.deepEqual(Object.keys(opened).sort(), ['cashFlow', 'initialTab', 'mode', 'selectedAccountId']);
+  assert.deepEqual([opened.cashFlow.totalSpending, opened.initialTab, opened.selectedAccountId], [20, 'transactions', 'bank']);
+});
+
 test('merchant review detects conflicting history, stale evidence and rule changes before writing', async t => {
   const { store, account, call, schema } = await fixture(t);
   const insert = store.db.prepare(`INSERT INTO transactions
