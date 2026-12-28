@@ -1,9 +1,13 @@
 import { buildSync } from 'esbuild';
 import { randomBytes } from 'node:crypto';
+import dns from 'node:dns';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+// Tests never look up real host names. This is a documentation address that counts as public.
+dns.promises.lookup = async () => [{ address: '203.0.113.10', family: 4 }];
 
 const modules = new Map();
 

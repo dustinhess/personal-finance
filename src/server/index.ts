@@ -2372,6 +2372,7 @@ function runSerializedSimpleFinSync(
       const syncStart = performance.now();
       try {
         const r = await syncSimpleFinConnection(store, conn.itemId, conn.accessUrl, {
+          existingOnly: true,
           balancesOnly: Boolean(options.balancesOnly),
           daysWindow: options.daysWindow,
           ...(options.accountId ? { accountId: options.accountId } : {}),

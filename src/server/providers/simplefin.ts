@@ -10,6 +10,7 @@
  */
 
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import net from 'node:net';
 import type { FinanceStore } from '../store.js';
 import type { AccountType } from '../types.js';
@@ -115,18 +116,21 @@ function safeDecodeURIComponent(value: string): string {
   }
 }
 
-function isPrivateIpv4(ip: string): boolean {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) {
-    return true;
-  }
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true; // 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8
-  if (a === 169 && b === 254) return true; // link-local / cloud metadata 169.254.0.0/16
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
-  return false;
+/** Addresses that are not on the public internet: this machine, home and carrier networks, reserved ranges. */
+const NON_PUBLIC_ADDRESSES = new net.BlockList();
+for (const [address, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
+] as const) {
+  // These also match IPv4-mapped IPv6 (::ffff:10.0.0.1). NAT64 embeds the IPv4 address after 64:ff9b::.
+  NON_PUBLIC_ADDRESSES.addSubnet(address, bits, 'ipv4');
+  NON_PUBLIC_ADDRESSES.addSubnet(`64:ff9b::${address}`, 96 + bits, 'ipv6');
+}
+for (const [address, bits] of [
+  ['::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 32], ['2001:db8::', 32], ['2002::', 16],
+  ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
+] as const) {
+  NON_PUBLIC_ADDRESSES.addSubnet(address, bits, 'ipv6');
 }
 
 function isPrivateOrLocalHost(hostname: string): boolean {
@@ -142,19 +146,7 @@ function isPrivateOrLocalHost(hostname: string): boolean {
   }
 
   const ipVersion = net.isIP(host);
-  if (ipVersion === 4) return isPrivateIpv4(host);
-  if (ipVersion === 6) {
-    if (host === '::' || host === '::1') return true;
-    // Reject IPv4-mapped IPv6 (`::ffff:127.0.0.1` or `::ffff:7f00:1`), ULA (`fc00::/7`), and link-local (`fe80::/10`).
-    if (host.startsWith('::ffff:')) {
-      const mapped = host.slice('::ffff:'.length);
-      return net.isIP(mapped) === 4 ? isPrivateIpv4(mapped) : true;
-    }
-    const firstHextet = parseInt(host.split(':')[0] || '0', 16);
-    if ((firstHextet & 0xfe00) === 0xfc00) return true; // fc00::/7
-    if ((firstHextet & 0xffc0) === 0xfe80) return true; // fe80::/10
-    return false;
-  }
+  if (ipVersion) return NON_PUBLIC_ADDRESSES.check(host, ipVersion === 6 ? 'ipv6' : 'ipv4');
 
   // Reject single-label hostnames (e.g., `metadata`, `intranet`) that cannot be public FQDNs.
   if (!host.includes('.')) return true;
@@ -192,6 +184,15 @@ function validateSimpleFinUrl(
   return parsed;
 }
 
+/** A public-looking name can lead to a device on the home network, so check the addresses behind it. */
+async function assertPublicAddress(hostname: string): Promise<void> {
+  if (net.isIP(hostname.replace(/^\[|\]$/g, ''))) return; // validateSimpleFinUrl has checked it.
+  const addresses = await dns.promises.lookup(hostname, { all: true });
+  if (addresses.some((a) => NON_PUBLIC_ADDRESSES.check(a.address, a.family === 6 ? 'ipv6' : 'ipv4'))) {
+    throw new Error('The SimpleFIN address leads to a local or private network device and was rejected.');
+  }
+}
+
 /**
  * Wraps `fetch` with an explicit timeout and disabled redirect following so
  * hung requests cannot wedge sync and 3xx responses cannot redirect to private
@@ -199,6 +200,7 @@ function validateSimpleFinUrl(
  */
 async function fetchSimpleFin(url: string, init: RequestInit): Promise<Response> {
   try {
+    await assertPublicAddress(new URL(url).hostname);
     const res = await fetch(url, {
       ...init,
       redirect: 'manual',
@@ -321,7 +323,7 @@ export async function claimSimpleFinSetupToken(setupToken: string): Promise<stri
     );
   }
   if (!res.ok) {
-    throw new Error(`SimpleFIN claim failed (${res.status}): ${await readErrorText(res, 220)}`);
+    throw new Error(`SimpleFIN claim failed (${res.status}).`);
   }
 
   const accessUrl = (await readBody(res, MAX_SHORT_BODY_BYTES)).trim();
@@ -528,8 +530,23 @@ export async function syncSimpleFinConnection(
   store: FinanceStore,
   itemId: string,
   accessUrl: string,
-  options?: { daysWindow?: number; balancesOnly?: boolean; label?: string; accountId?: string },
+  options?: {
+    daysWindow?: number;
+    balancesOnly?: boolean;
+    label?: string;
+    accountId?: string;
+    /** Refresh a saved connection, and never create one. */
+    existingOnly?: boolean;
+  },
 ): Promise<SimpleFinSyncSummary> {
+  // Disconnecting during a sync must not bring the connection and its Access URL back.
+  const mustExist = options?.existingOnly || store.hasConnection(itemId);
+  const assertStillConnected = () => {
+    if (mustExist && !store.hasConnection(itemId)) {
+      throw new Error('This connection was removed, so nothing was saved.');
+    }
+  };
+  assertStillConnected();
   const parsedUrl = validateSimpleFinUrl(accessUrl, {
     requireCredentials: true,
     label: 'Access URL',
@@ -653,6 +670,7 @@ export async function syncSimpleFinConnection(
   // processing order otherwise change which duplicate is primary on each sync.
   const syncedAt = new Date().toISOString();
   store.runInTransaction(() => {
+    assertStillConnected();
     store.upsertConnection({
       itemId,
       provider: 'simplefin',
@@ -961,6 +979,7 @@ export async function backfillSimpleFinConnection(
 
   // Phase 1: Standard 45-day sync to refresh balances, holdings, quotes, and pending txns.
   const initialSummary = await syncSimpleFinConnection(store, itemId, accessUrl, {
+    existingOnly: true,
     daysWindow: 45,
   });
 

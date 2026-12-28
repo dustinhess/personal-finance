@@ -1169,6 +1169,10 @@ export class FinanceStore {
     }
   }
 
+  public hasConnection(itemId: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM items WHERE item_id = ? AND is_demo = 0').get(itemId));
+  }
+
   public deleteConnection(itemId: string): void {
     this.db.prepare('DELETE FROM items WHERE item_id = ? AND is_demo = 0').run(itemId);
   }

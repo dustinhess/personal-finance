@@ -56,6 +56,9 @@ const SECRET_KEY_RE =
 /** Keys whose values are account identifiers: masked to the last 4 digits. */
 const ACCOUNT_KEY_RE = /account_?number|acct_?num|routing|(?:^|_)ssn(?:_|$)|card_?number|\biban\b|^number$/i;
 
+/** Bank statements: only their length is logged. */
+const OMITTED_KEY = 'statementText';
+
 function maskDigits(value: string): string {
   const digits = value.replace(/\D/g, '');
   if (digits.length <= 4) return '••••';
@@ -83,8 +86,17 @@ export function scrubText(input: string): string {
   s = s.replace(/[A-Za-z0-9+/_-]{32,}={0,2}/g, (m) =>
     /\d/.test(m) && /[A-Za-z]/.test(m) ? '[redacted-token]' : m,
   );
+  // IBANs, with or without spaces, and account numbers with a letter prefix (Z12345678).
+  s = s.replace(/(?<![\w-])[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,4})?)(?![\w-])/g, (m) => maskDigits(m));
+  s = s.replace(/(?<![\w-])[A-Z]{1,3}\d{6,}(?![\w-])/g, (m) => maskDigits(m));
   // Card-style grouped numbers (1234 5678 9012 3456 / 1234-5678-...).
   s = s.replace(/(?<![\w-])(?:\d{4}[ -]){2,4}\d{1,4}(?![\w-])/g, (m) => maskDigits(m));
+  // Hyphenated numbers (1234-5678, 123-45-6789), except dates and year ranges.
+  s = s.replace(/(?<![\w-])\d{2,8}(?:-\d{2,8}){1,4}(?![\w-])/g, (m) =>
+    m.replace(/-/g, '').length < 8 || /^(?:(?:19|20)\d\d-\d\d-\d\d|\d\d-\d\d-(?:19|20)\d\d|(?:19|20)\d\d-(?:19|20)\d\d)$/.test(m)
+      ? m
+      : maskDigits(m),
+  );
   // Bare runs of 8+ digits (account numbers). Not part of identifiers like imp_1734....
   s = s.replace(/(?<![\w.])\d{8,}(?![\w.])/g, (m) => maskDigits(m));
   return s;
@@ -135,6 +147,8 @@ export function redactValue(value: unknown, maxString = MAX_STRING_CHARS, depth 
     for (const [k, v] of entries.slice(0, MAX_OBJECT_KEYS)) {
       if (splitSecret && VALUE_KEYS.has(k.toLowerCase()) && v !== null && v !== undefined && v !== '') {
         out[k] = '[redacted]';
+      } else if (k === OMITTED_KEY) {
+        out[k] = `[not logged, ${String(v ?? '').length} chars]`;
       } else if (SECRET_KEY_RE.test(k)) {
         out[k] = v === null || v === undefined || v === '' ? v : '[redacted]';
       } else if (ACCOUNT_KEY_RE.test(k) && (typeof v === 'string' || typeof v === 'number')) {

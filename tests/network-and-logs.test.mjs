@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import dns from 'node:dns';
+import { createStore, load } from './load.mjs';
+
+const { claimSimpleFinSetupToken, syncSimpleFinConnection } = await load('src/server/providers/simplefin.ts');
+const { redactValue, scrubText } = await load('src/server/debugLog.ts');
+const { csvCell } = await load('src/csv.ts');
+
+const url = 'https://test:example@bridge.example.org/api';
+const token = (claimUrl) => Buffer.from(claimUrl).toString('base64');
+
+test('a formula cannot start after a separator inside a CSV cell', () => {
+  assert.equal(csvCell('Shop;=1+1;'), "Shop;'=1+1;");
+  assert.equal(csvCell('Shop\t @SUM(A1)'), "Shop\t '@SUM(A1)");
+  assert.equal(csvCell('Shop\n=1+1'), `"Shop\n'=1+1"`);
+  for (const plain of ['Shop; Bar', 'A-B = C', 'user@example.org', 'Rent | March']) assert.equal(csvCell(plain), plain);
+});
+
+test('the debug log keeps the length of a statement, not its text', () => {
+  const statementText = 'Date,Description,Amount\n01/05/2026,Example Store,-5.00';
+  assert.deepEqual(redactValue({ accountId: 'a', statementText }), { accountId: 'a', statementText: `[not logged, ${statementText.length} chars]` });
+});
+
+test('log redaction masks account numbers with letters or hyphens and leaves dates alone', () => {
+  for (const number of ['Z12345678', '1234-5678', '123-45-6789', 'GB00TEST12345678901234', 'DE00 1234 5678 9012 3456 00']) {
+    const masked = scrubText(`account ${number} ok`);
+    assert.match(masked, /^account ••••\d{4} ok$/, `${number} -> ${masked}`);
+  }
+  for (const plain of ['2026-01-05', '01-05-2026', '2025-2026', '2026-01-05T12:00:00.000Z', '2026.12.28.4', 'HTTP 503', 'VTSAX 1234.56']) {
+    assert.equal(scrubText(plain), plain);
+  }
+});
+
+test('disconnecting during a sync does not bring the connection back', async (t) => {
+  const store = await createStore(t);
+  const accounts = [{ id: 'a', name: 'Checking', balance: '1', transactions: [] }];
+  let onFetch = () => {};
+  t.mock.method(globalThis, 'fetch', async () => {
+    onFetch();
+    return Response.json({ accounts });
+  });
+  await syncSimpleFinConnection(store, 'item', url);
+  assert.equal(store.hasConnection('item'), true);
+
+  onFetch = () => store.deleteConnection('item');
+  await assert.rejects(syncSimpleFinConnection(store, 'item', url), /connection was removed/);
+  assert.equal(store.hasConnection('item'), false);
+  assert.equal(store.getAccounts('live', { includeExcluded: true }).length, 0);
+
+  // One that was removed while it waited its turn is not even requested.
+  const calls = globalThis.fetch.mock.callCount();
+  await assert.rejects(syncSimpleFinConnection(store, 'item', url, { existingOnly: true }), /connection was removed/);
+  assert.equal(globalThis.fetch.mock.callCount(), calls);
+});
+
+test('a SimpleFIN name that leads to a private address is never contacted', async (t) => {
+  const store = await createStore(t);
+  let address;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ accounts: [] }));
+  t.mock.method(dns.promises, 'lookup', async () => [{ address: '203.0.113.10', family: 4 }, address]);
+  for (const [ip, family] of [['10.0.0.5', 4], ['127.0.0.1', 4], ['169.254.169.254', 4], ['::1', 6], ['fd00::5', 6], ['::ffff:c0a8:105', 6], ['64:ff9b::a00:5', 6]]) {
+    address = { address: ip, family };
+    await assert.rejects(syncSimpleFinConnection(store, 'item', url), /local or private network/, ip);
+    await assert.rejects(claimSimpleFinSetupToken(token('https://bridge.example.org/claim/x')), /local or private network/, ip);
+  }
+  for (const host of ['10.0.0.5', '100.64.0.1', '198.18.0.1', '[::1]', '[::ffff:10.0.0.5]', '[2002:a00:5::]', 'nas.local', 'router']) {
+    await assert.rejects(claimSimpleFinSetupToken(token(`https://${host}/claim/x`)), /local or private network/, host);
+  }
+  assert.equal(globalThis.fetch.mock.callCount(), 0);
+  address = { address: '2001:4860:4860::8888', family: 6 };
+  await syncSimpleFinConnection(store, 'item', url);
+  assert.equal(globalThis.fetch.mock.callCount(), 1);
+});
+
+test('a failed claim does not repeat what the server answered', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('internal page', { status: 500 }));
+  await assert.rejects(claimSimpleFinSetupToken(token('https://bridge.example.org/claim/x')), (err) => err.message === 'SimpleFIN claim failed (500).');
+});

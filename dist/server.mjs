@@ -142719,6 +142719,9 @@ var FinanceStore = class {
       this.db.prepare("UPDATE items SET status = ?, last_error = ? WHERE item_id = ?").run(status, lastError, itemId);
     }
   }
+  hasConnection(itemId) {
+    return Boolean(this.db.prepare("SELECT 1 FROM items WHERE item_id = ? AND is_demo = 0").get(itemId));
+  }
   deleteConnection(itemId) {
     this.db.prepare("DELETE FROM items WHERE item_id = ? AND is_demo = 0").run(itemId);
   }
@@ -148078,6 +148081,7 @@ function resolveSpendingRange(period, fallbackDays = 30) {
 
 // src/server/providers/simplefin.ts
 import crypto4 from "node:crypto";
+import dns from "node:dns";
 import net from "node:net";
 
 // src/server/untrusted.ts
@@ -148150,18 +148154,36 @@ function safeDecodeURIComponent(value) {
     return value;
   }
 }
-function isPrivateIpv4(ip) {
-  const parts = ip.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) {
-    return true;
-  }
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  return false;
+var NON_PUBLIC_ADDRESSES = new net.BlockList();
+for (const [address, bits] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["224.0.0.0", 4],
+  ["240.0.0.0", 4]
+]) {
+  NON_PUBLIC_ADDRESSES.addSubnet(address, bits, "ipv4");
+  NON_PUBLIC_ADDRESSES.addSubnet(`64:ff9b::${address}`, 96 + bits, "ipv6");
+}
+for (const [address, bits] of [
+  ["::", 96],
+  ["64:ff9b:1::", 48],
+  ["100::", 64],
+  ["2001::", 32],
+  ["2001:db8::", 32],
+  ["2002::", 16],
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["fec0::", 10],
+  ["ff00::", 8]
+]) {
+  NON_PUBLIC_ADDRESSES.addSubnet(address, bits, "ipv6");
 }
 function isPrivateOrLocalHost(hostname3) {
   const host = hostname3.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
@@ -148170,18 +148192,7 @@ function isPrivateOrLocalHost(hostname3) {
     return true;
   }
   const ipVersion = net.isIP(host);
-  if (ipVersion === 4) return isPrivateIpv4(host);
-  if (ipVersion === 6) {
-    if (host === "::" || host === "::1") return true;
-    if (host.startsWith("::ffff:")) {
-      const mapped = host.slice("::ffff:".length);
-      return net.isIP(mapped) === 4 ? isPrivateIpv4(mapped) : true;
-    }
-    const firstHextet = parseInt(host.split(":")[0] || "0", 16);
-    if ((firstHextet & 65024) === 64512) return true;
-    if ((firstHextet & 65472) === 65152) return true;
-    return false;
-  }
+  if (ipVersion) return NON_PUBLIC_ADDRESSES.check(host, ipVersion === 6 ? "ipv6" : "ipv4");
   if (!host.includes(".")) return true;
   return false;
 }
@@ -148206,8 +148217,16 @@ function validateSimpleFinUrl(rawUrl, options) {
   }
   return parsed;
 }
+async function assertPublicAddress(hostname3) {
+  if (net.isIP(hostname3.replace(/^\[|\]$/g, ""))) return;
+  const addresses = await dns.promises.lookup(hostname3, { all: true });
+  if (addresses.some((a) => NON_PUBLIC_ADDRESSES.check(a.address, a.family === 6 ? "ipv6" : "ipv4"))) {
+    throw new Error("The SimpleFIN address leads to a local or private network device and was rejected.");
+  }
+}
 async function fetchSimpleFin(url2, init) {
   try {
+    await assertPublicAddress(new URL(url2).hostname);
     const res = await fetch(url2, {
       ...init,
       redirect: "manual",
@@ -148306,7 +148325,7 @@ async function claimSimpleFinSetupToken(setupToken) {
     );
   }
   if (!res.ok) {
-    throw new Error(`SimpleFIN claim failed (${res.status}): ${await readErrorText(res, 220)}`);
+    throw new Error(`SimpleFIN claim failed (${res.status}).`);
   }
   const accessUrl = (await readBody(res, MAX_SHORT_BODY_BYTES)).trim();
   validateSimpleFinUrl(accessUrl, { requireCredentials: true, label: "Access URL" });
@@ -148421,6 +148440,13 @@ function transactionIdResolver(store2, accountId) {
   };
 }
 async function syncSimpleFinConnection(store2, itemId, accessUrl, options) {
+  const mustExist = options?.existingOnly || store2.hasConnection(itemId);
+  const assertStillConnected = () => {
+    if (mustExist && !store2.hasConnection(itemId)) {
+      throw new Error("This connection was removed, so nothing was saved.");
+    }
+  };
+  assertStillConnected();
   const parsedUrl = validateSimpleFinUrl(accessUrl, {
     requireCredentials: true,
     label: "Access URL"
@@ -148513,6 +148539,7 @@ async function syncSimpleFinConnection(store2, itemId, accessUrl, options) {
   const connectionFailedAll = accounts.length === 0 && uniqueWarnings.length > 0;
   const syncedAt = (/* @__PURE__ */ new Date()).toISOString();
   store2.runInTransaction(() => {
+    assertStillConnected();
     store2.upsertConnection({
       itemId,
       provider: "simplefin",
@@ -148716,6 +148743,7 @@ async function backfillSimpleFinConnection(store2, itemId, accessUrl, options) {
   const maxChunks = Math.min(18, Math.max(1, Math.round(options?.maxChunks ?? 15)));
   const delayMs = Math.min(1e4, Math.max(0, Math.round(options?.delayMs ?? 1500)));
   const initialSummary = await syncSimpleFinConnection(store2, itemId, accessUrl, {
+    existingOnly: true,
     daysWindow: 45
   });
   let requestsMade = 1;
@@ -149877,7 +149905,9 @@ function csvCell(value, digits) {
   if (value == null) return "";
   if (typeof value === "number") return digits == null ? String(value) : value.toFixed(digits);
   const text = String(value);
-  const safe = /^\s*[=+@\-\t\r\n＝＋－＠]/u.test(text) ? "'" + text : text;
+  const start = text.length - text.trimStart().length;
+  const body = text.slice(0, start) + text.slice(start).replace(/([;|\t\r\n]\s*)(?=[=+@\-＝＋－＠])/gu, "$1'");
+  const safe = /^\s*[=+@\-\t\r\n＝＋－＠]/u.test(text) ? "'" + body : body;
   return /[",\n\r]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
 }
 
@@ -150462,6 +150492,7 @@ var MAX_OBJECT_KEYS = 60;
 var MAX_DEPTH2 = 6;
 var SECRET_KEY_RE = /token|secret|passw|passwd|credential|access_?url|accessurl|authorization|cookie|api_?key|apikey|auth(?:_|(?=[A-Z]|$))|setup|master_?key|private_?key|session_?id|signature/i;
 var ACCOUNT_KEY_RE = /account_?number|acct_?num|routing|(?:^|_)ssn(?:_|$)|card_?number|\biban\b|^number$/i;
+var OMITTED_KEY = "statementText";
 function maskDigits(value) {
   const digits = value.replace(/\D/g, "");
   if (digits.length <= 4) return "\u2022\u2022\u2022\u2022";
@@ -150481,7 +150512,13 @@ function scrubText(input2) {
     /[A-Za-z0-9+/_-]{32,}={0,2}/g,
     (m) => /\d/.test(m) && /[A-Za-z]/.test(m) ? "[redacted-token]" : m
   );
+  s = s.replace(/(?<![\w-])[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,4})?)(?![\w-])/g, (m) => maskDigits(m));
+  s = s.replace(/(?<![\w-])[A-Z]{1,3}\d{6,}(?![\w-])/g, (m) => maskDigits(m));
   s = s.replace(/(?<![\w-])(?:\d{4}[ -]){2,4}\d{1,4}(?![\w-])/g, (m) => maskDigits(m));
+  s = s.replace(
+    /(?<![\w-])\d{2,8}(?:-\d{2,8}){1,4}(?![\w-])/g,
+    (m) => m.replace(/-/g, "").length < 8 || /^(?:(?:19|20)\d\d-\d\d-\d\d|\d\d-\d\d-(?:19|20)\d\d|(?:19|20)\d\d-(?:19|20)\d\d)$/.test(m) ? m : maskDigits(m)
+  );
   s = s.replace(/(?<![\w.])\d{8,}(?![\w.])/g, (m) => maskDigits(m));
   return s;
 }
@@ -150518,6 +150555,8 @@ function redactValue(value, maxString = MAX_STRING_CHARS, depth = 0) {
     for (const [k, v] of entries.slice(0, MAX_OBJECT_KEYS)) {
       if (splitSecret && VALUE_KEYS.has(k.toLowerCase()) && v !== null && v !== void 0 && v !== "") {
         out[k] = "[redacted]";
+      } else if (k === OMITTED_KEY) {
+        out[k] = `[not logged, ${String(v ?? "").length} chars]`;
       } else if (SECRET_KEY_RE.test(k)) {
         out[k] = v === null || v === void 0 || v === "" ? v : "[redacted]";
       } else if (ACCOUNT_KEY_RE.test(k) && (typeof v === "string" || typeof v === "number")) {
@@ -152926,6 +152965,7 @@ function runSerializedSimpleFinSync(conns, options, kind = "full") {
       const syncStart = performance.now();
       try {
         const r = await syncSimpleFinConnection(store, conn.itemId, conn.accessUrl, {
+          existingOnly: true,
           balancesOnly: Boolean(options.balancesOnly),
           daysWindow: options.daysWindow,
           ...options.accountId ? { accountId: options.accountId } : {}
