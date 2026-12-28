@@ -4146,6 +4146,47 @@ export class FinanceStore {
   }
 
   /**
+   * Everything a reset with these filters deletes, so a preview can show exactly that:
+   * the matching decisions, the tier rules of matched split bills, and the links of matched
+   * combined bills.
+   */
+  public planRecurringReset(
+    options: { actions?: Array<RecurringRule['action']>; merchantKeys?: string[] } = {},
+    mode: DataMode = this.getDataMode(),
+  ): { rules: RecurringRule[]; links: Array<{ billKey: string; type: string; value: string }> } {
+    const all = this.getRecurringRules(mode);
+    const links = this.db
+      .prepare(
+        `SELECT bill_key AS billKey, link_type AS type, link_value AS value
+         FROM recurring_bill_links WHERE is_demo = ? ORDER BY bill_key, link_type, link_value`,
+      )
+      .all(mode === 'demo' ? 1 : 0) as Array<{ billKey: string; type: string; value: string }>;
+    const actionSet = options.actions?.length ? new Set(options.actions) : null;
+    // Blank keys match nothing. They must never widen the reset to every decision.
+    const keySet = options.merchantKeys?.length
+      ? new Set(options.merchantKeys.map((k) => k.trim().toLowerCase()).filter(Boolean))
+      : null;
+    if (!actionSet && !keySet) return { rules: all, links };
+
+    const matched = all.filter(
+      (r) =>
+        (!actionSet || actionSet.has(r.action)) &&
+        (!keySet || keySet.has(r.merchantKey.trim().toLowerCase())),
+    );
+    const matchedSet = new Set(matched);
+    const splitPrefixes = matched.filter((r) => r.action === 'split').map((r) => `${r.merchantKey}::`);
+    const combinedKeys = new Set(
+      matched
+        .filter((r) => r.action === 'combined' || r.merchantKey.startsWith('combined::'))
+        .map((r) => r.merchantKey),
+    );
+    return {
+      rules: all.filter((r) => matchedSet.has(r) || splitPrefixes.some((p) => r.merchantKey.startsWith(p))),
+      links: links.filter((l) => combinedKeys.has(l.billKey)),
+    };
+  }
+
+  /**
    * Resets saved recurring-bill decisions (and optionally manual bills) for the
    * active data mode so merchants revert to automatic detection.
    */
@@ -4161,49 +4202,12 @@ export class FinanceStore {
     let deletedRules = 0;
     let deletedManualBills = 0;
 
-    const actionSet =
-      options.actions && options.actions.length > 0 ? new Set(options.actions) : null;
-    const keySet =
-      options.merchantKeys && options.merchantKeys.length > 0
-        ? new Set(options.merchantKeys.map((k) => k.trim().toLowerCase()).filter(Boolean))
-        : null;
-    const hasFilter = Boolean(actionSet) || Boolean(keySet && keySet.size > 0);
-
     this.runInTransaction(() => {
-      if (hasFilter) {
-        const rows = this.db
-          .prepare('SELECT merchant_key, action FROM recurring_rules WHERE is_demo = ?')
-          .all(isDemo) as Array<{ merchant_key: string; action: RecurringRule['action'] }>;
-        const matching = rows.filter(
-          (r) =>
-            (!actionSet || actionSet.has(r.action)) &&
-            (!keySet || keySet.has(r.merchant_key.trim().toLowerCase())),
-        );
-        for (const row of matching) {
-          const del = this.db
-            .prepare('DELETE FROM recurring_rules WHERE merchant_key = ? AND is_demo = ?')
-            .run(row.merchant_key, isDemo);
-          deletedRules += Number(del.changes ?? 0);
-          if (row.action === 'split') {
-            this.db
-              .prepare('DELETE FROM recurring_rules WHERE substr(merchant_key, 1, ?) = ? AND is_demo = ?')
-              .run(`${row.merchant_key}::`.length, `${row.merchant_key}::`, isDemo);
-          }
-          if (row.action === 'combined' || row.merchant_key.startsWith('combined::')) {
-            this.db
-              .prepare('DELETE FROM recurring_bill_links WHERE bill_key = ? AND is_demo = ?')
-              .run(row.merchant_key, isDemo);
-          }
-        }
-      } else {
-        const del = this.db
-          .prepare('DELETE FROM recurring_rules WHERE is_demo = ?')
-          .run(isDemo);
-        deletedRules = Number(del.changes ?? 0);
-        this.db
-          .prepare('DELETE FROM recurring_bill_links WHERE is_demo = ?')
-          .run(isDemo);
-      }
+      const { rules, links } = this.planRecurringReset(options, mode);
+      const deleteRule = this.db.prepare('DELETE FROM recurring_rules WHERE merchant_key = ? AND is_demo = ?');
+      for (const rule of rules) deletedRules += Number(deleteRule.run(rule.merchantKey, isDemo).changes ?? 0);
+      const deleteLinks = this.db.prepare('DELETE FROM recurring_bill_links WHERE bill_key = ? AND is_demo = ?');
+      for (const billKey of new Set(links.map((l) => l.billKey))) deleteLinks.run(billKey, isDemo);
 
       if (options.includeManual) {
         const delManual = this.db
