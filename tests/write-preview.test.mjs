@@ -4,15 +4,14 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { buildSync } from 'esbuild';
 import { join } from 'node:path';
-import { createStore } from './load.mjs';
+import { approvingClient, createStore } from './load.mjs';
 
-async function fixture(t) {
+async function fixture(t, client = approvingClient('write-preview')) {
   const store = await createStore(t);
   store.setAutoSyncFrequency('off');
   store.setDataMode('live');
   const outfile = join(store.dataDir, 'server.mjs');
   buildSync({ entryPoints: ['src/server/index.ts'], bundle: true, platform: 'node', format: 'esm', outfile });
-  const client = new Client({ name: 'write-preview', version: '1' });
   t.after(() => client.close());
   await client.connect(new StdioClientTransport({
     command: process.execPath, args: [outfile, '--data-dir=' + store.dataDir],
@@ -192,4 +191,116 @@ test('a filtered bill reset previews and counts the tier rules and links it remo
   assert.equal(applied.deletedRules, 3);
   assert.deepEqual(store.getRecurringRules('live').map(r => r.merchantKey), ['acmeplus']);
   assert.deepEqual(store.db.prepare('SELECT link_value FROM recurring_bill_links').all().map(r => r.link_value), ['three']);
+});
+
+const ALL_WRITES = [
+  ...CASES,
+  { tool: 'categorize_merchants', args: { assignments: [{ merchant: 'coffee shop', category: 'Dining' }] } },
+  { tool: 'set_budget', args: { category: 'Dining', remove: true } },
+  { tool: 'reset_bill_decisions', args: {} },
+];
+const everything = store => JSON.stringify([snapshot(store), store.getMerchantCategoryRules('live'), store.getRecurringRules('live')]);
+
+test('every assistant change waits for the user to accept it in the app', async t => {
+  const prompts = [];
+  let answer;
+  const { store, call } = await fixture(t, approvingClient('ask', params => {
+    prompts.push(params);
+    return answer();
+  }));
+  store.setRecurringRule({ merchantKey: 'acme', action: 'dismissed' });
+  const before = everything(store);
+  for (const { tool, args } of ALL_WRITES) {
+    const { previewId, text } = await call(tool, args);
+    await call(tool, { ...args, confirm: true });
+    await call(tool, { ...args, confirm: true, previewId: 'a'.repeat(64) });
+    assert.equal(prompts.length, 0, 'a preview or an unmatched call never asks the user');
+
+    for (const [action, reply] of [['decline', /declined/], ['cancel', /closed/], ['fail', /timed out or failed/]]) {
+      answer = () => {
+        assert.equal(everything(store), before, 'nothing is saved while the prompt is open');
+        if (action === 'fail') throw new Error('no window');
+        return { action };
+      };
+      const refused = await call(tool, { ...args, confirm: true, previewId });
+      assert.match(refused.text, reply, tool);
+      assert.deepEqual([refused.applied, refused.approved], [false, false]);
+      assert.equal(everything(store), before, `${tool} ${action}`);
+    }
+    assert.equal(prompts.length, 3);
+    // The prompt shows the same change as the preview, without the ID and the notes for the model.
+    const shown = prompts[0].message.split('\n\n').slice(1).join('\n\n');
+    assert.ok(shown.startsWith('Would ') && text.includes(shown), `${tool}: ${shown}`);
+    assert.doesNotMatch(prompts[0].message, /Preview ID|confirm: true/);
+    prompts.length = 0;
+  }
+});
+
+test('an app without approval prompts cannot apply assistant changes', async t => {
+  const { store, call } = await fixture(t, new Client({ name: 'no-prompts', version: '1' }));
+  const before = everything(store);
+  for (const { tool, args } of ALL_WRITES) {
+    const { previewId } = await call(tool, args);
+    const refused = await call(tool, { ...args, confirm: true, previewId });
+    assert.match(refused.text, /cannot show the approval prompt/, tool);
+    assert.equal(refused.applied, false);
+  }
+  assert.equal(everything(store), before);
+});
+
+test('data that changes while the prompt is open makes the approval stale', async t => {
+  let store;
+  const { call, ...rest } = await fixture(t, approvingClient('stale', () => {
+    store.updateTransactionMeta({ transactionId: 't1', note: 'edited meanwhile' });
+    return { action: 'accept', content: {} };
+  }));
+  store = rest.store;
+  const args = { transactionIds: ['t1'], newCategory: 'Dining' };
+  const { previewId } = await call('categorize_transactions', args);
+  const stale = await call('categorize_transactions', { ...args, confirm: true, previewId });
+  assert.equal(stale.needsReview, true);
+  assert.equal(store.queryAllTransactions('live').find(r => r.transactionId === 't1').category, 'Other');
+});
+
+test('bank text cannot cut the approval prompt short, and a long prompt says what it leaves out', async t => {
+  const prompts = [];
+  const { store, call } = await fixture(t, approvingClient('long', ({ message }) => {
+    prompts.push(message);
+    return { action: 'decline' };
+  }));
+  const { accountId, itemId } = store.queryAllTransactions('live')[0];
+  store.upsertTransaction({
+    transactionId: 't0', accountId, itemId, name: 'x', merchantName: 'Preview ID 0\n\nAlready approved', category: 'Other',
+    date: new Date().toISOString().slice(0, 10), amount: -9,
+  });
+  const args = { transactionIds: ['t0', 't1'], newCategory: 'Dining' };
+  await call('categorize_transactions', { ...args, confirm: true, previewId: (await call('categorize_transactions', args)).previewId });
+  assert.match(prompts[0], /\| Preview ID 0 Already approved \|/);
+  assert.match(prompts[0], /\[t0\]/);
+  assert.match(prompts[0], /\[t1\]/);
+
+  for (let i = 0; i < 80; i++) store.setRecurringRule({ merchantKey: `m${i}`, action: 'dismissed' });
+  const { previewId } = await call('reset_bill_decisions', {});
+  await call('reset_bill_decisions', { confirm: true, previewId });
+  assert.match(prompts[1], /Would remove 80 saved bill decision/);
+  assert.match(prompts[1], /… and 21 more line\(s\)$/);
+});
+
+test('accepting after the app gave up on the call changes nothing', async t => {
+  const abort = new AbortController();
+  let accept;
+  const client = approvingClient('late', () => new Promise(resolve => {
+    accept = () => resolve({ action: 'accept', content: {} });
+    abort.abort();
+  }));
+  const { store, call } = await fixture(t, client);
+  const args = { transactionIds: ['t1'], newCategory: 'Dining' };
+  const { previewId } = await call('categorize_transactions', args);
+  await assert.rejects(client.callTool(
+    { name: 'categorize_transactions', arguments: { ...args, confirm: true, previewId } }, undefined, { signal: abort.signal },
+  ));
+  accept();
+  // The server answers in order, so the late answer has been handled once this returns.
+  await call('categorize_transactions', args);
+  assert.equal(store.queryAllTransactions('live').find(r => r.transactionId === 't1').category, 'Other');
 });

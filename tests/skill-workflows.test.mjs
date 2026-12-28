@@ -2,9 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { buildSync } from 'esbuild';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { createStore } from './load.mjs';
+import { approvingClient, createStore } from './load.mjs';
 
 // Exercise the actual public schemas and synthetic store in an offline MCP process.
 async function fixture(t) {
@@ -15,7 +14,7 @@ async function fixture(t) {
   });
   const outfile = join(store.dataDir, 'server.mjs');
   buildSync({ entryPoints: ['src/server/index.ts'], bundle: true, platform: 'node', format: 'esm', outfile });
-  const client = new Client({ name: 'skills', version: '1' });
+  const client = approvingClient('skills');
   t.after(() => client.close());
   await client.connect(new StdioClientTransport({
     command: process.execPath, args: [outfile, '--data-dir=' + store.dataDir],

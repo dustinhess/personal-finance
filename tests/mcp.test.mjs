@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { buildSync } from 'esbuild';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { createStore, load } from './load.mjs';
+import { approvingClient, createStore, load } from './load.mjs';
 
 const { transactionCsv } = await load('src/ui/transactionCsv.ts');
 
@@ -21,7 +21,7 @@ test('MCP dashboard, model, transaction totals and CSV agree above 10,000 rows',
     .run(account.accountId, account.itemId);
   const outfile = join(store.dataDir, 'server.mjs');
   buildSync({ entryPoints: ['src/server/index.ts'], bundle: true, platform: 'node', format: 'esm', outfile });
-  const client = new Client({ name: 'finance-regression', version: '1' });
+  const client = approvingClient('finance-regression');
   t.after(() => client.close());
   await client.connect(new StdioClientTransport({
     command: process.execPath, args: [outfile, '--data-dir=' + store.dataDir],

@@ -1,3 +1,5 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { buildSync } from 'esbuild';
 import { randomBytes } from 'node:crypto';
 import dns from 'node:dns';
@@ -35,4 +37,11 @@ export async function createStore(t) {
   const store = new FinanceStore(dir);
   t.after(() => store.db.close());
   return store;
+}
+
+// An app that can show approval prompts. The user accepts each one unless `answer` says otherwise.
+export function approvingClient(name, answer = () => ({ action: 'accept', content: {} })) {
+  const client = new Client({ name, version: '1' }, { capabilities: { elicitation: { form: {} } } });
+  client.setRequestHandler(ElicitRequestSchema, async ({ params }) => answer(params));
+  return client;
 }
