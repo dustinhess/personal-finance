@@ -140544,7 +140544,9 @@ var REFUND_PATTERN = /\b(?:refund|return|reversal|rebate|chargeback|credit adj\w
 function isKnownSubscriptionDescriptor(text) {
   return KNOWN_SUBSCRIPTION_PATTERN.test(text);
 }
-function categorizeMerchant(rawName, amount, accountType) {
+var MAX_DESCRIPTION_CHARS = 512;
+function categorizeMerchant(rawText, amount, accountType) {
+  const rawName = rawText.slice(0, MAX_DESCRIPTION_CHARS);
   if (accountType === "investment") {
     if (amount > 0 && /\b(?:dividends?|interest(?:\s+credit)?|capital\s+gains?)\b/i.test(rawName)) {
       return "Income";
@@ -140564,7 +140566,8 @@ function categorizeMerchant(rawName, amount, accountType) {
   if (amount > 0) return REFUND_PATTERN.test(rawName) ? "Other" : "Income";
   return "Other";
 }
-function cleanMerchantName(raw) {
+function cleanMerchantName(rawText) {
+  const raw = rawText.slice(0, MAX_DESCRIPTION_CHARS);
   let cleaned = raw.replace(/\s+/g, " ").replace(
     /^(?:(?:POS|ACH|DEBIT|CREDIT|CARD|PURCHASE|CHECKCARD|RECURRING|SQ\s*\*|TST\s*\*|PAYPAL\s*\*)\s*)+(?=\S)/i,
     ""
@@ -140604,8 +140607,11 @@ function parseDateString(raw, dayFirst = false) {
   }
   return null;
 }
+var MAX_AMOUNT_CHARS = 64;
 function parseMoney(raw) {
-  let cleaned = raw.trim().replace(/[\u2212\u2013]/g, "-").replace(/^(?:USD|CAD|EUR|GBP|AUD|CHF|JPY)\s*/i, "").replace(/\s*(?:USD|CAD|EUR|GBP|AUD|CHF|JPY)$/i, "").replace(/[$€£¥\s]/g, "");
+  const text = raw.trim();
+  if (text.length > MAX_AMOUNT_CHARS) return null;
+  let cleaned = text.replace(/[\u2212\u2013]/g, "-").replace(/^(?:USD|CAD|EUR|GBP|AUD|CHF|JPY)\s*/i, "").replace(/\s*(?:USD|CAD|EUR|GBP|AUD|CHF|JPY)$/i, "").replace(/[$€£¥\s]/g, "");
   if (/^\(.+\)$/.test(cleaned)) {
     const inner = cleaned.slice(1, -1).replace(/^[+-]/, "");
     cleaned = `-${inner}`;
@@ -140679,7 +140685,7 @@ function parseOfxStatement(content, accountId) {
     transactions.push({
       transactionId,
       date: date5,
-      name: rawName,
+      name: rawName.slice(0, MAX_DESCRIPTION_CHARS),
       merchantName,
       amount,
       category: categorizeMerchant(categoryText, amount),
@@ -140727,42 +140733,49 @@ function parseCsvRows(text, delimiter, rowLimit = Infinity) {
   const rows = [];
   let row = [];
   let field = "";
+  let blank = true;
   let inQuotes = false;
+  const append = (ch2) => {
+    field += ch2;
+    if (blank && ch2.trim()) blank = false;
+  };
+  const endField = () => {
+    row.push(field.trim());
+    field = "";
+    blank = true;
+  };
   for (let i = 0; i < text.length; i++) {
     const ch2 = text[i];
     const next = text[i + 1];
     if (inQuotes) {
       if (ch2 === '"' && next === '"') {
-        field += '"';
+        append('"');
         i++;
       } else if (ch2 === '"') {
         inQuotes = false;
       } else {
-        field += ch2;
+        append(ch2);
       }
-    } else if (ch2 === '"' && field.trim().length === 0) {
+    } else if (ch2 === '"' && blank) {
       inQuotes = true;
     } else if (ch2 === delimiter) {
-      row.push(field.trim());
-      field = "";
+      endField();
     } else if (ch2 === "\r" && next === "\n") {
-      row.push(field.trim());
+      endField();
       if (row.some((cell) => cell.length > 0)) rows.push(row);
       row = [];
-      field = "";
       i++;
     } else if (ch2 === "\n" || ch2 === "\r") {
-      row.push(field.trim());
+      endField();
       if (row.some((cell) => cell.length > 0)) rows.push(row);
       row = [];
-      field = "";
     } else {
-      field += ch2;
+      append(ch2);
     }
     if (rows.length >= rowLimit) return rows;
   }
   if (field.length > 0 || row.length > 0) {
-    row.push(field.trim());
+    endField();
     if (row.some((cell) => cell.length > 0)) rows.push(row);
   }
   return rows;
@@ -140938,7 +140951,7 @@ function parseCsvStatement(content, accountId, invertCreditCardSigns) {
     transactions.push({
       transactionId: stableHashId(accountId, date5, idName, amount, occurrence),
       date: date5,
-      name: rawName,
+      name: rawName.slice(0, MAX_DESCRIPTION_CHARS),
       merchantName: cleanMerchantName(rawName),
       amount,
       category,
@@ -143382,7 +143395,8 @@ var FinanceStore = class {
       input2.accountId,
       input2.itemId,
       input2.date,
-      input2.name,
+      // Every dashboard load matches text rules against stored names, so keep them short.
+      input2.name.slice(0, MAX_DESCRIPTION_CHARS),
       input2.merchantName,
       round23(input2.amount),
       effectiveCategory,
@@ -147980,8 +147994,19 @@ function resolveSpendingRange(period, fallbackDays = 30) {
 import crypto4 from "node:crypto";
 import net from "node:net";
 var SIMPLEFIN_TIMEOUT_MS = 6e4;
+var MAX_URL_CHARS = 2048;
 function redactUrlCredentials(text) {
   return text.replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@");
+}
+var MAX_SERVER_MESSAGES = 25;
+var MAX_SERVER_MESSAGE_CHARS = 500;
+function serverMessages(data) {
+  return [
+    ...Array.isArray(data.errors) ? data.errors : [],
+    ...(Array.isArray(data.errlist) ? data.errlist : []).map(
+      (e) => typeof e?.msg === "string" && e.msg.trim() ? e.msg : e?.code
+    )
+  ].slice(0, MAX_SERVER_MESSAGES).filter((e) => typeof e === "string" && e.trim().length > 0).map((e) => redactUrlCredentials(e.trim()).slice(0, MAX_SERVER_MESSAGE_CHARS));
 }
 function safeDecodeURIComponent(value) {
   try {
@@ -148026,6 +148051,7 @@ function isPrivateOrLocalHost(hostname3) {
   return false;
 }
 function validateSimpleFinUrl(rawUrl, options) {
+  if (rawUrl.length > MAX_URL_CHARS) throw new Error(`SimpleFIN ${options.label} is too long.`);
   let parsed;
   try {
     parsed = new URL(rawUrl);
@@ -148272,10 +148298,7 @@ async function syncSimpleFinConnection(store2, itemId, accessUrl, options) {
   const accounts = receivedAccounts.filter(
     (acc) => typeof acc?.id === "string" && acc.id.trim() && toNumber(acc.balance) !== null
   );
-  const warnings = [
-    ...(Array.isArray(data.errors) ? data.errors : []).filter((e) => typeof e === "string" && e.trim().length > 0).map((e) => redactUrlCredentials(e.trim())),
-    ...(Array.isArray(data.errlist) ? data.errlist : []).map((e) => typeof e?.msg === "string" && e.msg.trim() ? e.msg.trim() : typeof e?.code === "string" ? e.code.trim() : "").filter(Boolean).map((e) => redactUrlCredentials(e))
-  ];
+  const warnings = serverMessages(data);
   if (accounts.length !== receivedAccounts.length) {
     warnings.push(`Skipped ${receivedAccounts.length - accounts.length} account(s) with missing IDs or invalid balances.`);
   }
@@ -148574,12 +148597,7 @@ async function backfillSimpleFinConnection(store2, itemId, accessUrl, options) {
       warningSet.add(stopReason);
       break;
     }
-    const chunkWarnings = [
-      ...(Array.isArray(data.errors) ? data.errors : []).filter((e) => typeof e === "string" && e.trim().length > 0).map((e) => redactUrlCredentials(e.trim())),
-      ...(Array.isArray(data.errlist) ? data.errlist : []).map(
-        (e) => typeof e?.msg === "string" && e.msg.trim() ? e.msg.trim() : typeof e?.code === "string" ? e.code.trim() : ""
-      ).filter(Boolean).map((e) => redactUrlCredentials(e))
-    ];
+    const chunkWarnings = serverMessages(data);
     for (const w of chunkWarnings) warningSet.add(w);
     if (chunkWarnings.some((w) => /rate\s*limit|too many|quota|limit exceeded/i.test(w))) {
       stopReason = "SimpleFIN rate-limit/quota warning received";
@@ -150321,12 +150339,12 @@ function maskDigits(value) {
 }
 function scrubText(input2) {
   let s = input2.replace(/\\\//g, "/");
-  s = s.replace(/\b([a-z][a-z0-9+.-]*)(?::|%3A)(?:\/|%2F){2}[^\s/"'<>]*?(?:@|%40)/gi, "$1://[redacted]@");
-  s = s.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s@"'<>]+@/gi, "$1[redacted]@");
+  s = s.replace(/(?<=[a-z0-9+.-])(?::|%3A)(?:\/|%2F){2}[^\s/"'<>]*?(?:@|%40)/gi, "://[redacted]@");
+  s = s.replace(/(?<=[a-z0-9+.-]:\/\/)[^/\s@"'<>]+@/gi, "[redacted]@");
   s = s.replace(/\b(Basic|Bearer|Token)\s+[A-Za-z0-9+/=._~-]{8,}/gi, "$1 [redacted]");
   s = s.replace(/\/claim\/[^\s/?#"'<>]+/gi, "/claim/[redacted]");
   s = s.replace(
-    /(["']?)([A-Za-z_]*(?:token|secret|password|passwd|access_?url|accessurl|api_?key|apikey|authorization|cookie|master_?key|private_?key|session_?id|signature)[A-Za-z_]*)\1(\s*[:=]\s*)(["']?)[^\s"'&,;}]+\4/gi,
+    /(["']?)(?<![A-Za-z_])(?=[A-Za-z_]*(?:token|secret|password|passwd|access_?url|accessurl|api_?key|apikey|authorization|cookie|master_?key|private_?key|session_?id|signature))([A-Za-z_]+)\1(\s*[:=]\s*)(["']?)[^\s"'&,;}]+\4/gi,
     "$1$2$1$3$4[redacted]$4"
   );
   s = s.replace(
@@ -150353,7 +150371,7 @@ function redactValue(value, maxString = MAX_STRING_CHARS, depth = 0) {
   if (typeof value === "bigint") return value.toString();
   if (typeof value === "function" || typeof value === "symbol") return void 0;
   if (value instanceof Error) {
-    return { name: value.name, message: scrubText(value.message) };
+    return { name: value.name, message: redactValue(value.message, maxString) };
   }
   if (depth >= MAX_DEPTH2) return "[\u2026]";
   if (Array.isArray(value)) {

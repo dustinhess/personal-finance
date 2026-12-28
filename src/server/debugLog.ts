@@ -66,16 +66,17 @@ function maskDigits(value: string): string {
 export function scrubText(input: string): string {
   let s = input.replace(/\\\//g, '/');
   // Percent-encoded URL credentials (https%3A%2F%2Fuser%3Apass%40host).
-  s = s.replace(/\b([a-z][a-z0-9+.-]*)(?::|%3A)(?:\/|%2F){2}[^\s/"'<>]*?(?:@|%40)/gi, '$1://[redacted]@');
+  // The lookbehind stands in for the scheme name, which would be rescanned from every word in it.
+  s = s.replace(/(?<=[a-z0-9+.-])(?::|%3A)(?:\/|%2F){2}[^\s/"'<>]*?(?:@|%40)/gi, '://[redacted]@');
   // Credentials embedded in URLs (SimpleFIN access URLs are https://user:pass@host/...).
-  s = s.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s@"'<>]+@/gi, '$1[redacted]@');
+  s = s.replace(/(?<=[a-z0-9+.-]:\/\/)[^/\s@"'<>]+@/gi, '[redacted]@');
   // Authorization header values.
   s = s.replace(/\b(Basic|Bearer|Token)\s+[A-Za-z0-9+/=._~-]{8,}/gi, '$1 [redacted]');
   // SimpleFIN claim URLs carry the one-time secret in the path.
   s = s.replace(/\/claim\/[^\s/?#"'<>]+/gi, '/claim/[redacted]');
-  // key=value / "key": "value" pairs for secret-looking keys.
+  // key=value / "key": "value" pairs for secret-looking keys. Each word is tested once, from its start.
   s = s.replace(
-    /(["']?)([A-Za-z_]*(?:token|secret|password|passwd|access_?url|accessurl|api_?key|apikey|authorization|cookie|master_?key|private_?key|session_?id|signature)[A-Za-z_]*)\1(\s*[:=]\s*)(["']?)[^\s"'&,;}]+\4/gi,
+    /(["']?)(?<![A-Za-z_])(?=[A-Za-z_]*(?:token|secret|password|passwd|access_?url|accessurl|api_?key|apikey|authorization|cookie|master_?key|private_?key|session_?id|signature))([A-Za-z_]+)\1(\s*[:=]\s*)(["']?)[^\s"'&,;}]+\4/gi,
     '$1$2$1$3$4[redacted]$4',
   );
   // Long base64 / random token-looking strings (SimpleFIN setup tokens are base64 URLs).
@@ -111,7 +112,7 @@ export function redactValue(value: unknown, maxString = MAX_STRING_CHARS, depth 
   if (typeof value === 'bigint') return value.toString();
   if (typeof value === 'function' || typeof value === 'symbol') return undefined;
   if (value instanceof Error) {
-    return { name: value.name, message: scrubText(value.message) };
+    return { name: value.name, message: redactValue(value.message, maxString) };
   }
   if (depth >= MAX_DEPTH) return '[…]';
   if (Array.isArray(value)) {

@@ -20,6 +20,7 @@ import {
   categorizeMerchant,
   INVESTMENT_TRANSFER_PATTERN,
   isKnownSubscriptionDescriptor,
+  MAX_DESCRIPTION_CHARS,
   normalizeBillMerchantKey,
 } from './providers/importer.js';
 import { runMigrations } from './migrations.js';
@@ -2206,7 +2207,8 @@ export class FinanceStore {
         input.accountId,
         input.itemId,
         input.date,
-        input.name,
+        // Every dashboard load matches text rules against stored names, so keep them short.
+        input.name.slice(0, MAX_DESCRIPTION_CHARS),
         input.merchantName,
         round2(input.amount),
         effectiveCategory,

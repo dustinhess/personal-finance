@@ -152,7 +152,14 @@ export function isKnownSubscriptionDescriptor(text: string): boolean {
   return KNOWN_SUBSCRIPTION_PATTERN.test(text);
 }
 
-export function categorizeMerchant(rawName: string, amount: number, accountType?: string): string {
+/**
+ * Longest bank description that is stored or matched. Real ones are far shorter, and several text
+ * rules take time that grows with the square of the length.
+ */
+export const MAX_DESCRIPTION_CHARS = 512;
+
+export function categorizeMerchant(rawText: string, amount: number, accountType?: string): string {
+  const rawName = rawText.slice(0, MAX_DESCRIPTION_CHARS);
   // Investment/brokerage accounts only generate Income on explicit dividends/interest/capital gains;
   // all other sweeps, buys, sells, and deposits/withdrawals are internal Transfers.
   if (accountType === 'investment') {
@@ -181,7 +188,8 @@ export function categorizeMerchant(rawName: string, amount: number, accountType?
   return 'Other';
 }
 
-export function cleanMerchantName(raw: string): string {
+export function cleanMerchantName(rawText: string): string {
+  const raw = rawText.slice(0, MAX_DESCRIPTION_CHARS);
   // Strip chained bank rail prefixes (e.g., "POS DEBIT ", "ACH DEBIT ", "DEBIT CARD PURCHASE ")
   // only when meaningful merchant text remains afterwards.
   let cleaned = raw
@@ -257,9 +265,13 @@ function parseDateString(raw: string, dayFirst = false): string | null {
   return null;
 }
 
+// Far longer than any real amount. The patterns below take quadratic time on longer cells.
+const MAX_AMOUNT_CHARS = 64;
+
 function parseMoney(raw: string): number | null {
-  let cleaned = raw
-    .trim()
+  const text = raw.trim();
+  if (text.length > MAX_AMOUNT_CHARS) return null;
+  let cleaned = text
     // Normalize Unicode minus/en-dash to ASCII hyphen-minus.
     .replace(/[\u2212\u2013]/g, '-')
     // Preserve commas until grouping has been validated.
@@ -373,7 +385,7 @@ function parseOfxStatement(content: string, accountId: string): StatementImportR
     transactions.push({
       transactionId,
       date,
-      name: rawName,
+      name: rawName.slice(0, MAX_DESCRIPTION_CHARS),
       merchantName,
       amount,
       category: categorizeMerchant(categoryText, amount),
@@ -438,7 +450,18 @@ function parseCsvRows(text: string, delimiter: string, rowLimit = Infinity): str
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
+  // Whether `field` is still empty or whitespace. Trimming it at every quote mark would copy it each time.
+  let blank = true;
   let inQuotes = false;
+  const append = (ch: string) => {
+    field += ch;
+    if (blank && ch.trim()) blank = false;
+  };
+  const endField = () => {
+    row.push(field.trim());
+    field = '';
+    blank = true;
+  };
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -446,39 +469,36 @@ function parseCsvRows(text: string, delimiter: string, rowLimit = Infinity): str
 
     if (inQuotes) {
       if (ch === '"' && next === '"') {
-        field += '"';
+        append('"');
         i++;
       } else if (ch === '"') {
         inQuotes = false;
       } else {
-        field += ch;
+        append(ch);
       }
-    } else if (ch === '"' && field.trim().length === 0) {
+    } else if (ch === '"' && blank) {
       // Only enter quoted-field mode at the start of a cell so unquoted inch marks
       // or mid-string quotes (e.g., `15" Monitor`) never swallow subsequent rows.
       inQuotes = true;
     } else if (ch === delimiter) {
-      row.push(field.trim());
-      field = '';
+      endField();
     } else if (ch === '\r' && next === '\n') {
-      row.push(field.trim());
+      endField();
       if (row.some((cell) => cell.length > 0)) rows.push(row);
       row = [];
-      field = '';
       i++;
     } else if (ch === '\n' || ch === '\r') {
-      row.push(field.trim());
+      endField();
       if (row.some((cell) => cell.length > 0)) rows.push(row);
       row = [];
-      field = '';
     } else {
-      field += ch;
+      append(ch);
     }
     if (rows.length >= rowLimit) return rows;
   }
 
   if (field.length > 0 || row.length > 0) {
-    row.push(field.trim());
+    endField();
     if (row.some((cell) => cell.length > 0)) rows.push(row);
   }
 
@@ -709,7 +729,7 @@ function parseCsvStatement(
     transactions.push({
       transactionId: stableHashId(accountId, date, idName, amount, occurrence),
       date,
-      name: rawName,
+      name: rawName.slice(0, MAX_DESCRIPTION_CHARS),
       merchantName: cleanMerchantName(rawName),
       amount,
       category,

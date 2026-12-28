@@ -67,6 +67,8 @@ interface SimpleFinResponse {
 
 // SimpleFIN Bridge can take >30s when upstream bank aggregators are slow.
 export const SIMPLEFIN_TIMEOUT_MS = 60_000;
+// Real claim and Access URLs are a few hundred characters at most.
+const MAX_URL_CHARS = 2048;
 
 // ---------------------------------------------------------------------------
 // URL Validation, SSRF Protection & Credential Helpers
@@ -78,6 +80,22 @@ export const SIMPLEFIN_TIMEOUT_MS = 60_000;
  */
 export function redactUrlCredentials(text: string): string {
   return text.replace(/(https?:\/\/)[^/\s@]+@/gi, '$1[redacted]@');
+}
+
+const MAX_SERVER_MESSAGES = 25;
+const MAX_SERVER_MESSAGE_CHARS = 500;
+
+/** Error texts in a response, without credentials. The server controls their number and length. */
+function serverMessages(data: SimpleFinResponse): string[] {
+  return [
+    ...(Array.isArray(data.errors) ? data.errors : []),
+    ...(Array.isArray(data.errlist) ? data.errlist : []).map((e) =>
+      typeof e?.msg === 'string' && e.msg.trim() ? e.msg : e?.code,
+    ),
+  ]
+    .slice(0, MAX_SERVER_MESSAGES)
+    .filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
+    .map((e) => redactUrlCredentials(e.trim()).slice(0, MAX_SERVER_MESSAGE_CHARS));
 }
 
 function safeDecodeURIComponent(value: string): string {
@@ -143,6 +161,7 @@ function validateSimpleFinUrl(
   rawUrl: string,
   options: { requireCredentials?: boolean; label: string },
 ): URL {
+  if (rawUrl.length > MAX_URL_CHARS) throw new Error(`SimpleFIN ${options.label} is too long.`);
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -515,15 +534,7 @@ export async function syncSimpleFinConnection(
     (acc) => typeof acc?.id === 'string' && acc.id.trim() && toNumber(acc.balance) !== null,
   );
 
-  const warnings: string[] = [
-    ...(Array.isArray(data.errors) ? data.errors : [])
-      .filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
-      .map((e) => redactUrlCredentials(e.trim())),
-    ...(Array.isArray(data.errlist) ? data.errlist : [])
-      .map((e) => (typeof e?.msg === 'string' && e.msg.trim() ? e.msg.trim() : typeof e?.code === 'string' ? e.code.trim() : ''))
-      .filter(Boolean)
-      .map((e) => redactUrlCredentials(e)),
-  ];
+  const warnings = serverMessages(data);
   if (accounts.length !== receivedAccounts.length) {
     warnings.push(`Skipped ${receivedAccounts.length - accounts.length} account(s) with missing IDs or invalid balances.`);
   }
@@ -958,21 +969,7 @@ export async function backfillSimpleFinConnection(
       break;
     }
 
-    const chunkWarnings: string[] = [
-      ...(Array.isArray(data.errors) ? data.errors : [])
-        .filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
-        .map((e) => redactUrlCredentials(e.trim())),
-      ...(Array.isArray(data.errlist) ? data.errlist : [])
-        .map((e) =>
-          typeof e?.msg === 'string' && e.msg.trim()
-            ? e.msg.trim()
-            : typeof e?.code === 'string'
-              ? e.code.trim()
-              : '',
-        )
-        .filter(Boolean)
-        .map((e) => redactUrlCredentials(e)),
-    ];
+    const chunkWarnings = serverMessages(data);
     for (const w of chunkWarnings) warningSet.add(w);
 
     if (chunkWarnings.some((w) => /rate\s*limit|too many|quota|limit exceeded/i.test(w))) {
