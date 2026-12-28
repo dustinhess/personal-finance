@@ -208,10 +208,11 @@ export async function fetchLiveQuotes(
 async function fetchSingleSymbolHistory(
   symbol: string,
   timeoutMs: number,
-): Promise<SymbolHistoryResult | null> {
+): Promise<SymbolHistoryResult | 'no-data' | null> {
   const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
   const encoded = encodeURIComponent(symbol);
 
+  let emptyResponses = 0;
   for (const host of hosts) {
     try {
       const res = await fetch(
@@ -224,7 +225,10 @@ async function fetchSingleSymbolHistory(
           signal: AbortSignal.timeout(timeoutMs),
         },
       );
-      if (!res.ok) continue;
+      if (!res.ok) {
+        if (res.status === 404) emptyResponses++;
+        continue;
+      }
 
       const data = (await res.json()) as {
         chart?: {
@@ -235,6 +239,10 @@ async function fetchSingleSymbolHistory(
           }>;
         };
       };
+      if (data?.chart?.result?.length === 0) {
+        emptyResponses++;
+        continue;
+      }
       const result = data?.chart?.result?.[0];
       const timestamps = result?.timestamp;
       const closes = result?.indicators?.quote?.[0]?.close;
@@ -251,7 +259,10 @@ async function fetchSingleSymbolHistory(
         byDate.set(date, round4(rawClose));
       }
 
-      if (byDate.size === 0) continue;
+      if (byDate.size === 0) {
+        if (timestamps.length === 0 && closes.length === 0) emptyResponses++;
+        continue;
+      }
 
       const points: HistoricalPricePoint[] = [...byDate.entries()]
         .sort((a, b) => a[0].localeCompare(b[0]))
@@ -267,7 +278,8 @@ async function fetchSingleSymbolHistory(
     }
   }
 
-  return null;
+  // Only cache a miss if both hosts confirmed it. An outage or malformed reply is retryable.
+  return emptyResponses === hosts.length ? 'no-data' : null;
 }
 
 /**
@@ -276,7 +288,7 @@ async function fetchSingleSymbolHistory(
  */
 export async function fetchHistoricalPrices(
   symbols: Iterable<string>,
-  options?: { timeoutMs?: number; concurrency?: number; deadlineMs?: number },
+  options?: { timeoutMs?: number; concurrency?: number; deadlineMs?: number; onNoData?: (symbol: string) => void },
 ): Promise<Map<string, SymbolHistoryResult>> {
   const unique = new Set<string>();
   for (const raw of symbols) {
@@ -297,7 +309,8 @@ export async function fetchHistoricalPrices(
       const sym = queue.shift();
       if (!sym) break;
       const history = await fetchSingleSymbolHistory(sym, timeoutMs);
-      if (history) out.set(sym, history);
+      if (history === 'no-data') options?.onNoData?.(sym);
+      else if (history) out.set(sym, history);
     }
   };
 

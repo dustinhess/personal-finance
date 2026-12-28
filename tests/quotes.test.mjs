@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { load } from './load.mjs';
 
-const { fetchLiveQuotes } = await load('src/server/providers/quotes.ts');
+const { fetchHistoricalPrices, fetchLiveQuotes } = await load('src/server/providers/quotes.ts');
 
 const chart = (meta, close) => ({
   chart: { result: [{ meta: { currency: 'USD', ...meta }, indicators: { quote: [{ close }] } }] },
@@ -24,4 +24,28 @@ test('live quote ignores empty bars and has no day change without a prior sessio
   assert.equal(quote.previousClose, null);
   assert.equal(quote.dayChange, null);
   assert.equal(quote.dayChangePct, null);
+});
+
+test('only confirmed missing history gets a cooldown, including after trying the fallback host', async t => {
+  const misses = [];
+  const options = { onNoData: symbol => misses.push(symbol) };
+  t.mock.method(globalThis, 'fetch', async input => {
+    const { hostname, pathname } = new URL(input);
+    const symbol = pathname.split('/').pop();
+    if (symbol === 'EMPTY') return Response.json({ chart: { result: [] } });
+    if (symbol === 'BUSY') return new Response('', { status: 429 });
+    if (symbol === 'BROKEN') return Response.json({});
+    if (symbol === 'OFFLINE') throw new Error('timeout');
+    if (symbol === 'MIXED' && hostname.startsWith('query2')) return new Response('', { status: 503 });
+    if (symbol === 'FOUND' && hostname.startsWith('query2')) {
+      const data = chart({}, [25]);
+      data.chart.result[0].timestamp = [1700000000];
+      return Response.json(data);
+    }
+    return new Response('', { status: 404 });
+  });
+  const results = await fetchHistoricalPrices(['NONE', 'EMPTY', 'BUSY', 'BROKEN', 'OFFLINE', 'MIXED', 'FOUND'], options);
+  await fetchHistoricalPrices(['SKIPPED'], { ...options, deadlineMs: 0 });
+  assert.deepEqual([...results.keys()], ['FOUND']);
+  assert.deepEqual(misses.sort(), ['EMPTY', 'NONE']);
 });

@@ -141896,6 +141896,7 @@ async function fetchLiveQuotes(symbols, options) {
 async function fetchSingleSymbolHistory(symbol2, timeoutMs) {
   const hosts = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"];
   const encoded = encodeURIComponent(symbol2);
+  let emptyResponses = 0;
   for (const host of hosts) {
     try {
       const res = await fetch(
@@ -141908,8 +141909,15 @@ async function fetchSingleSymbolHistory(symbol2, timeoutMs) {
           signal: AbortSignal.timeout(timeoutMs)
         }
       );
-      if (!res.ok) continue;
+      if (!res.ok) {
+        if (res.status === 404) emptyResponses++;
+        continue;
+      }
       const data = await res.json();
+      if (data?.chart?.result?.length === 0) {
+        emptyResponses++;
+        continue;
+      }
       const result = data?.chart?.result?.[0];
       const timestamps = result?.timestamp;
       const closes = result?.indicators?.quote?.[0]?.close;
@@ -141924,7 +141932,10 @@ async function fetchSingleSymbolHistory(symbol2, timeoutMs) {
         const date5 = new Date(ts * 1e3).toISOString().slice(0, 10);
         byDate.set(date5, round4(rawClose));
       }
-      if (byDate.size === 0) continue;
+      if (byDate.size === 0) {
+        if (timestamps.length === 0 && closes.length === 0) emptyResponses++;
+        continue;
+      }
       const points = [...byDate.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date5, close]) => ({ date: date5, close }));
       return {
         symbol: symbol2,
@@ -141934,7 +141945,7 @@ async function fetchSingleSymbolHistory(symbol2, timeoutMs) {
     } catch {
     }
   }
-  return null;
+  return emptyResponses === hosts.length ? "no-data" : null;
 }
 async function fetchHistoricalPrices(symbols, options) {
   const unique = /* @__PURE__ */ new Set();
@@ -141953,7 +141964,8 @@ async function fetchHistoricalPrices(symbols, options) {
       const sym = queue.shift();
       if (!sym) break;
       const history = await fetchSingleSymbolHistory(sym, timeoutMs);
-      if (history) out.set(sym, history);
+      if (history === "no-data") options?.onNoData?.(sym);
+      else if (history) out.set(sym, history);
     }
   };
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
@@ -151228,10 +151240,10 @@ async function ensureInvestmentHistoryFresh(mode, accountId, forceRefresh = fals
   if (uniqueSymbols.length === 0) return;
   const symbolsToFetch = forceRefresh ? uniqueSymbols : store.getStaleHistorySymbols(uniqueSymbols, "live", 12).filter((sym) => (historyRetryAt.get(sym) ?? 0) <= Date.now());
   if (symbolsToFetch.length === 0) return;
-  const results = await fetchHistoricalPrices(symbolsToFetch);
-  for (const sym of symbolsToFetch) {
-    if (!results.has(sym)) historyRetryAt.set(sym, Date.now() + HISTORY_RETRY_MS);
-  }
+  for (const sym of symbolsToFetch) historyRetryAt.delete(sym);
+  const results = await fetchHistoricalPrices(symbolsToFetch, {
+    onNoData: (sym) => historyRetryAt.set(sym, Date.now() + HISTORY_RETRY_MS)
+  });
   if (results.size > 0) {
     store.saveSymbolPriceHistory(results, "live");
   }

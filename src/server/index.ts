@@ -200,10 +200,10 @@ async function ensureInvestmentHistoryFresh(
     : store.getStaleHistorySymbols(uniqueSymbols, 'live', 12).filter((sym) => (historyRetryAt.get(sym) ?? 0) <= Date.now());
   if (symbolsToFetch.length === 0) return;
 
-  const results = await fetchHistoricalPrices(symbolsToFetch);
-  for (const sym of symbolsToFetch) {
-    if (!results.has(sym)) historyRetryAt.set(sym, Date.now() + HISTORY_RETRY_MS);
-  }
+  for (const sym of symbolsToFetch) historyRetryAt.delete(sym);
+  const results = await fetchHistoricalPrices(symbolsToFetch, {
+    onNoData: (sym) => historyRetryAt.set(sym, Date.now() + HISTORY_RETRY_MS),
+  });
   if (results.size > 0) {
     store.saveSymbolPriceHistory(results, 'live');
   }
