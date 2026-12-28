@@ -500,47 +500,61 @@ export function installToolCallLogging(server: McpServer, log: DebugLog): void {
   };
 }
 
+let httpLog: DebugLog | undefined;
+
+/** Use the same redacted logging for fetch and SimpleFIN's pinned HTTPS requests. */
+export async function withHttpLogging<T extends { status: number; headers: Headers | { 'content-length'?: string } }>(
+  rawUrl: string,
+  method: string,
+  request: () => Promise<T>,
+): Promise<T> {
+  const log = httpLog;
+  if (!log) return request();
+  const start = performance.now();
+  const url = sanitizeUrl(rawUrl);
+  try {
+    const res = await request();
+    const level: LogLevel = res.status >= 400 ? 'warn' : 'info';
+    if (log.wants(level)) {
+      const len = res.headers instanceof Headers ? res.headers.get('content-length') : res.headers['content-length'];
+      log.record(
+        level,
+        'http',
+        `${method} ${url} → ${res.status}`,
+        {
+          method,
+          url,
+          status: res.status,
+          ...(len ? { contentLength: Number(len) } : {}),
+        },
+        performance.now() - start,
+      );
+    }
+    return res;
+  } catch (err) {
+    log.record(
+      'error',
+      'http',
+      `${method} ${url} failed: ${(err as Error)?.message ?? String(err)}`,
+      { method, url, error: (err as Error)?.name },
+      performance.now() - start,
+    );
+    throw err;
+  }
+}
+
 /** Wraps global fetch to log outgoing HTTP calls (method, sanitized URL, status, timing). */
 export function installFetchLogging(log: DebugLog): void {
+  httpLog = log;
   const g = globalThis as { fetch?: typeof fetch; __pfFetchLogged?: boolean };
   if (!g.fetch || g.__pfFetchLogged) return;
   const originalFetch = g.fetch.bind(globalThis);
   g.__pfFetchLogged = true;
   g.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const start = performance.now();
     const rawUrl =
       typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
-    const url = sanitizeUrl(rawUrl);
-    try {
-      const res = await originalFetch(input, init);
-      const level: LogLevel = res.status >= 400 ? 'warn' : 'info';
-      if (log.wants(level)) {
-        const len = res.headers.get('content-length');
-        log.record(
-          level,
-          'http',
-          `${method} ${url} → ${res.status}`,
-          {
-            method,
-            url,
-            status: res.status,
-            ...(len ? { contentLength: Number(len) } : {}),
-          },
-          performance.now() - start,
-        );
-      }
-      return res;
-    } catch (err) {
-      log.record(
-        'error',
-        'http',
-        `${method} ${url} failed: ${(err as Error)?.message ?? String(err)}`,
-        { method, url, error: (err as Error)?.name },
-        performance.now() - start,
-      );
-      throw err;
-    }
+    return withHttpLogging(rawUrl, method, () => originalFetch(input, init));
   }) as typeof fetch;
 }
 

@@ -3,6 +3,9 @@ import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { buildSync } from 'esbuild';
 import { randomBytes } from 'node:crypto';
 import dns from 'node:dns';
+import { EventEmitter } from 'node:events';
+import https from 'node:https';
+import { Readable } from 'node:stream';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +13,25 @@ import { pathToFileURL } from 'node:url';
 
 // Tests never look up real host names. This is a documentation address that counts as public.
 dns.promises.lookup = async () => [{ address: '203.0.113.10', family: 4 }];
+
+// Exercise the socket lookup, then use each test's existing fetch fixture for the HTTP response.
+https.request = (url, options, onResponse) => {
+  const req = new EventEmitter();
+  req.end = () => {
+    options.lookup(url.hostname, { all: true }, async (error) => {
+      if (error) return req.emit('error', error);
+      try {
+        if (!globalThis.fetch.mock) throw new Error('Network disabled in tests');
+        const res = await globalThis.fetch(url.href, options);
+        const body = res.body ? Readable.fromWeb(res.body) : Readable.from([]);
+        onResponse(Object.assign(body, { statusCode: res.status, headers: Object.fromEntries(res.headers) }));
+      } catch (err) {
+        req.emit('error', err);
+      }
+    });
+  };
+  return req;
+};
 
 const modules = new Map();
 

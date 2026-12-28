@@ -77,3 +77,23 @@ test('a failed claim does not repeat what the server answered', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => new Response('internal page', { status: 500 }));
   await assert.rejects(claimSimpleFinSetupToken(token('https://bridge.example.org/claim/x')), (err) => err.message === 'SimpleFIN claim failed (500).');
 });
+
+test('SimpleFIN uses the checked addresses for HTTPS and never follows redirects', async t => {
+  const addresses = [{ address: '203.0.113.10', family: 4 }, { address: '2001:4860:4860::8888', family: 6 }];
+  const lookup = t.mock.method(dns.promises, 'lookup', async () => addresses);
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 302 }));
+  const claim = token('https://bridge.example.org/claim/x');
+  await assert.rejects(claimSimpleFinSetupToken(claim), /unexpected redirect/);
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal(lookup.mock.callCount(), 1);
+  const [target, options] = request.mock.calls[0].arguments;
+  assert.equal(new URL(target).hostname, 'bridge.example.org');
+  assert.equal(options.method, 'POST');
+  assert.equal(options.agent, false);
+  const resolve = all => new Promise((accept, reject) => {
+    options.lookup('bridge.example.org', { all }, (err, address, family) =>
+      err ? reject(err) : accept(all ? address : { address, family }));
+  });
+  assert.deepEqual(await resolve(true), addresses);
+  assert.deepEqual(await resolve(false), addresses[0]);
+});

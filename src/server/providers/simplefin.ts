@@ -11,7 +11,10 @@
 
 import crypto from 'node:crypto';
 import dns from 'node:dns';
+import type { IncomingMessage } from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import { withHttpLogging } from '../debugLog.js';
 import type { FinanceStore } from '../store.js';
 import type { AccountType } from '../types.js';
 import { untrustedText } from '../untrusted.js';
@@ -184,29 +187,52 @@ function validateSimpleFinUrl(
   return parsed;
 }
 
-/** A public-looking name can lead to a device on the home network, so check the addresses behind it. */
-async function assertPublicAddress(hostname: string): Promise<void> {
-  if (net.isIP(hostname.replace(/^\[|\]$/g, ''))) return; // validateSimpleFinUrl has checked it.
-  const addresses = await dns.promises.lookup(hostname, { all: true });
-  if (addresses.some((a) => NON_PUBLIC_ADDRESSES.check(a.address, a.family === 6 ? 'ipv6' : 'ipv4'))) {
-    throw new Error('The SimpleFIN address leads to a local or private network device and was rejected.');
-  }
+// Resolve at socket creation so HTTPS can only connect to addresses we checked. Keep the
+// hostname on the request for the Host header, TLS server name and certificate verification.
+// Literal IPs bypass lookup and are checked by validateSimpleFinUrl.
+const lookupPublicAddress: net.LookupFunction = (hostname, options, callback) => {
+  dns.promises.lookup(hostname, { all: true }).then((addresses) => {
+    if (!addresses.length || addresses.some((a) => NON_PUBLIC_ADDRESSES.check(a.address, a.family === 6 ? 'ipv6' : 'ipv4'))) {
+      callback(new Error('The SimpleFIN address leads to a local or private network device and was rejected.'), '');
+    } else if (options.all) {
+      callback(null, addresses);
+    } else {
+      callback(null, addresses[0].address, addresses[0].family);
+    }
+  }, (error) => callback(error, ''));
+};
+
+interface SimpleFinHttpResponse {
+  status: number;
+  ok: boolean;
+  headers: IncomingMessage['headers'];
+  body: IncomingMessage;
 }
 
-/**
- * Wraps `fetch` with an explicit timeout and disabled redirect following so
- * hung requests cannot wedge sync and 3xx responses cannot redirect to private
- * hosts or leak Basic Auth headers across origins.
- */
-async function fetchSimpleFin(url: string, init: RequestInit): Promise<Response> {
+async function fetchSimpleFin(
+  url: string,
+  { method = 'GET', headers }: { method?: string; headers: Record<string, string> },
+): Promise<SimpleFinHttpResponse> {
   try {
-    await assertPublicAddress(new URL(url).hostname);
-    const res = await fetch(url, {
-      ...init,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(SIMPLEFIN_TIMEOUT_MS),
-    });
+    const target = new URL(url);
+    if (target.username || target.password) throw new Error('Unexpected credentials in SimpleFIN request URL.');
+    const res = await withHttpLogging(url, method, () => new Promise<SimpleFinHttpResponse>((resolve, reject) => {
+      const req = https.request(target, {
+        method,
+        headers,
+        agent: false,
+        lookup: lookupPublicAddress,
+        signal: AbortSignal.timeout(SIMPLEFIN_TIMEOUT_MS),
+      }, (body) => {
+        const status = body.statusCode ?? 0;
+        resolve({ status, ok: status >= 200 && status < 300, headers: body.headers, body });
+      });
+      req.on('error', reject);
+      req.end();
+    }));
+    // https.request never follows redirects.
     if (res.status >= 300 && res.status < 400) {
+      res.body.destroy();
       throw new Error(
         `SimpleFIN request returned an unexpected redirect (${res.status}), which is blocked for security.`,
       );
@@ -224,16 +250,13 @@ async function fetchSimpleFin(url: string, init: RequestInit): Promise<Response>
 }
 
 /** Reads a response body up to `maxBytes`, so a hostile server can't fill the memory. */
-async function readBody(res: Response, maxBytes: number): Promise<string> {
+async function readBody(res: SimpleFinHttpResponse, maxBytes: number): Promise<string> {
   const chunks: Uint8Array[] = [];
   let size = 0;
-  const reader = res.body?.getReader();
-  while (reader) {
-    const { done, value } = await reader.read();
-    if (done) break;
+  // Exiting the async iterator also destroys the stream on overflow.
+  for await (const value of res.body) {
     size += value.byteLength;
     if (size > maxBytes) {
-      await reader.cancel().catch(() => {});
       throw new Error('SimpleFIN sent far more data than expected, so nothing was saved.');
     }
     chunks.push(value);
@@ -242,7 +265,7 @@ async function readBody(res: Response, maxBytes: number): Promise<string> {
 }
 
 /** The start of an error page, without credentials. Empty when it can't be read. */
-async function readErrorText(res: Response, maxChars: number): Promise<string> {
+async function readErrorText(res: SimpleFinHttpResponse, maxChars: number): Promise<string> {
   const text = await readBody(res, MAX_SHORT_BODY_BYTES).catch(() => '');
   return redactUrlCredentials(text).slice(0, maxChars);
 }
@@ -253,7 +276,7 @@ function safeAccountId(id: string): string {
 }
 
 /** Parses an account response, cutting overlong fields and refusing absurd row counts. */
-async function readAccounts(res: Response): Promise<SimpleFinResponse> {
+async function readAccounts(res: SimpleFinHttpResponse): Promise<SimpleFinResponse> {
   const text = await readBody(res, MAX_RESPONSE_BYTES);
   let data: SimpleFinResponse;
   try {
@@ -317,6 +340,7 @@ export async function claimSimpleFinSetupToken(setupToken: string): Promise<stri
     headers: { 'Content-Length': '0' },
   });
 
+  if (!res.ok) res.body.destroy();
   if (res.status === 403) {
     throw new Error(
       'This SimpleFIN Setup Token was already claimed or expired. Generate a fresh Setup Token in SimpleFIN Bridge (Apps -> New Connection).',
@@ -588,11 +612,13 @@ export async function syncSimpleFinConnection(
   });
 
   if (res.status === 403) {
+    res.body.destroy();
     throw new Error(
       'SimpleFIN Access URL was rejected (403). Your token may have been revoked or your SimpleFIN subscription paused.',
     );
   }
   if (res.status === 402) {
+    res.body.destroy();
     throw new Error(
       'SimpleFIN returned 402 Payment Required. Check your subscription status at beta-bridge.simplefin.org.',
     );
@@ -1007,7 +1033,7 @@ export async function backfillSimpleFinConnection(
     });
     const endpoint = `${base}/accounts?${params.toString()}`;
 
-    let res: Response;
+    let res: SimpleFinHttpResponse;
     try {
       res = await fetchSimpleFin(endpoint, {
         headers: {
@@ -1025,6 +1051,7 @@ export async function backfillSimpleFinConnection(
     }
 
     if (res.status === 429 || res.status === 403 || res.status === 402) {
+      res.body.destroy();
       stopReason = `HTTP ${res.status} from SimpleFIN`;
       warningSet.add(stopReason);
       break;
