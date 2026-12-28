@@ -143311,19 +143311,23 @@ var FinanceStore = class {
           const negatives = negByKey.get(key);
           if (!negatives?.length) continue;
           positives.sort((a, b) => a.date.localeCompare(b.date) || a.transaction_id.localeCompare(b.transaction_id));
-          negatives.sort((a, b) => a.date.localeCompare(b.date) || a.transaction_id.localeCompare(b.transaction_id));
+          negatives.sort((a, b) => b.date.localeCompare(a.date) || b.transaction_id.localeCompare(a.transaction_id));
+          const negativesByDay = /* @__PURE__ */ new Map();
+          for (const neg of negatives) {
+            const day = toEpochDays(neg.date);
+            const list = negativesByDay.get(day) ?? [];
+            list.push(neg);
+            negativesByDay.set(day, list);
+          }
           const usedPos = /* @__PURE__ */ new Set();
-          const usedNeg = /* @__PURE__ */ new Set();
-          for (const maxDiff of [0, 1]) {
+          for (const offsets of [[0], [-1, 0, 1]]) {
             for (const pos of positives) {
               if (usedPos.has(pos.transaction_id)) continue;
               const posDay = toEpochDays(pos.date);
-              const match = negatives.find(
-                (neg) => !usedNeg.has(neg.transaction_id) && Math.abs(toEpochDays(neg.date) - posDay) <= maxDiff
-              );
+              const day = offsets.map((offset) => posDay + offset).find((d) => negativesByDay.get(d)?.length);
+              const match = day === void 0 ? void 0 : negativesByDay.get(day).pop();
               if (match) {
                 usedPos.add(pos.transaction_id);
-                usedNeg.add(match.transaction_id);
                 desiredRoles.set(pos.transaction_id, "dividend");
                 desiredRoles.set(match.transaction_id, "reinvestment");
               }
@@ -143692,21 +143696,24 @@ var FinanceStore = class {
     const union2 = (x, y) => {
       const rx = find(x);
       const ry = find(y);
-      if (rx === ry) return true;
+      if (rx === ry) return;
       const mx = componentMask[rx];
       const my = componentMask[ry];
-      if (mx && my && mx !== my) return false;
+      if (mx && my && mx !== my) return;
       parent[ry] = rx;
       componentMask[rx] = mx ?? my;
-      return true;
     };
-    const pairReasons = /* @__PURE__ */ new Map();
-    for (let i = 0; i < accounts.length; i++) {
-      for (let j = i + 1; j < accounts.length; j++) {
-        const reason = matchReason(i, j);
-        if (reason && union2(i, j)) {
-          pairReasons.set(`${i}:${j}`, reason);
-          pairReasons.set(`${j}:${i}`, reason);
+    const comparable = /* @__PURE__ */ new Map();
+    accounts.forEach((a, idx) => {
+      const key = JSON.stringify([a.type, a.currency.toUpperCase(), a.institutionName.trim().toLowerCase()]);
+      const list = comparable.get(key) ?? [];
+      list.push(idx);
+      comparable.set(key, list);
+    });
+    for (const idxs of comparable.values()) {
+      for (let x = 0; x < idxs.length; x++) {
+        for (let y = x + 1; y < idxs.length; y++) {
+          if (find(idxs[x]) !== find(idxs[y]) && matchReason(idxs[x], idxs[y])) union2(idxs[x], idxs[y]);
         }
       }
     }
@@ -143760,7 +143767,7 @@ var FinanceStore = class {
         const dup = accounts[dupIdx];
         dup.duplicateOfAccountId = primary.accountId;
         dup.duplicateOfAccountName = primary.name;
-        dup.duplicateReason = pairReasons.get(`${dupIdx}:${primaryIdx}`) ?? (dup.mask ? `Duplicate of \u2022\u2022\u2022\u2022${dup.mask}` : "Duplicate account");
+        dup.duplicateReason = matchReason(Math.min(dupIdx, primaryIdx), Math.max(dupIdx, primaryIdx)) ?? (dup.mask ? `Duplicate of \u2022\u2022\u2022\u2022${dup.mask}` : "Duplicate account");
         dup.isExcluded = dup.duplicateOverride !== "keep";
       }
     }
@@ -144266,8 +144273,9 @@ var FinanceStore = class {
     };
     const P2P_TRANSFER = /\b(?:paypal|venmo|zelle|cash\s*app|apple\s*cash|square\s*cash|popmoney)\b/i;
     const outflowsByCents = /* @__PURE__ */ new Map();
-    const inflowsByCents = /* @__PURE__ */ new Map();
-    for (const t of txns) {
+    const inflowQueues = /* @__PURE__ */ new Map();
+    const toEpochDays = (isoDate) => Math.round((/* @__PURE__ */ new Date(`${isoDate}T12:00:00Z`)).getTime() / 864e5);
+    for (const [order, t] of txns.entries()) {
       if (t.amount === 0 || t.splits?.length || isUnrelated(t)) continue;
       const isDepositoryIncomeCandidate = t.amount > 0 && t.category === "Income" && !t.categoryOverridden && accountTypeById.get(t.accountId) === "depository" && !P2P_TRANSFER.test(t.merchantName + " " + t.name);
       if (!["Transfer", "Other"].includes(t.category) && !isDepositoryIncomeCandidate) continue;
@@ -144279,39 +144287,46 @@ var FinanceStore = class {
         list.push(t);
         outflowsByCents.set(cents, list);
       } else {
-        const list = inflowsByCents.get(cents) ?? [];
-        list.push(t);
-        inflowsByCents.set(cents, list);
+        const text = t.merchantName + " " + t.name;
+        const traits = JSON.stringify([
+          t.accountId,
+          t.pending,
+          t.category === "Transfer",
+          payment.test(text),
+          movement.test(text)
+        ]);
+        const dayKey = `${cents}|${toEpochDays(t.date)}`;
+        const queues = inflowQueues.get(dayKey) ?? /* @__PURE__ */ new Map();
+        const queue = queues.get(traits) ?? { items: [], next: 0 };
+        queue.items.push({ txn: t, order });
+        queues.set(traits, queue);
+        inflowQueues.set(dayKey, queues);
       }
     }
-    const toEpochDays = (isoDate) => Math.round((/* @__PURE__ */ new Date(`${isoDate}T12:00:00Z`)).getTime() / 864e5);
     const matchedIds = /* @__PURE__ */ new Set();
     for (const sameStatus of [true, false]) {
       for (const [cents, outflows] of outflowsByCents) {
-        const inflows = inflowsByCents.get(cents);
-        if (!inflows?.length) continue;
         for (const out of outflows) {
           if (matchedIds.has(out.transactionId)) continue;
           const outType = accountTypeById.get(out.accountId);
           if (!outType) continue;
           const outDay = toEpochDays(out.date);
-          let bestInflow = null;
-          let bestDayDiff = Infinity;
-          for (const inflow of inflows) {
-            if (matchedIds.has(inflow.transactionId) || out.pending === inflow.pending !== sameStatus) continue;
-            if (inflow.accountId === out.accountId) continue;
-            const inType = accountTypeById.get(inflow.accountId);
-            if (!inType || !plausible(out, inflow, outType, inType)) continue;
-            const dayDiff = Math.abs(toEpochDays(inflow.date) - outDay);
-            if (dayDiff <= 3 && dayDiff < bestDayDiff) {
-              bestDayDiff = dayDiff;
-              bestInflow = inflow;
+          let best = null;
+          for (let dayDiff = 0; dayDiff <= 3 && !best; dayDiff++) {
+            for (const day of /* @__PURE__ */ new Set([outDay - dayDiff, outDay + dayDiff])) {
+              for (const queue of inflowQueues.get(`${cents}|${day}`)?.values() ?? []) {
+                const head = queue.items[queue.next];
+                if (!head || best && head.order > best.items[best.next].order) continue;
+                const inflow = head.txn;
+                if (out.pending === inflow.pending !== sameStatus || inflow.accountId === out.accountId) continue;
+                const inType = accountTypeById.get(inflow.accountId);
+                if (inType && plausible(out, inflow, outType, inType)) best = queue;
+              }
             }
           }
-          if (bestInflow) {
-            pairs.push([out, bestInflow]);
+          if (best) {
+            pairs.push([out, best.items[best.next++].txn]);
             matchedIds.add(out.transactionId);
-            matchedIds.add(bestInflow.transactionId);
           }
         }
       }
@@ -144961,14 +144976,23 @@ var FinanceStore = class {
     if (maxDeviation > maxAmountDeviation && !allowWideAmountVariance) {
       if (amounts.length >= 3) {
         const plateauTol = Math.max(0.08, maxAmountDeviation * 0.5);
+        const runningStats = (values) => {
+          let sum = 0;
+          let low = Infinity;
+          let high = -Infinity;
+          return values.map((v, i) => {
+            sum += v;
+            low = Math.min(low, v);
+            high = Math.max(high, v);
+            const mean = sum / (i + 1);
+            return { mean, dev: Math.max(high - mean, mean - low) / Math.max(mean, 0.01) };
+          });
+        };
+        const fromStart = runningStats(amounts);
+        const fromEnd = runningStats([...amounts].reverse());
         for (let k = 1; k < amounts.length; k++) {
-          const left = amounts.slice(0, k);
-          const right = amounts.slice(k);
-          if (left.length < 2 && right.length < 2) continue;
-          const lMean = left.reduce((s, v) => s + v, 0) / left.length;
-          const rMean = right.reduce((s, v) => s + v, 0) / right.length;
-          const lDev = Math.max(...left.map((a) => Math.abs(a - lMean) / Math.max(lMean, 0.01)));
-          const rDev = Math.max(...right.map((a) => Math.abs(a - rMean) / Math.max(rMean, 0.01)));
+          const { mean: lMean, dev: lDev } = fromStart[k - 1];
+          const { mean: rMean, dev: rDev } = fromEnd[amounts.length - k - 1];
           const ratio = Math.max(lMean, rMean) / Math.max(Math.min(lMean, rMean), 0.01);
           if (lDev <= plateauTol && rDev <= plateauTol && ratio <= 2.5) {
             hadStepChange = true;
@@ -145028,12 +145052,10 @@ var FinanceStore = class {
       return d >= last - 2 && d >= 28 ? 31 : d;
     }).sort((a, b) => a - b);
     for (let i = 0; i < days.length - 1; i++) {
-      const low = days.slice(0, i + 1);
-      const high = days.slice(i + 1);
-      const spreadLow = low[low.length - 1] - low[0];
-      const spreadHigh = high[high.length - 1] - high[0];
-      if (spreadLow > 3 || spreadHigh > 3 || low.length < 2 || high.length < 2) continue;
-      const gap = high[0] - low[low.length - 1];
+      const spreadLow = days[i] - days[0];
+      const spreadHigh = days[days.length - 1] - days[i + 1];
+      if (spreadLow > 3 || spreadHigh > 3 || i < 1 || days.length - i < 3) continue;
+      const gap = days[i + 1] - days[i];
       if (gap >= 10 && gap <= 20) return true;
     }
     return false;
@@ -145050,9 +145072,10 @@ var FinanceStore = class {
       const match = clusters.find((c) => Math.abs(amt - c.mean) <= Math.max(0.5, c.mean * 0.04));
       if (match) {
         match.items.push(t);
-        match.mean = match.items.reduce((s, x) => s + Math.abs(x.amount), 0) / match.items.length;
+        match.sum += amt;
+        match.mean = match.sum / match.items.length;
       } else {
-        clusters.push({ mean: amt, items: [t] });
+        clusters.push({ mean: amt, sum: amt, items: [t] });
       }
     }
     return clusters.map((c) => c.items.sort((a, b) => a.date.localeCompare(b.date)));
@@ -145253,15 +145276,20 @@ var FinanceStore = class {
       const thresholdDays = cadence === "annual" ? 400 : cadence === "monthly" ? 45 : cadence === "biweekly" || cadence === "semimonthly" ? 28 : 14;
       return { daysSinceLast, isInactive: daysSinceLast > thresholdDays };
     };
-    const ccInflowsByAccountId = /* @__PURE__ */ new Map();
+    const cardIdsWithInflows = /* @__PURE__ */ new Set();
+    const cardsByInflow = /* @__PURE__ */ new Map();
+    const epochDay = (isoDate) => Math.round((/* @__PURE__ */ new Date(`${isoDate}T12:00:00Z`)).getTime() / 864e5);
     const ccPurchasesByAccountId = /* @__PURE__ */ new Map();
     for (const t of txns) {
       const acc = accountById.get(t.accountId);
       if (acc?.type !== "credit") continue;
       if (t.amount > 0) {
-        const list = ccInflowsByAccountId.get(t.accountId) ?? [];
-        list.push(t);
-        ccInflowsByAccountId.set(t.accountId, list);
+        cardIdsWithInflows.add(t.accountId);
+        const cents = Math.round(t.amount * 100);
+        const byDay = cardsByInflow.get(cents) ?? /* @__PURE__ */ new Map();
+        const day = epochDay(t.date);
+        byDay.set(day, (byDay.get(day) ?? /* @__PURE__ */ new Set()).add(t.accountId));
+        cardsByInflow.set(cents, byDay);
       } else if (t.amount < 0 && !NON_SPENDING_CATEGORIES.has(t.category)) {
         const list = ccPurchasesByAccountId.get(t.accountId) ?? [];
         list.push(t);
@@ -145290,18 +145318,24 @@ var FinanceStore = class {
     const claimedTxnIds = /* @__PURE__ */ new Set();
     const claimedMerchantKeys = /* @__PURE__ */ new Set();
     const refundBuckets = /* @__PURE__ */ new Map();
-    for (const t of txns) {
+    for (let i = txns.length - 1; i >= 0; i--) {
+      const t = txns[i];
       if (t.amount <= 0) continue;
       if (accountById.get(t.accountId)?.type === "investment") continue;
       if (NON_SPENDING_CATEGORIES.has(t.category) && t.category !== "Other") continue;
       const rNorm = normalizeBillMerchantKey(t.merchantName);
       if (!rNorm) continue;
       const bKey = `${t.accountId}::${rNorm}`;
-      const list = refundBuckets.get(bKey) ?? [];
-      list.push(t);
-      refundBuckets.set(bKey, list);
+      const byCents = refundBuckets.get(bKey) ?? /* @__PURE__ */ new Map();
+      const cents = Math.round(t.amount * 100);
+      const byDay = byCents.get(cents) ?? /* @__PURE__ */ new Map();
+      const day = epochDay(t.date);
+      const queue = byDay.get(day) ?? [];
+      queue.push(i);
+      byDay.set(day, queue);
+      byCents.set(cents, byDay);
+      refundBuckets.set(bKey, byCents);
     }
-    const usedRefundIds = /* @__PURE__ */ new Set();
     const refundedOutflowIds = /* @__PURE__ */ new Set();
     for (const t of txns) {
       if (t.amount >= 0) continue;
@@ -145311,17 +145345,19 @@ var FinanceStore = class {
       const bucket = refundBuckets.get(`${t.accountId}::${rNorm}`);
       if (!bucket) continue;
       const outAmt = Math.abs(t.amount);
-      const outMs = (/* @__PURE__ */ new Date(`${t.date}T12:00:00Z`)).getTime();
-      const match = bucket.find((inf) => {
-        if (usedRefundIds.has(inf.transactionId)) return false;
-        if (Math.abs(inf.amount - outAmt) > 0.05) return false;
-        const deltaDays = Math.round(
-          ((/* @__PURE__ */ new Date(`${inf.date}T12:00:00Z`)).getTime() - outMs) / 864e5
-        );
-        return deltaDays >= -2 && deltaDays <= 14;
-      });
+      const outCents = Math.round(outAmt * 100);
+      const outDay = epochDay(t.date);
+      let match;
+      for (let cents = outCents - 5; cents <= outCents + 5; cents++) {
+        const byDay = bucket.get(cents);
+        if (!byDay || Math.abs(cents / 100 - outAmt) > 0.05) continue;
+        for (let day = outDay - 2; day <= outDay + 14; day++) {
+          const queue = byDay.get(day);
+          if (queue?.length && (!match || queue[queue.length - 1] < match[match.length - 1])) match = queue;
+        }
+      }
       if (match) {
-        usedRefundIds.add(match.transactionId);
+        match.pop();
         refundedOutflowIds.add(t.transactionId);
       }
     }
@@ -145785,19 +145821,29 @@ var FinanceStore = class {
       }
     }
     const recurring = [];
+    const listedKeys = /* @__PURE__ */ new Set();
+    const vendorGroupsByCard = /* @__PURE__ */ new Map();
     for (const cand of candidates) {
-      if (cand.accountType === "depository" && !cand.hasRawCorrection && ccInflowsByAccountId.size > 0) {
+      if (cand.accountType === "depository" && !cand.hasRawCorrection && cardIdsWithInflows.size > 0) {
         let matchedCardId = null;
         let bestMatches = 0;
-        for (const [cardAccountId, inflows] of ccInflowsByAccountId.entries()) {
-          let matches = 0;
-          for (const chkTxn of cand.sorted) {
-            const targetAmt = Math.abs(chkTxn.amount);
-            const hasPair = inflows.some(
-              (inflow) => Math.abs(inflow.amount - targetAmt) <= 0.05 && dateDiffDays(chkTxn.date, inflow.date) <= 5
-            );
-            if (hasPair) matches++;
+        const matchesByCard = /* @__PURE__ */ new Map();
+        for (const chkTxn of cand.sorted) {
+          const targetAmt = Math.abs(chkTxn.amount);
+          const targetCents = Math.round(targetAmt * 100);
+          const chkDay = epochDay(chkTxn.date);
+          const paidCards = /* @__PURE__ */ new Set();
+          for (let cents = targetCents - 5; cents <= targetCents + 5; cents++) {
+            const byDay = cardsByInflow.get(cents);
+            if (!byDay || Math.abs(cents / 100 - targetAmt) > 0.05) continue;
+            for (let day = chkDay - 5; day <= chkDay + 5; day++) {
+              for (const cardId of byDay.get(day) ?? []) paidCards.add(cardId);
+            }
           }
+          for (const cardId of paidCards) matchesByCard.set(cardId, (matchesByCard.get(cardId) ?? 0) + 1);
+        }
+        for (const cardAccountId of cardIdsWithInflows) {
+          const matches = matchesByCard.get(cardAccountId) ?? 0;
           if (matches > bestMatches && matches / cand.sorted.length >= 0.5) {
             bestMatches = matches;
             matchedCardId = cardAccountId;
@@ -145807,10 +145853,9 @@ var FinanceStore = class {
           const targetCard = accountById.get(matchedCardId);
           const directBills = directCreditBillsByAccountId.get(matchedCardId) ?? [];
           if (directBills.length > 0) {
-            const closest = [...directBills].sort(
-              (a, b) => Math.abs(a.averageAmount - cand.bill.averageAmount) - Math.abs(b.averageAmount - cand.bill.averageAmount)
-            )[0];
-            if (closest && !closest.paidFromAccountName) {
+            const distance = (b) => Math.abs(b.averageAmount - cand.bill.averageAmount);
+            const closest = directBills.reduce((best, b) => distance(b) < distance(best) ? b : best);
+            if (!closest.paidFromAccountName) {
               closest.paidFromAccountName = cand.bill.accountName;
               closest.paymentMerchantKey = cand.rawKey;
             }
@@ -145818,13 +145863,17 @@ var FinanceStore = class {
             continue;
           }
           const cardPurchases = ccPurchasesByAccountId.get(matchedCardId) ?? [];
-          const vendorGroups = /* @__PURE__ */ new Map();
-          for (const p of cardPurchases) {
-            const vKey = p.merchantName.trim().toLowerCase();
-            if (!vKey) continue;
-            const vList = vendorGroups.get(vKey) ?? [];
-            vList.push(p);
-            vendorGroups.set(vKey, vList);
+          let vendorGroups = vendorGroupsByCard.get(matchedCardId);
+          if (!vendorGroups) {
+            vendorGroups = /* @__PURE__ */ new Map();
+            for (const p of cardPurchases) {
+              const vKey = p.merchantName.trim().toLowerCase();
+              if (!vKey) continue;
+              const vList = vendorGroups.get(vKey) ?? [];
+              vList.push(p);
+              vendorGroups.set(vKey, vList);
+            }
+            vendorGroupsByCard.set(matchedCardId, vendorGroups);
           }
           if (targetCard && vendorGroups.size > 0) {
             const rankedVendors = [...vendorGroups.entries()].sort((a, b) => {
@@ -145857,6 +145906,7 @@ var FinanceStore = class {
                 resolvedCadence,
                 cand.bill.occurrences
               );
+              listedKeys.add(vendorKey);
               recurring.push({
                 ...cand.bill,
                 merchantKey: vendorKey,
@@ -145891,7 +145941,8 @@ var FinanceStore = class {
       }
       seenKeys.add(cand.rawKey);
       if (!cand.hasRawCorrection && cardPaymentGroupKeys.has(cand.rawKey.split("::")[0])) continue;
-      if (!recurring.some((r) => r.merchantKey === cand.bill.merchantKey)) {
+      if (!listedKeys.has(cand.bill.merchantKey)) {
+        listedKeys.add(cand.bill.merchantKey);
         recurring.push(cand.bill);
       }
     }
@@ -147448,12 +147499,20 @@ var FinanceStore = class {
     const upcomingItems = [];
     const coveredBillKeys = /* @__PURE__ */ new Set();
     const recentDebits = checkingTxns90.filter((t) => t.amount < 0 && t.date >= addDays(overdueFloor, -3));
+    const debitKey = (accountId, label, amount) => JSON.stringify([accountId, label.trim().toLowerCase(), amount]);
+    const debitsByKey = /* @__PURE__ */ new Map();
+    for (const t of recentDebits) {
+      for (const key of new Set([t.merchantName, t.name].map((label) => debitKey(t.accountId, label, -t.amount)))) {
+        const list = debitsByKey.get(key) ?? [];
+        list.push(t);
+        debitsByKey.set(key, list);
+      }
+    }
     const matched = /* @__PURE__ */ new Set();
     const hasDebit = (accountId, name, amount, due) => {
       if (!accountId) return false;
-      const key = name.trim().toLowerCase();
-      const debit = recentDebits.find(
-        (t) => t.accountId === accountId && !matched.has(t.transactionId) && -t.amount === amount && Math.abs(diffDays(t.date, due)) <= 3 && [t.merchantName, t.name].some((label) => label.trim().toLowerCase() === key)
+      const debit = debitsByKey.get(debitKey(accountId, name, amount))?.find(
+        (t) => !matched.has(t.transactionId) && Math.abs(diffDays(t.date, due)) <= 3
       );
       if (!debit) return false;
       matched.add(debit.transactionId);
@@ -147995,6 +148054,7 @@ import crypto4 from "node:crypto";
 import net from "node:net";
 var SIMPLEFIN_TIMEOUT_MS = 6e4;
 var MAX_URL_CHARS = 2048;
+var MAX_ACCOUNTS = 500;
 function redactUrlCredentials(text) {
   return text.replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@");
 }
@@ -148295,6 +148355,9 @@ async function syncSimpleFinConnection(store2, itemId, accessUrl, options) {
     throw new Error("SimpleFIN returned an unexpected empty response.");
   }
   const receivedAccounts = Array.isArray(data.accounts) ? data.accounts : [];
+  if (receivedAccounts.length > MAX_ACCOUNTS) {
+    throw new Error(`SimpleFIN returned more than ${MAX_ACCOUNTS} accounts, so nothing was saved.`);
+  }
   const accounts = receivedAccounts.filter(
     (acc) => typeof acc?.id === "string" && acc.id.trim() && toNumber(acc.balance) !== null
   );

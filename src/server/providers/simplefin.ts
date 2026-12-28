@@ -69,6 +69,8 @@ interface SimpleFinResponse {
 export const SIMPLEFIN_TIMEOUT_MS = 60_000;
 // Real claim and Access URLs are a few hundred characters at most.
 const MAX_URL_CHARS = 2048;
+// Far more than any household has. Duplicate detection compares accounts with each other.
+const MAX_ACCOUNTS = 500;
 
 // ---------------------------------------------------------------------------
 // URL Validation, SSRF Protection & Credential Helpers
@@ -530,6 +532,9 @@ export async function syncSimpleFinConnection(
   }
   // A partial bank response must not replace a known balance with a fabricated zero.
   const receivedAccounts = Array.isArray(data.accounts) ? data.accounts : [];
+  if (receivedAccounts.length > MAX_ACCOUNTS) {
+    throw new Error(`SimpleFIN returned more than ${MAX_ACCOUNTS} accounts, so nothing was saved.`);
+  }
   const accounts = receivedAccounts.filter(
     (acc) => typeof acc?.id === 'string' && acc.id.trim() && toNumber(acc.balance) !== null,
   );
