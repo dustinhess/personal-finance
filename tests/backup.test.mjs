@@ -1,10 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, readFileSync, writeFileSync, readdirSync, mkdirSync } from 'node:fs';
+import { copyFileSync, linkSync, readFileSync, writeFileSync, readdirSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createStore, load } from './load.mjs';
+
+test('restore rejects symbolic and hard links before touching the destination', async t => {
+  const store = await createStore(t);
+  const dir = store.dataDir;
+  const dest = join(dir, 'restored');
+  const archive = join(dir, 'archive.tar.gz');
+  mkdirSync(dest);
+  const db = join(dir, 'finance.db');
+  symlinkSync('finance.db', join(dir, '.passphrase'));
+  linkSync(db, join(dir, 'manifest.json'));
+  for (const member of ['.passphrase', 'manifest.json']) {
+    execFileSync('tar', ['-czf', archive, '-C', dir, 'finance.db', member]);
+    assert.throws(() => execFileSync('bash', ['restore.sh', archive, '--data-dir', dest, '--yes', '--skip-key'],
+      { stdio: 'pipe' }), /only regular files/);
+    assert.deepEqual(readdirSync(dest), []);
+  }
+});
 
 test('backup restores WAL data and key, rejects incorrect passphrases and saves the previous database', async t => {
   const store = await createStore(t);

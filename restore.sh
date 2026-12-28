@@ -122,7 +122,24 @@ fi
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
-tar -xzf "$ARCHIVE_PATH" -C "$STAGE_DIR"
+# Reject links and special files. Stream only known members to paths we create ourselves,
+# so tar can never create a link or choose where the passphrase will be written.
+if ! LC_ALL=C tar -tvzf "$ARCHIVE_PATH" | awk '/^-/ { next } { exit 1 }'; then
+  echo "Error: Backup must contain only regular files." >&2
+  exit 1
+fi
+MEMBERS="$(tar -tzf "$ARCHIVE_PATH")"
+while IFS= read -r member; do
+  case "$member" in
+    finance.db|master.key.enc|manifest.json)
+      if [[ -e "$STAGE_DIR/$member" ]]; then
+        echo "Error: Duplicate backup member: $member" >&2
+        exit 1
+      fi
+      tar -xOzf "$ARCHIVE_PATH" "$member" > "$STAGE_DIR/$member"
+      ;;
+  esac
+done <<< "$MEMBERS"
 
 # Passphrase for master.key.enc (from --passphrase-file, or asked once).
 PASS_ARG=""
