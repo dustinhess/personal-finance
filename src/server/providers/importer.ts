@@ -267,6 +267,11 @@ function parseDateString(raw: string, dayFirst = false): string | null {
 
 // Far longer than any real amount. The patterns below take quadratic time on longer cells.
 const MAX_AMOUNT_CHARS = 64;
+/** Larger amounts and balances are treated as invalid. Cents overflow to Infinity near 1e306. */
+export const MAX_MONEY = 1e12;
+/** The dashboard refuses files over 5 MB, and a PDF grows by a third when it is sent as base64. */
+export const MAX_STATEMENT_CHARS = 7 * 1024 * 1024;
+const MAX_STATEMENT_ROWS = 50_000;
 
 function parseMoney(raw: string): number | null {
   const text = raw.trim();
@@ -293,7 +298,7 @@ function parseMoney(raw: string): number | null {
   }
   if (!cleaned || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(cleaned)) return null;
   const num = Number(cleaned);
-  if (!Number.isFinite(num)) return null;
+  if (Math.abs(num) > MAX_MONEY) return null;
   return Object.is(num, -0) ? 0 : num;
 }
 
@@ -769,6 +774,18 @@ export function parseBankStatement(
  * extracted locally, converted to rows, and run through the same CSV pipeline.
  */
 export async function parseStatementAny(
+  content: string,
+  accountId: string,
+  options?: { invertCreditCardSigns?: boolean },
+): Promise<StatementImportResult> {
+  const result = await parseStatementContent(content, accountId, options);
+  if (result.transactions.length > MAX_STATEMENT_ROWS) {
+    throw new Error(`The statement has more than ${MAX_STATEMENT_ROWS.toLocaleString('en-US')} transactions. Export a shorter date range and retry.`);
+  }
+  return result;
+}
+
+async function parseStatementContent(
   content: string,
   accountId: string,
   options?: { invertCreditCardSigns?: boolean },

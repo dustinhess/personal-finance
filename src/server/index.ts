@@ -42,7 +42,7 @@ import {
   redactUrlCredentials,
   syncSimpleFinConnection,
 } from './providers/simplefin.js';
-import { parseStatementAny } from './providers/importer.js';
+import { MAX_STATEMENT_CHARS, parseStatementAny } from './providers/importer.js';
 import { registerPatternRuleTools } from './patternRuleTools.js';
 import { fetchHistoricalPrices, fetchLiveQuotes } from './providers/quotes.js';
 import { registerAssistantTools } from './assistantTools.js';
@@ -266,6 +266,10 @@ const debugLog = new DebugLog(store.dataDir, store.getSetting(DEBUG_LOGGING_SETT
 installConsoleCapture(debugLog);
 installFetchLogging(debugLog);
 
+// Symbols Yahoo has no history for, so each view of the Investments tab doesn't wait on them again.
+const HISTORY_RETRY_MS = 15 * 60_000;
+const historyRetryAt = new Map<string, number>();
+
 async function ensureInvestmentHistoryFresh(
   mode: DataMode,
   accountId?: string | null,
@@ -282,10 +286,13 @@ async function ensureInvestmentHistoryFresh(
 
   const symbolsToFetch = forceRefresh
     ? uniqueSymbols
-    : store.getStaleHistorySymbols(uniqueSymbols, 'live', 12);
+    : store.getStaleHistorySymbols(uniqueSymbols, 'live', 12).filter((sym) => (historyRetryAt.get(sym) ?? 0) <= Date.now());
   if (symbolsToFetch.length === 0) return;
 
   const results = await fetchHistoricalPrices(symbolsToFetch);
+  for (const sym of symbolsToFetch) {
+    if (!results.has(sym)) historyRetryAt.set(sym, Date.now() + HISTORY_RETRY_MS);
+  }
   if (results.size > 0) {
     store.saveSymbolPriceHistory(results, 'live');
   }
@@ -2109,7 +2116,7 @@ server.registerTool(
       'Parses a CSV, OFX, QFX, QBO, or text-based PDF statement without saving anything and reports what an import would add.',
     inputSchema: {
       accountId: z.string().min(1),
-      statementText: z.string().min(10),
+      statementText: z.string().min(10).max(MAX_STATEMENT_CHARS),
       invertCreditCardSigns: z.boolean().optional(),
     },
     _meta: APP_ONLY_META,
@@ -2159,7 +2166,7 @@ server.registerTool(
       'Optional fallback: parses a bank CSV, OFX, QFX, QBO, or text-based PDF statement into a live/manual account with auto-categorization and duplicate deduplication.',
     inputSchema: {
       accountId: z.string().min(1),
-      statementText: z.string().min(10),
+      statementText: z.string().min(10).max(MAX_STATEMENT_CHARS),
       invertCreditCardSigns: z.boolean().optional(),
       updateBalanceFromStatement: z.boolean().optional(),
       periodDays: OPTIONAL_PERIOD_DAYS,

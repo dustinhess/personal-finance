@@ -20,7 +20,7 @@ import {
   categorizeMerchant,
   INVESTMENT_TRANSFER_PATTERN,
   isKnownSubscriptionDescriptor,
-  MAX_DESCRIPTION_CHARS,
+  MAX_DESCRIPTION_CHARS, MAX_MONEY,
   normalizeBillMerchantKey,
 } from './providers/importer.js';
 import { runMigrations } from './migrations.js';
@@ -248,6 +248,11 @@ export function getCategoryColor(category: string): string {
   return CUSTOM_CATEGORY_PALETTE[Math.abs(hash) % CUSTOM_CATEGORY_PALETTE.length];
 }
 
+/** Largest distance from `center`, relative to it. Loops because Math.max(...) overflows the stack on huge lists. */
+function maxDeviationFrom(amounts: number[], center: number): number {
+  return amounts.reduce((max, a) => Math.max(max, Math.abs(a - center) / Math.max(center, 0.01)), 0);
+}
+
 function round2(n: number): number {
   // Round half away from zero so +0.005 and -0.005 are symmetric.
   const rounded = Math.sign(n) * Math.round((Math.abs(n) + Number.EPSILON) * 100) / 100;
@@ -448,6 +453,21 @@ export function capDashboardPayloadSize(payload: DashboardPayload, limit = DASHB
       allTransactionIds: [],
     };
     if (sizeOf() <= limit) return payload;
+  }
+  // Bank data can make any list too large, such as thousands of crafted bills. Halve the heaviest
+  // list, here or one level down, until the payload fits.
+  while (sizeOf() > limit) {
+    let heaviest: { owner: Record<string, unknown>; key: string; list: unknown[]; size: number } | null = null;
+    for (const owner of [payload, ...Object.values(payload)] as unknown[]) {
+      if (!owner || typeof owner !== 'object' || Array.isArray(owner)) continue;
+      for (const [key, list] of Object.entries(owner)) {
+        if (!Array.isArray(list) || list.length < 2) continue;
+        const size = JSON.stringify(list).length;
+        if (!heaviest || size > heaviest.size) heaviest = { owner: owner as Record<string, unknown>, key, list, size };
+      }
+    }
+    if (!heaviest) break;
+    heaviest.owner[heaviest.key] = heaviest.list.slice(0, Math.ceil(heaviest.list.length / 2));
   }
   return payload;
 }
@@ -2164,6 +2184,7 @@ export class FinanceStore {
     categoryOverridden?: boolean;
     isDemo?: boolean;
   }): void {
+    if (!(Math.abs(input.amount) <= MAX_MONEY)) throw new Error('Transaction amount is out of range.');
     const isDemoInt = input.isDemo ? 1 : 0;
     const merchantKey = input.merchantName.trim().toLowerCase();
     const rule = merchantKey
@@ -4261,9 +4282,7 @@ export class FinanceStore {
     if (sorted.length < 2) return null;
     const amounts = sorted.map((t) => Math.abs(t.amount));
     const avgAmt = amounts.reduce((s, v) => s + v, 0) / amounts.length;
-    const maxDeviation = Math.max(
-      ...amounts.map((a) => Math.abs(a - avgAmt) / Math.max(avgAmt, 0.01)),
-    );
+    const maxDeviation = maxDeviationFrom(amounts, avgAmt);
 
     const intervals: number[] = [];
     for (let i = 1; i < sorted.length; i++) {
@@ -4390,9 +4409,7 @@ export class FinanceStore {
           sortedAmts.length % 2 === 1
             ? sortedAmts[aMid]
             : (sortedAmts[aMid - 1] + sortedAmts[aMid]) / 2;
-        const medMaxDev = Math.max(
-          ...amounts.map((a) => Math.abs(a - medAmt) / Math.max(medAmt, 0.01)),
-        );
+        const medMaxDev = maxDeviationFrom(amounts, medAmt);
         if (medMaxDev <= 0.35) {
           hadStepChange = true;
         }
@@ -4934,7 +4951,7 @@ export class FinanceStore {
         cardPaymentGroupKeys.add(canonicalKey);
       }
       const existing = groups.get(canonicalKey) ?? [];
-      existing.push(...list);
+      for (const t of list) existing.push(t);
       groups.set(canonicalKey, existing);
     }
 
@@ -5477,7 +5494,7 @@ export class FinanceStore {
         } else if (sorted.length >= 3 && !VARIABLE_SPEND_CATEGORIES.has(latest.category)) {
           const amounts = sorted.map((t) => Math.abs(t.amount));
           const avgAmt = amounts.reduce((s, v) => s + v, 0) / amounts.length;
-          const dev = Math.max(...amounts.map((a) => Math.abs(a - avgAmt) / Math.max(avgAmt, 0.01)));
+          const dev = maxDeviationFrom(amounts, avgAmt);
           const gaps: number[] = [];
           for (let i = 1; i < sorted.length; i++) {
             const d = dateDiffDays(sorted[i - 1].date, sorted[i].date);
@@ -6658,7 +6675,7 @@ export class FinanceStore {
         startDate,
         endDate,
       }).filter(isInvestmentPayout);
-      invTxns.push(...accTxns);
+      for (const t of accTxns) invTxns.push(t);
     }
     invTxns.sort((a, b) => b.date.localeCompare(a.date));
     const totalDividends = round2(invTxns.reduce((s, t) => s + t.amount, 0));

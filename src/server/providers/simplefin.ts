@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import type { FinanceStore } from '../store.js';
 import type { AccountType } from '../types.js';
-import { categorizeMerchant, cleanMerchantName } from './importer.js';
+import { categorizeMerchant, cleanMerchantName, MAX_MONEY } from './importer.js';
 import { fetchLiveQuotes, isSaneLivePrice, type LiveQuote } from './quotes.js';
 
 // ---------------------------------------------------------------------------
@@ -71,6 +71,12 @@ export const SIMPLEFIN_TIMEOUT_MS = 60_000;
 const MAX_URL_CHARS = 2048;
 // Far more than any household has. Duplicate detection compares accounts with each other.
 const MAX_ACCOUNTS = 500;
+const MAX_HOLDINGS = 5_000;
+// SQLite takes at most 32,766 values in one query, and pending cleanup passes one per transaction.
+const MAX_TRANSACTIONS = 30_000;
+const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
+const MAX_SHORT_BODY_BYTES = 64 * 1024;
+const MAX_FIELD_CHARS = 1000;
 
 // ---------------------------------------------------------------------------
 // URL Validation, SSRF Protection & Credential Helpers
@@ -214,6 +220,55 @@ async function fetchSimpleFin(url: string, init: RequestInit): Promise<Response>
   }
 }
 
+/** Reads a response body up to `maxBytes`, so a hostile server can't fill the memory. */
+async function readBody(res: Response, maxBytes: number): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body?.getReader();
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error('SimpleFIN sent far more data than expected, so nothing was saved.');
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/** The start of an error page, without credentials. Empty when it can't be read. */
+async function readErrorText(res: Response, maxChars: number): Promise<string> {
+  const text = await readBody(res, MAX_SHORT_BODY_BYTES).catch(() => '');
+  return redactUrlCredentials(text).slice(0, maxChars);
+}
+
+/** Parses an account response, cutting overlong fields and refusing absurd row counts. */
+async function readAccounts(res: Response): Promise<SimpleFinResponse> {
+  const text = await readBody(res, MAX_RESPONSE_BYTES);
+  let data: SimpleFinResponse;
+  try {
+    data = JSON.parse(text, (_key, value) => (typeof value === 'string' ? value.slice(0, MAX_FIELD_CHARS) : value));
+  } catch {
+    throw new Error('SimpleFIN returned an invalid JSON response. Please try syncing again.');
+  }
+  if (!data || typeof data !== 'object') {
+    throw new Error('SimpleFIN returned an unexpected empty response.');
+  }
+  const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+  const count = (key: 'holdings' | 'transactions') =>
+    accounts.reduce((sum, acc) => sum + (Array.isArray(acc?.[key]) ? acc[key].length : 0), 0);
+  for (const [label, found, max] of [
+    ['accounts', accounts.length, MAX_ACCOUNTS],
+    ['holdings', count('holdings'), MAX_HOLDINGS],
+    ['transactions', count('transactions'), MAX_TRANSACTIONS],
+  ] as const) {
+    if (found > max) throw new Error(`SimpleFIN returned more than ${max.toLocaleString('en-US')} ${label}, so nothing was saved.`);
+  }
+  return data;
+}
+
 // ---------------------------------------------------------------------------
 // Setup Token Claim
 // ---------------------------------------------------------------------------
@@ -256,11 +311,10 @@ export async function claimSimpleFinSetupToken(setupToken: string): Promise<stri
     );
   }
   if (!res.ok) {
-    const text = redactUrlCredentials(await res.text());
-    throw new Error(`SimpleFIN claim failed (${res.status}): ${text.slice(0, 220)}`);
+    throw new Error(`SimpleFIN claim failed (${res.status}): ${await readErrorText(res, 220)}`);
   }
 
-  const accessUrl = (await res.text()).trim();
+  const accessUrl = (await readBody(res, MAX_SHORT_BODY_BYTES)).trim();
   validateSimpleFinUrl(accessUrl, { requireCredentials: true, label: 'Access URL' });
   return accessUrl;
 }
@@ -368,7 +422,7 @@ function toNumber(v: string | number | null | undefined): number | null {
   const cleaned = typeof v === 'string' ? v.trim().replace(/[$,\s]/g, '') : v;
   if (cleaned === '') return null;
   const n = Number(cleaned);
-  return Number.isFinite(n) ? n : null;
+  return Math.abs(n) <= MAX_MONEY ? n : null;
 }
 
 /**
@@ -517,24 +571,12 @@ export async function syncSimpleFinConnection(
     );
   }
   if (!res.ok) {
-    const text = redactUrlCredentials(await res.text());
-    throw new Error(`SimpleFIN sync failed (${res.status}): ${text.slice(0, 220)}`);
+    throw new Error(`SimpleFIN sync failed (${res.status}): ${await readErrorText(res, 220)}`);
   }
 
-  let data: SimpleFinResponse;
-  try {
-    data = (await res.json()) as SimpleFinResponse;
-  } catch {
-    throw new Error('SimpleFIN returned an invalid JSON response. Please try syncing again.');
-  }
-  if (!data || typeof data !== 'object') {
-    throw new Error('SimpleFIN returned an unexpected empty response.');
-  }
+  const data = await readAccounts(res);
   // A partial bank response must not replace a known balance with a fabricated zero.
   const receivedAccounts = Array.isArray(data.accounts) ? data.accounts : [];
-  if (receivedAccounts.length > MAX_ACCOUNTS) {
-    throw new Error(`SimpleFIN returned more than ${MAX_ACCOUNTS} accounts, so nothing was saved.`);
-  }
   const accounts = receivedAccounts.filter(
     (acc) => typeof acc?.id === 'string' && acc.id.trim() && toNumber(acc.balance) !== null,
   );
@@ -959,17 +1001,16 @@ export async function backfillSimpleFinConnection(
       break;
     }
     if (!res.ok) {
-      const text = redactUrlCredentials(await res.text());
-      stopReason = `HTTP ${res.status}: ${text.slice(0, 180)}`;
+      stopReason = `HTTP ${res.status}: ${await readErrorText(res, 180)}`;
       warningSet.add(stopReason);
       break;
     }
 
     let data: SimpleFinResponse;
     try {
-      data = (await res.json()) as SimpleFinResponse;
-    } catch {
-      stopReason = 'Invalid JSON response from SimpleFIN';
+      data = await readAccounts(res);
+    } catch (err) {
+      stopReason = (err as Error).message;
       warningSet.add(stopReason);
       break;
     }

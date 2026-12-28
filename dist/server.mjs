@@ -140608,6 +140608,9 @@ function parseDateString(raw, dayFirst = false) {
   return null;
 }
 var MAX_AMOUNT_CHARS = 64;
+var MAX_MONEY = 1e12;
+var MAX_STATEMENT_CHARS = 7 * 1024 * 1024;
+var MAX_STATEMENT_ROWS = 5e4;
 function parseMoney(raw) {
   const text = raw.trim();
   if (text.length > MAX_AMOUNT_CHARS) return null;
@@ -140624,7 +140627,7 @@ function parseMoney(raw) {
   }
   if (!cleaned || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(cleaned)) return null;
   const num = Number(cleaned);
-  if (!Number.isFinite(num)) return null;
+  if (Math.abs(num) > MAX_MONEY) return null;
   return Object.is(num, -0) ? 0 : num;
 }
 function stableHashId(accountId, date5, name, amount, index) {
@@ -140972,6 +140975,13 @@ function parseBankStatement(content, accountId, options) {
   return parseCsvStatement(trimmed, accountId, Boolean(options?.invertCreditCardSigns));
 }
 async function parseStatementAny(content, accountId, options) {
+  const result = await parseStatementContent(content, accountId, options);
+  if (result.transactions.length > MAX_STATEMENT_ROWS) {
+    throw new Error(`The statement has more than ${MAX_STATEMENT_ROWS.toLocaleString("en-US")} transactions. Export a shorter date range and retry.`);
+  }
+  return result;
+}
+async function parseStatementContent(content, accountId, options) {
   if (!isPdfPayload(content)) return parseBankStatement(content, accountId, options);
   const { csv, summaryBalance: summaryBalance2, funds, statementDate } = await pdfPayloadToCsv(content);
   const extras = { funds, statementDate };
@@ -141787,6 +141797,8 @@ var PatternRuleService = class {
 };
 
 // src/server/providers/quotes.ts
+var MAX_SYMBOLS = 300;
+var LOOKUP_DEADLINE_MS = 6e4;
 var NON_QUOTED_TICKERS = /* @__PURE__ */ new Set(["CASH", "USD", "MMF"]);
 function round22(n) {
   const r = Math.round((n + Number.EPSILON) * 100) / 100;
@@ -141866,11 +141878,12 @@ async function fetchLiveQuotes(symbols, options) {
   }
   const out = /* @__PURE__ */ new Map();
   if (unique.size === 0) return out;
-  const queue = [...unique];
+  const queue = [...unique].slice(0, MAX_SYMBOLS);
+  const deadline = Date.now() + (options?.deadlineMs ?? LOOKUP_DEADLINE_MS);
   const timeoutMs = options?.timeoutMs ?? 6e3;
   const concurrency = Math.max(1, Math.min(options?.concurrency ?? 5, queue.length));
   const worker = async () => {
-    while (queue.length > 0) {
+    while (queue.length > 0 && Date.now() < deadline) {
       const sym = queue.shift();
       if (!sym) break;
       const quote = await fetchSingleQuote(sym, timeoutMs);
@@ -141931,11 +141944,12 @@ async function fetchHistoricalPrices(symbols, options) {
   }
   const out = /* @__PURE__ */ new Map();
   if (unique.size === 0) return out;
-  const queue = [...unique];
+  const queue = [...unique].slice(0, MAX_SYMBOLS);
+  const deadline = Date.now() + (options?.deadlineMs ?? LOOKUP_DEADLINE_MS);
   const timeoutMs = options?.timeoutMs ?? 1e4;
   const concurrency = Math.max(1, Math.min(options?.concurrency ?? 5, queue.length));
   const worker = async () => {
-    while (queue.length > 0) {
+    while (queue.length > 0 && Date.now() < deadline) {
       const sym = queue.shift();
       if (!sym) break;
       const history = await fetchSingleSymbolHistory(sym, timeoutMs);
@@ -142060,6 +142074,9 @@ function getCategoryColor(category) {
     hash2 = hash2 * 31 + category.charCodeAt(i) | 0;
   }
   return CUSTOM_CATEGORY_PALETTE[Math.abs(hash2) % CUSTOM_CATEGORY_PALETTE.length];
+}
+function maxDeviationFrom(amounts, center) {
+  return amounts.reduce((max, a) => Math.max(max, Math.abs(a - center) / Math.max(center, 0.01)), 0);
 }
 function round23(n) {
   const rounded = Math.sign(n) * Math.round((Math.abs(n) + Number.EPSILON) * 100) / 100;
@@ -142187,6 +142204,19 @@ function capDashboardPayloadSize(payload, limit = DASHBOARD_PAYLOAD_LIMIT) {
       allTransactionIds: []
     };
     if (sizeOf() <= limit) return payload;
+  }
+  while (sizeOf() > limit) {
+    let heaviest = null;
+    for (const owner of [payload, ...Object.values(payload)]) {
+      if (!owner || typeof owner !== "object" || Array.isArray(owner)) continue;
+      for (const [key, list] of Object.entries(owner)) {
+        if (!Array.isArray(list) || list.length < 2) continue;
+        const size = JSON.stringify(list).length;
+        if (!heaviest || size > heaviest.size) heaviest = { owner, key, list, size };
+      }
+    }
+    if (!heaviest) break;
+    heaviest.owner[heaviest.key] = heaviest.list.slice(0, Math.ceil(heaviest.list.length / 2));
   }
   return payload;
 }
@@ -143367,6 +143397,7 @@ var FinanceStore = class {
     });
   }
   upsertTransaction(input2) {
+    if (!(Math.abs(input2.amount) <= MAX_MONEY)) throw new Error("Transaction amount is out of range.");
     const isDemoInt = input2.isDemo ? 1 : 0;
     const merchantKey = input2.merchantName.trim().toLowerCase();
     const rule = merchantKey ? this.db.prepare(
@@ -144904,9 +144935,7 @@ var FinanceStore = class {
     if (sorted.length < 2) return null;
     const amounts = sorted.map((t) => Math.abs(t.amount));
     const avgAmt = amounts.reduce((s, v) => s + v, 0) / amounts.length;
-    const maxDeviation = Math.max(
-      ...amounts.map((a) => Math.abs(a - avgAmt) / Math.max(avgAmt, 0.01))
-    );
+    const maxDeviation = maxDeviationFrom(amounts, avgAmt);
     const intervals = [];
     for (let i = 1; i < sorted.length; i++) {
       const diff = this.dateDiffDays(sorted[i - 1].date, sorted[i].date);
@@ -145004,9 +145033,7 @@ var FinanceStore = class {
         const sortedAmts = [...amounts].sort((a, b) => a - b);
         const aMid = Math.floor(sortedAmts.length / 2);
         const medAmt = sortedAmts.length % 2 === 1 ? sortedAmts[aMid] : (sortedAmts[aMid - 1] + sortedAmts[aMid]) / 2;
-        const medMaxDev = Math.max(
-          ...amounts.map((a) => Math.abs(a - medAmt) / Math.max(medAmt, 0.01))
-        );
+        const medMaxDev = maxDeviationFrom(amounts, medAmt);
         if (medMaxDev <= 0.35) {
           hadStepChange = true;
         }
@@ -145390,7 +145417,7 @@ var FinanceStore = class {
         cardPaymentGroupKeys.add(canonicalKey2);
       }
       const existing = groups.get(canonicalKey2) ?? [];
-      existing.push(...list);
+      for (const t of list) existing.push(t);
       groups.set(canonicalKey2, existing);
     }
     const candidates = [];
@@ -145797,7 +145824,7 @@ var FinanceStore = class {
         } else if (sorted.length >= 3 && !VARIABLE_SPEND_CATEGORIES.has(latest.category)) {
           const amounts = sorted.map((t) => Math.abs(t.amount));
           const avgAmt = amounts.reduce((s, v) => s + v, 0) / amounts.length;
-          const dev = Math.max(...amounts.map((a) => Math.abs(a - avgAmt) / Math.max(avgAmt, 0.01)));
+          const dev = maxDeviationFrom(amounts, avgAmt);
           const gaps = [];
           for (let i = 1; i < sorted.length; i++) {
             const d = dateDiffDays(sorted[i - 1].date, sorted[i].date);
@@ -146653,7 +146680,7 @@ var FinanceStore = class {
         startDate,
         endDate
       }).filter(isInvestmentPayout);
-      invTxns.push(...accTxns);
+      for (const t of accTxns) invTxns.push(t);
     }
     invTxns.sort((a, b) => b.date.localeCompare(a.date));
     const totalDividends = round23(invTxns.reduce((s, t) => s + t.amount, 0));
@@ -148055,6 +148082,11 @@ import net from "node:net";
 var SIMPLEFIN_TIMEOUT_MS = 6e4;
 var MAX_URL_CHARS = 2048;
 var MAX_ACCOUNTS = 500;
+var MAX_HOLDINGS = 5e3;
+var MAX_TRANSACTIONS = 3e4;
+var MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
+var MAX_SHORT_BODY_BYTES = 64 * 1024;
+var MAX_FIELD_CHARS = 1e3;
 function redactUrlCredentials(text) {
   return text.replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@");
 }
@@ -148154,6 +148186,49 @@ async function fetchSimpleFin(url2, init) {
     throw new Error(redactUrlCredentials(e.message || "SimpleFIN network request failed."));
   }
 }
+async function readBody(res, maxBytes) {
+  const chunks = [];
+  let size = 0;
+  const reader = res.body?.getReader();
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => {
+      });
+      throw new Error("SimpleFIN sent far more data than expected, so nothing was saved.");
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+async function readErrorText(res, maxChars) {
+  const text = await readBody(res, MAX_SHORT_BODY_BYTES).catch(() => "");
+  return redactUrlCredentials(text).slice(0, maxChars);
+}
+async function readAccounts(res) {
+  const text = await readBody(res, MAX_RESPONSE_BYTES);
+  let data;
+  try {
+    data = JSON.parse(text, (_key, value) => typeof value === "string" ? value.slice(0, MAX_FIELD_CHARS) : value);
+  } catch {
+    throw new Error("SimpleFIN returned an invalid JSON response. Please try syncing again.");
+  }
+  if (!data || typeof data !== "object") {
+    throw new Error("SimpleFIN returned an unexpected empty response.");
+  }
+  const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+  const count = (key) => accounts.reduce((sum, acc) => sum + (Array.isArray(acc?.[key]) ? acc[key].length : 0), 0);
+  for (const [label, found, max] of [
+    ["accounts", accounts.length, MAX_ACCOUNTS],
+    ["holdings", count("holdings"), MAX_HOLDINGS],
+    ["transactions", count("transactions"), MAX_TRANSACTIONS]
+  ]) {
+    if (found > max) throw new Error(`SimpleFIN returned more than ${max.toLocaleString("en-US")} ${label}, so nothing was saved.`);
+  }
+  return data;
+}
 async function claimSimpleFinSetupToken(setupToken) {
   const trimmed = setupToken.trim();
   if (/^https:\/\//i.test(trimmed)) {
@@ -148182,10 +148257,9 @@ async function claimSimpleFinSetupToken(setupToken) {
     );
   }
   if (!res.ok) {
-    const text = redactUrlCredentials(await res.text());
-    throw new Error(`SimpleFIN claim failed (${res.status}): ${text.slice(0, 220)}`);
+    throw new Error(`SimpleFIN claim failed (${res.status}): ${await readErrorText(res, 220)}`);
   }
-  const accessUrl = (await res.text()).trim();
+  const accessUrl = (await readBody(res, MAX_SHORT_BODY_BYTES)).trim();
   validateSimpleFinUrl(accessUrl, { requireCredentials: true, label: "Access URL" });
   return accessUrl;
 }
@@ -148245,7 +148319,7 @@ function toNumber(v) {
   const cleaned = typeof v === "string" ? v.trim().replace(/[$,\s]/g, "") : v;
   if (cleaned === "") return null;
   const n = Number(cleaned);
-  return Number.isFinite(n) ? n : null;
+  return Math.abs(n) <= MAX_MONEY ? n : null;
 }
 function bankCalendarDate(isoTs) {
   const d = new Date(isoTs);
@@ -148342,22 +148416,10 @@ async function syncSimpleFinConnection(store2, itemId, accessUrl, options) {
     );
   }
   if (!res.ok) {
-    const text = redactUrlCredentials(await res.text());
-    throw new Error(`SimpleFIN sync failed (${res.status}): ${text.slice(0, 220)}`);
+    throw new Error(`SimpleFIN sync failed (${res.status}): ${await readErrorText(res, 220)}`);
   }
-  let data;
-  try {
-    data = await res.json();
-  } catch {
-    throw new Error("SimpleFIN returned an invalid JSON response. Please try syncing again.");
-  }
-  if (!data || typeof data !== "object") {
-    throw new Error("SimpleFIN returned an unexpected empty response.");
-  }
+  const data = await readAccounts(res);
   const receivedAccounts = Array.isArray(data.accounts) ? data.accounts : [];
-  if (receivedAccounts.length > MAX_ACCOUNTS) {
-    throw new Error(`SimpleFIN returned more than ${MAX_ACCOUNTS} accounts, so nothing was saved.`);
-  }
   const accounts = receivedAccounts.filter(
     (acc) => typeof acc?.id === "string" && acc.id.trim() && toNumber(acc.balance) !== null
   );
@@ -148647,16 +148709,15 @@ async function backfillSimpleFinConnection(store2, itemId, accessUrl, options) {
       break;
     }
     if (!res.ok) {
-      const text = redactUrlCredentials(await res.text());
-      stopReason = `HTTP ${res.status}: ${text.slice(0, 180)}`;
+      stopReason = `HTTP ${res.status}: ${await readErrorText(res, 180)}`;
       warningSet.add(stopReason);
       break;
     }
     let data;
     try {
-      data = await res.json();
-    } catch {
-      stopReason = "Invalid JSON response from SimpleFIN";
+      data = await readAccounts(res);
+    } catch (err) {
+      stopReason = err.message;
       warningSet.add(stopReason);
       break;
     }
@@ -150594,7 +150655,7 @@ var DebugLog = class {
     const lines = [];
     for (const p of [`${this.filePath}.1`, this.filePath]) {
       try {
-        if (fs4.existsSync(p)) lines.push(...fs4.readFileSync(p, "utf8").split("\n"));
+        if (fs4.existsSync(p)) for (const line of fs4.readFileSync(p, "utf8").split("\n")) lines.push(line);
       } catch {
       }
     }
@@ -151088,6 +151149,8 @@ var store = new FinanceStore(resolveDataDir());
 var debugLog = new DebugLog(store.dataDir, store.getSetting(DEBUG_LOGGING_SETTING) === "true");
 installConsoleCapture(debugLog);
 installFetchLogging(debugLog);
+var HISTORY_RETRY_MS = 15 * 6e4;
+var historyRetryAt = /* @__PURE__ */ new Map();
 async function ensureInvestmentHistoryFresh(mode, accountId, forceRefresh = false, includeBenchmark = true) {
   if (mode !== "live") return;
   const holdings = store.getHoldings("live", accountId ?? void 0).filter((h) => h.shares > 0);
@@ -151096,9 +151159,12 @@ async function ensureInvestmentHistoryFresh(mode, accountId, forceRefresh = fals
     uniqueSymbols.push("SPY");
   }
   if (uniqueSymbols.length === 0) return;
-  const symbolsToFetch = forceRefresh ? uniqueSymbols : store.getStaleHistorySymbols(uniqueSymbols, "live", 12);
+  const symbolsToFetch = forceRefresh ? uniqueSymbols : store.getStaleHistorySymbols(uniqueSymbols, "live", 12).filter((sym) => (historyRetryAt.get(sym) ?? 0) <= Date.now());
   if (symbolsToFetch.length === 0) return;
   const results = await fetchHistoricalPrices(symbolsToFetch);
+  for (const sym of symbolsToFetch) {
+    if (!results.has(sym)) historyRetryAt.set(sym, Date.now() + HISTORY_RETRY_MS);
+  }
   if (results.size > 0) {
     store.saveSymbolPriceHistory(results, "live");
   }
@@ -152643,7 +152709,7 @@ server.registerTool(
     description: "Parses a CSV, OFX, QFX, QBO, or text-based PDF statement without saving anything and reports what an import would add.",
     inputSchema: {
       accountId: external_exports.string().min(1),
-      statementText: external_exports.string().min(10),
+      statementText: external_exports.string().min(10).max(MAX_STATEMENT_CHARS),
       invertCreditCardSigns: external_exports.boolean().optional()
     },
     _meta: APP_ONLY_META4
@@ -152691,7 +152757,7 @@ server.registerTool(
     description: "Optional fallback: parses a bank CSV, OFX, QFX, QBO, or text-based PDF statement into a live/manual account with auto-categorization and duplicate deduplication.",
     inputSchema: {
       accountId: external_exports.string().min(1),
-      statementText: external_exports.string().min(10),
+      statementText: external_exports.string().min(10).max(MAX_STATEMENT_CHARS),
       invertCreditCardSigns: external_exports.boolean().optional(),
       updateBalanceFromStatement: external_exports.boolean().optional(),
       periodDays: OPTIONAL_PERIOD_DAYS2

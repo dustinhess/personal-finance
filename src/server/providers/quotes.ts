@@ -32,6 +32,10 @@ export interface SymbolHistoryResult {
   points: HistoricalPricePoint[];
 }
 
+// A household holds far fewer tickers. The limits keep a hostile feed from tying up syncs for hours.
+const MAX_SYMBOLS = 300;
+const LOOKUP_DEADLINE_MS = 60_000;
+
 const NON_QUOTED_TICKERS = new Set(['CASH', 'USD', 'MMF']);
 
 function round2(n: number): number {
@@ -168,7 +172,7 @@ async function fetchSingleQuote(symbol: string, timeoutMs: number): Promise<Live
  */
 export async function fetchLiveQuotes(
   symbols: Iterable<string>,
-  options?: { timeoutMs?: number; concurrency?: number },
+  options?: { timeoutMs?: number; concurrency?: number; deadlineMs?: number },
 ): Promise<Map<string, LiveQuote>> {
   const unique = new Set<string>();
   for (const raw of symbols) {
@@ -179,12 +183,13 @@ export async function fetchLiveQuotes(
   const out = new Map<string, LiveQuote>();
   if (unique.size === 0) return out;
 
-  const queue = [...unique];
+  const queue = [...unique].slice(0, MAX_SYMBOLS);
+  const deadline = Date.now() + (options?.deadlineMs ?? LOOKUP_DEADLINE_MS);
   const timeoutMs = options?.timeoutMs ?? 6_000;
   const concurrency = Math.max(1, Math.min(options?.concurrency ?? 5, queue.length));
 
   const worker = async () => {
-    while (queue.length > 0) {
+    while (queue.length > 0 && Date.now() < deadline) {
       const sym = queue.shift();
       if (!sym) break;
       const quote = await fetchSingleQuote(sym, timeoutMs);
@@ -271,7 +276,7 @@ async function fetchSingleSymbolHistory(
  */
 export async function fetchHistoricalPrices(
   symbols: Iterable<string>,
-  options?: { timeoutMs?: number; concurrency?: number },
+  options?: { timeoutMs?: number; concurrency?: number; deadlineMs?: number },
 ): Promise<Map<string, SymbolHistoryResult>> {
   const unique = new Set<string>();
   for (const raw of symbols) {
@@ -282,12 +287,13 @@ export async function fetchHistoricalPrices(
   const out = new Map<string, SymbolHistoryResult>();
   if (unique.size === 0) return out;
 
-  const queue = [...unique];
+  const queue = [...unique].slice(0, MAX_SYMBOLS);
+  const deadline = Date.now() + (options?.deadlineMs ?? LOOKUP_DEADLINE_MS);
   const timeoutMs = options?.timeoutMs ?? 10_000;
   const concurrency = Math.max(1, Math.min(options?.concurrency ?? 5, queue.length));
 
   const worker = async () => {
-    while (queue.length > 0) {
+    while (queue.length > 0 && Date.now() < deadline) {
       const sym = queue.shift();
       if (!sym) break;
       const history = await fetchSingleSymbolHistory(sym, timeoutMs);

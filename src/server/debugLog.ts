@@ -311,7 +311,7 @@ export class DebugLog {
     const lines: string[] = [];
     for (const p of [`${this.filePath}.1`, this.filePath]) {
       try {
-        if (fs.existsSync(p)) lines.push(...fs.readFileSync(p, 'utf8').split('\n'));
+        if (fs.existsSync(p)) for (const line of fs.readFileSync(p, 'utf8').split('\n')) lines.push(line);
       } catch {
         // ignore
       }
