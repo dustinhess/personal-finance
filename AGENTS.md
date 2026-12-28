@@ -11,8 +11,6 @@
 
 Docs-only changes need only a commit and push.
 
-If a sandbox blocks a command, retry only that command with `BypassSandbox: true`.
-
 ## End-to-end UI tests
 
 `npm test` and CI both run these. To rerun only them against an existing build:
