@@ -1033,7 +1033,7 @@ export const AppView: React.FC = () => {
         }
 
         // Automatically refresh live SimpleFIN connections on startup only if
-        // the last successful sync is older than the cooldown window.
+        // auto-sync is on and the last successful sync is older than the cooldown window.
         const lastSyncMs = initialPayload?.simplefin.lastSyncedAt
           ? Date.parse(initialPayload.simplefin.lastSyncedAt)
           : NaN;
@@ -1043,6 +1043,7 @@ export const AppView: React.FC = () => {
         if (
           initialPayload?.mode === 'live' &&
           initialPayload.simplefin.connected &&
+          initialPayload.simplefin.autoSyncFrequency !== 'off' &&
           needsStartupSync
         ) {
           const syncPeriodDays = periodDaysRef.current;
