@@ -64,3 +64,28 @@ test('the investment savings summary id list is dropped whole when the cap needs
   assert.ok(size(payload) <= DASHBOARD_PAYLOAD_LIMIT);
   assert.equal(payload.investmentSavings.allTransactionIds.length, 0);
 });
+
+test('the dashboard ranks lists by UTF-8 bytes and reserves space for the MCP wrapper', async t => {
+  const payload = await demoPayload(t);
+  payload.holdings = Array.from({ length: 200 }, () => ({ name: '界'.repeat(1000) }));
+  payload.recurringBills = Array.from({ length: 320 }, () => ({ name: 'A'.repeat(1000) }));
+  capDashboardPayloadSize(payload);
+  assert.ok(size(payload) + 128 <= 900_000);
+  assert.equal(payload.holdings.length, 100);
+  assert.equal(payload.recurringBills.length, 320);
+});
+
+test('a single oversized entry cannot escape the dashboard cap', async t => {
+  const payload = await demoPayload(t);
+  payload.holdings = [{ name: '界'.repeat(360_000) }];
+  const accounts = payload.accounts.length;
+  capDashboardPayloadSize(payload);
+  assert.ok(size(payload) <= DASHBOARD_PAYLOAD_LIMIT);
+  assert.equal(payload.accounts.length, accounts);
+  assert.deepEqual(payload.holdings, []);
+});
+
+test('a dashboard too large even without lists fails with a bounded error', async t => {
+  const payload = await demoPayload(t);
+  assert.throws(() => capDashboardPayloadSize(payload, 1), /dashboard.*too large/i);
+});

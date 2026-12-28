@@ -142178,7 +142178,8 @@ function orderTransactionRanges(q2) {
   return out;
 }
 var DASHBOARD_BILL_ID_CAP = 24;
-var DASHBOARD_PAYLOAD_LIMIT = 900 * 1024;
+var MAX_TRAJECTORY_RESULT_BYTES = 9e5;
+var DASHBOARD_PAYLOAD_LIMIT = MAX_TRAJECTORY_RESULT_BYTES - 128;
 function capDashboardPayloadSize(payload, limit = DASHBOARD_PAYLOAD_LIMIT) {
   const sizeOf = () => Buffer.byteLength(JSON.stringify(payload));
   if (sizeOf() <= limit) return payload;
@@ -142205,18 +142206,25 @@ function capDashboardPayloadSize(payload, limit = DASHBOARD_PAYLOAD_LIMIT) {
     };
     if (sizeOf() <= limit) return payload;
   }
+  const owners = [payload];
+  for (const owner of owners) {
+    for (const value of Object.values(owner)) {
+      if (value && typeof value === "object" && !Array.isArray(value)) owners.push(value);
+    }
+  }
   while (sizeOf() > limit) {
-    let heaviest = null;
-    for (const owner of [payload, ...Object.values(payload)]) {
-      if (!owner || typeof owner !== "object" || Array.isArray(owner)) continue;
-      for (const [key, list] of Object.entries(owner)) {
-        if (!Array.isArray(list) || list.length < 2) continue;
-        const size = JSON.stringify(list).length;
-        if (!heaviest || size > heaviest.size) heaviest = { owner, key, list, size };
+    let heaviest;
+    for (const owner2 of owners) {
+      for (const [key2, list2] of Object.entries(owner2)) {
+        if (!Array.isArray(list2) || !list2.length) continue;
+        const size = Buffer.byteLength(JSON.stringify(list2));
+        if (!heaviest || size > heaviest.size) heaviest = { owner: owner2, key: key2, list: list2, size };
       }
     }
-    if (!heaviest) break;
-    heaviest.owner[heaviest.key] = heaviest.list.slice(0, Math.ceil(heaviest.list.length / 2));
+    if (!heaviest) throw new Error("The dashboard is too large to return safely.");
+    const { owner, key, list } = heaviest;
+    const keep = Math.floor(list.length / 2);
+    owner[key] = key === "netWorthHistory" && keep >= 2 ? Array.from({ length: keep }, (_, i) => list[Math.round(i * (list.length - 1) / (keep - 1))]) : list.slice(0, keep);
   }
   return payload;
 }
@@ -147910,10 +147918,10 @@ var FinanceStore = class {
       };
     }
   }
-  getDashboardPayload(options) {
+  getDashboardPayload(options, limit = DASHBOARD_PAYLOAD_LIMIT) {
     this.dashboardMemo = /* @__PURE__ */ new Map();
     try {
-      return capDashboardPayloadSize(this.buildDashboardPayload(options));
+      return capDashboardPayloadSize(this.buildDashboardPayload(options), limit);
     } finally {
       this.dashboardMemo = null;
     }
@@ -151117,7 +151125,6 @@ ${formatEntriesAsText(chronological)}
 // src/server/index.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path6.dirname(__filename);
-var MAX_TRAJECTORY_RESULT_BYTES = 9e5;
 var MAX_TRAJECTORY_TEXT_CHARS = 12e4;
 function resolveDataDir() {
   for (let i = 2; i < process.argv.length; i++) {
@@ -151165,32 +151172,6 @@ function truncateTrajectoryText(text) {
   if (text.length <= MAX_TRAJECTORY_TEXT_CHARS) return text;
   return `${text.slice(0, MAX_TRAJECTORY_TEXT_CHARS)}
 \u2026 (truncated to stay within trajectory size limit)`;
-}
-function downsampleNetWorthHistory(points, maxPoints) {
-  if (points.length <= maxPoints || maxPoints < 2) return points;
-  const out = [];
-  const step = (points.length - 1) / (maxPoints - 1);
-  for (let i = 0; i < maxPoints; i++) {
-    out.push(points[Math.round(i * step)]);
-  }
-  return out;
-}
-function capDashboardPayload(payload, extraBytes = 0) {
-  const fits = (candidate) => Buffer.byteLength(JSON.stringify(candidate), "utf8") + extraBytes <= MAX_TRAJECTORY_RESULT_BYTES;
-  if (fits(payload)) return payload;
-  for (const txnCap of [150, 50, 20, 0]) {
-    const trimmed = {
-      ...payload,
-      recentTransactions: payload.recentTransactions.slice(0, txnCap),
-      netWorthHistory: downsampleNetWorthHistory(payload.netWorthHistory, 365)
-    };
-    if (fits(trimmed)) return trimmed;
-  }
-  return {
-    ...payload,
-    recentTransactions: [],
-    netWorthHistory: downsampleNetWorthHistory(payload.netWorthHistory, 120)
-  };
 }
 function buildCappedReadResult(text, structuredContent) {
   const currencyWarning = store.getCurrencyWarning(
@@ -151695,7 +151676,7 @@ server.registerTool(
     });
     return {
       content: [{ type: "text", text: "ok" }],
-      structuredContent: capDashboardPayload(payload, 64)
+      structuredContent: payload
     };
   }
 );
@@ -151852,6 +151833,12 @@ server.registerTool(
     };
   }
 );
+function syncResponse(results, periodDays = 30) {
+  const content = [{ type: "text", text: `Synced ${results.length} SimpleFIN connection(s).` }];
+  const overhead = Buffer.byteLength(JSON.stringify({ content, structuredContent: { results, dashboard: null } }));
+  const dashboard = store.getDashboardPayload({ periodDays }, MAX_TRAJECTORY_RESULT_BYTES - overhead);
+  return { content, structuredContent: { results, dashboard } };
+}
 server.registerTool(
   "app_sync_simplefin",
   {
@@ -151872,15 +151859,7 @@ server.registerTool(
       if (activeSyncKind === requestedKind && requestedKind !== "account") {
         const syncedResults2 = await activeSyncPromise;
         const decryptFailures2 = getDecryptFailureResults();
-        const results2 = [...syncedResults2, ...decryptFailures2];
-        const dashboard2 = store.getDashboardPayload({ periodDays: periodDays ?? 30 });
-        return {
-          content: [{ type: "text", text: `Synced ${results2.length} SimpleFIN connection(s).` }],
-          structuredContent: {
-            results: results2,
-            dashboard: capDashboardPayload(dashboard2, Buffer.byteLength(JSON.stringify(results2), "utf8") + 128)
-          }
-        };
+        return syncResponse([...syncedResults2, ...decryptFailures2], periodDays);
       }
       await activeSyncPromise.catch(() => void 0);
     }
@@ -151889,7 +151868,7 @@ server.registerTool(
       const targetItemId = store.getAccountItemId(accountId);
       conns = targetItemId ? conns.filter((c) => c.itemId === targetItemId) : [];
       if (conns.length === 0) {
-        const dashboard2 = store.getDashboardPayload({ periodDays: periodDays ?? 30 });
+        const dashboard = store.getDashboardPayload({ periodDays: periodDays ?? 30 });
         return {
           content: [
             { type: "text", text: "Account is not linked to an active SimpleFIN connection." }
@@ -151905,7 +151884,7 @@ server.registerTool(
                 warnings: []
               }
             ],
-            dashboard: dashboard2
+            dashboard
           }
         };
       }
@@ -151920,12 +151899,7 @@ server.registerTool(
       },
       requestedKind
     );
-    const results = [...syncedResults, ...decryptFailures];
-    const dashboard = store.getDashboardPayload({ periodDays: periodDays ?? 30 });
-    return {
-      content: [{ type: "text", text: `Synced ${results.length} SimpleFIN connection(s).` }],
-      structuredContent: { results, dashboard }
-    };
+    return syncResponse([...syncedResults, ...decryptFailures], periodDays);
   }
 );
 server.registerTool(

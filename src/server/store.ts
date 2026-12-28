@@ -422,7 +422,9 @@ export function orderTransactionRanges<T extends Pick<TransactionQuery, 'startDa
 }
 
 const DASHBOARD_BILL_ID_CAP = 24;
-export const DASHBOARD_PAYLOAD_LIMIT = 900 * 1024;
+export const MAX_TRAJECTORY_RESULT_BYTES = 900_000;
+// Reserve room for the MCP content and structuredContent wrapper.
+export const DASHBOARD_PAYLOAD_LIMIT = MAX_TRAJECTORY_RESULT_BYTES - 128;
 
 /**
  * Keep a dashboard payload under the 1 MiB host limit however much history there is, trimming in place.
@@ -454,20 +456,30 @@ export function capDashboardPayloadSize(payload: DashboardPayload, limit = DASHB
     };
     if (sizeOf() <= limit) return payload;
   }
-  // Bank data can make any list too large, such as thousands of crafted bills. Halve the heaviest
-  // list, here or one level down, until the payload fits.
+  // Rank whole lists by their serialized UTF-8 size, including lists inside summary objects.
+  // A single entry can itself contain a very large list of transaction ids.
+  const owners: Record<string, unknown>[] = [payload as unknown as Record<string, unknown>];
+  for (const owner of owners) {
+    for (const value of Object.values(owner)) {
+      if (value && typeof value === 'object' && !Array.isArray(value)) owners.push(value as Record<string, unknown>);
+    }
+  }
   while (sizeOf() > limit) {
-    let heaviest: { owner: Record<string, unknown>; key: string; list: unknown[]; size: number } | null = null;
-    for (const owner of [payload, ...Object.values(payload)] as unknown[]) {
-      if (!owner || typeof owner !== 'object' || Array.isArray(owner)) continue;
+    let heaviest: { owner: Record<string, unknown>; key: string; list: unknown[]; size: number } | undefined;
+    for (const owner of owners) {
       for (const [key, list] of Object.entries(owner)) {
-        if (!Array.isArray(list) || list.length < 2) continue;
-        const size = JSON.stringify(list).length;
-        if (!heaviest || size > heaviest.size) heaviest = { owner: owner as Record<string, unknown>, key, list, size };
+        if (!Array.isArray(list) || !list.length) continue;
+        const size = Buffer.byteLength(JSON.stringify(list));
+        if (!heaviest || size > heaviest.size) heaviest = { owner, key, list, size };
       }
     }
-    if (!heaviest) break;
-    heaviest.owner[heaviest.key] = heaviest.list.slice(0, Math.ceil(heaviest.list.length / 2));
+    if (!heaviest) throw new Error('The dashboard is too large to return safely.');
+    const { owner, key, list } = heaviest;
+    const keep = Math.floor(list.length / 2);
+    // Keep both ends of the chart when downsampling long histories.
+    owner[key] = key === 'netWorthHistory' && keep >= 2
+      ? Array.from({ length: keep }, (_, i) => list[Math.round(i * (list.length - 1) / (keep - 1))])
+      : list.slice(0, keep);
   }
   return payload;
 }
@@ -8302,10 +8314,10 @@ export class FinanceStore {
     safeToPayWindowDays?: number | null;
     tab?: DashboardTab;
     accountId?: string | null;
-  }): DashboardPayload {
+  }, limit = DASHBOARD_PAYLOAD_LIMIT): DashboardPayload {
     this.dashboardMemo = new Map();
     try {
-      return capDashboardPayloadSize(this.buildDashboardPayload(options));
+      return capDashboardPayloadSize(this.buildDashboardPayload(options), limit);
     } finally {
       this.dashboardMemo = null;
     }

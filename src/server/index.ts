@@ -26,14 +26,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { boundedTransactionPage } from './transactionPage.js';
-import { FinanceStore, orderTransactionRanges } from './store.js';
+import { FinanceStore, MAX_TRAJECTORY_RESULT_BYTES, orderTransactionRanges } from './store.js';
 import type {
   AutoSyncFrequency,
-  DashboardPayload,
   DataMode,
   InvestmentHistorySource,
   InvestmentPeriod,
-  NetWorthHistoryPoint,
 } from './types.js';
 import {
   backfillSimpleFinConnection,
@@ -64,7 +62,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Keep trajectory-stored model CallToolResults safely under Antigravity's 1 MiB cap.
-const MAX_TRAJECTORY_RESULT_BYTES = 900_000;
 const MAX_TRAJECTORY_TEXT_CHARS = 120_000;
 
 function resolveDataDir(): string {
@@ -116,44 +113,6 @@ function safeToPayCautions(summary: ReturnType<FinanceStore['getSafeToPaySummary
 function truncateTrajectoryText(text: string): string {
   if (text.length <= MAX_TRAJECTORY_TEXT_CHARS) return text;
   return `${text.slice(0, MAX_TRAJECTORY_TEXT_CHARS)}\n… (truncated to stay within trajectory size limit)`;
-}
-
-function downsampleNetWorthHistory(
-  points: NetWorthHistoryPoint[],
-  maxPoints: number,
-): NetWorthHistoryPoint[] {
-  if (points.length <= maxPoints || maxPoints < 2) return points;
-  const out: NetWorthHistoryPoint[] = [];
-  const step = (points.length - 1) / (maxPoints - 1);
-  for (let i = 0; i < maxPoints; i++) {
-    out.push(points[Math.round(i * step)]);
-  }
-  return out;
-}
-
-/**
- * Trims bulk dashboard arrays progressively when a serialized payload exceeds
- * `MAX_TRAJECTORY_RESULT_BYTES` so app-only dashboard responses stay under the
- * 1 MiB MCP transport limit.
- */
-function capDashboardPayload(payload: DashboardPayload, extraBytes = 0): DashboardPayload {
-  const fits = (candidate: DashboardPayload) =>
-    Buffer.byteLength(JSON.stringify(candidate), 'utf8') + extraBytes <= MAX_TRAJECTORY_RESULT_BYTES;
-  if (fits(payload)) return payload;
-
-  for (const txnCap of [150, 50, 20, 0]) {
-    const trimmed: DashboardPayload = {
-      ...payload,
-      recentTransactions: payload.recentTransactions.slice(0, txnCap),
-      netWorthHistory: downsampleNetWorthHistory(payload.netWorthHistory, 365),
-    };
-    if (fits(trimmed)) return trimmed;
-  }
-  return {
-    ...payload,
-    recentTransactions: [],
-    netWorthHistory: downsampleNetWorthHistory(payload.netWorthHistory, 120),
-  };
 }
 
 /**
@@ -837,7 +796,7 @@ server.registerTool(
     });
     return {
       content: [{ type: 'text', text: 'ok' }],
-      structuredContent: capDashboardPayload(payload, 64) as unknown as Record<string, unknown>,
+      structuredContent: payload as unknown as Record<string, unknown>,
     };
   },
 );
@@ -1013,6 +972,13 @@ server.registerTool(
   },
 );
 
+function syncResponse(results: SyncResultItem[], periodDays = 30) {
+  const content = [{ type: 'text' as const, text: `Synced ${results.length} SimpleFIN connection(s).` }];
+  const overhead = Buffer.byteLength(JSON.stringify({ content, structuredContent: { results, dashboard: null } }));
+  const dashboard = store.getDashboardPayload({ periodDays }, MAX_TRAJECTORY_RESULT_BYTES - overhead);
+  return { content, structuredContent: { results, dashboard } };
+}
+
 server.registerTool(
   'app_sync_simplefin',
   {
@@ -1041,15 +1007,7 @@ server.registerTool(
       if (activeSyncKind === requestedKind && requestedKind !== 'account') {
         const syncedResults = await activeSyncPromise;
         const decryptFailures = getDecryptFailureResults();
-        const results = [...syncedResults, ...decryptFailures];
-        const dashboard = store.getDashboardPayload({ periodDays: periodDays ?? 30 });
-        return {
-          content: [{ type: 'text', text: `Synced ${results.length} SimpleFIN connection(s).` }],
-          structuredContent: {
-            results,
-            dashboard: capDashboardPayload(dashboard, Buffer.byteLength(JSON.stringify(results), 'utf8') + 128),
-          } as unknown as Record<string, unknown>,
-        };
+        return syncResponse([...syncedResults, ...decryptFailures], periodDays);
       }
       await activeSyncPromise.catch(() => undefined);
     }
@@ -1090,13 +1048,7 @@ server.registerTool(
       },
       requestedKind,
     );
-    const results = [...syncedResults, ...decryptFailures];
-
-    const dashboard = store.getDashboardPayload({ periodDays: periodDays ?? 30 });
-    return {
-      content: [{ type: 'text', text: `Synced ${results.length} SimpleFIN connection(s).` }],
-      structuredContent: { results, dashboard } as unknown as Record<string, unknown>,
-    };
+    return syncResponse([...syncedResults, ...decryptFailures], periodDays);
   },
 );
 
