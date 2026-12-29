@@ -124,17 +124,17 @@ function usageText() {
 // Version File Updates
 // ---------------------------------------------------------------------------
 
-const VERSION_FILES = ['package.json', 'plugin.json', 'src/version.ts', 'package-lock.json'];
+const VERSION_FILES = ['package.json', 'src/version.ts', 'package-lock.json'];
 const BUILD_FILES = ['dist/app.html', 'dist/server.mjs'];
 
 /**
- * Writes `version` into `package.json`, `plugin.json`, `src/version.ts`, and
+ * Writes `version` into `package.json`, `src/version.ts`, and
  * `package-lock.json` (if present). Returns updated relative file paths.
  */
 export function updateVersionFiles(rootDir, version) {
   const updated = [];
 
-  for (const rel of ['package.json', 'plugin.json']) {
+  for (const rel of ['package.json']) {
     const filePath = path.join(rootDir, rel);
     const json = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     json.version = version;
@@ -220,7 +220,7 @@ export function runRelease(argv = process.argv.slice(2), { rootDir = process.cwd
     console.log('Commands that would run:');
     console.log(`  - ${opts.skipTests ? 'npm run build' : 'npm test'}`);
     if (opts.skipTests) console.log('  - node --test tests/mcp-startup.test.mjs');
-    console.log('  - git add -- package.json plugin.json src/version.ts [package-lock.json] dist/app.html dist/server.mjs');
+    console.log('  - git add -- package.json src/version.ts [package-lock.json] dist/app.html dist/server.mjs');
     console.log(`  - git commit -m "Release ${nextVersion}"`);
     console.log(`  - git tag -a ${nextVersion} -m "Release ${nextVersion}"`);
     if (!opts.noPush) {

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Personal Finance Plugin — Full Backup Script
+# Personal Finance — Full Backup Script
 #
 # Creates a private (0600) .tar.gz archive containing:
 #   1. A consistent WAL-safe snapshot of finance.db (accounts, transactions,
 #      holdings, budgets, rules, alert states, and encrypted SimpleFIN tokens)
 #   2. An OpenSSL-encrypted copy of the AES-256 master key (master.key.enc)
-#      from ${DATA_DIR}/.master.key or macOS Keychain
+#      from ${DATA_DIR}/.master.key
 #   3. manifest.json with backup metadata
 # =============================================================================
 set -euo pipefail
@@ -15,7 +15,7 @@ umask 077
 # -----------------------------------------------------------------------------
 # Defaults & CLI Argument Parsing
 # -----------------------------------------------------------------------------
-DEFAULT_DATA_DIR="${PF_DATA_DIR:-${PERSONAL_FINANCE_DATA_DIR:-$HOME/.gemini/antigravity/plugin_data/personal-finance}}"
+DEFAULT_DATA_DIR="${PF_DATA_DIR:-${PERSONAL_FINANCE_DATA_DIR:-./data}}"
 DATA_DIR="$DEFAULT_DATA_DIR"
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 OUT_PATH="$HOME/Backups/personal-finance/personal-finance-backup-${TIMESTAMP}.tar.gz"
@@ -31,7 +31,7 @@ usage() {
 Usage: $(basename "$0") [options]
 
 Options:
-  --data-dir <dir>         Plugin data directory containing finance.db
+  --data-dir <dir>         Data directory containing finance.db
                            (default: $DEFAULT_DATA_DIR)
   --out <path>             Output .tar.gz archive path
                            (default: ~/Backups/personal-finance/personal-finance-backup-YYYYMMDD-HHMMSS.tar.gz)

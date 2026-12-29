@@ -1,6 +1,6 @@
 # Personal Finance
 
-Self-host a personal finance dashboard for accounts, transactions, bills, budgets and investments. Run the web app in a container and install it on your phone, or use the local MCP App. Optional MCP access lets an assistant query your data and preview edits.
+Self-host a personal finance dashboard for accounts, transactions, bills, budgets and investments. Run the web app in a container and install it on your phone or desktop as a PWA. Optional remote MCP access lets an assistant query your data and preview edits.
 
 The app starts with synthetic demo data. You can import statements, add manual accounts or connect [SimpleFIN Bridge](https://beta-bridge.simplefin.org) for read-only bank access. The app cannot transfer money.
 
@@ -24,7 +24,7 @@ curl --fail --retry 5 --retry-connrefused http://127.0.0.1:3847/healthz
 
 Open [localhost](http://localhost:3847) on the same machine and create your passkey. For phone or network access, choose your permanent HTTPS hostname **before enrollment**, set `PF_ORIGIN` to that origin and proxy it to the loopback port. Passkeys are tied to the relying party domain. See [self-hosting settings](#self-hosting-container--ios-pwa) and [AI access](#using-with-ai-tools-standalone-skill--mcp).
 
-Reuse the named volume whenever you replace the container. It holds the SQLite database, passkeys, settings, logs and master key. A bind mount must be writable by the container user (UID 1000 inside the container). A healthy response confirms the HTTP process is serving requests. Check the dashboard separately for connection errors and balance freshness.
+Reuse the named volume whenever you replace the container. It holds the SQLite database, passkeys, settings, logs and master key. A bind mount must be writable by the container user (UID 1000 inside the container). To update later, pull the new image and recreate or restart the container. A healthy response confirms the HTTP process is serving requests. Check the dashboard separately for connection errors and balance freshness.
 
 ## Features
 
@@ -50,7 +50,7 @@ Reuse the named volume whenever you replace the container. It holds the SQLite d
 
 ### Customization, Sync & Fallbacks
 - **Draggable Navigation Tabs**: Drag and drop the top navigation tabs to reorder your layout; order is persisted locally in SQLite.
-- **SimpleFIN Management & Auto-Sync**: Access connections, account visibility, and direct SimpleFIN Bridge account links from the top-right **Manage SimpleFIN** / **Connect SimpleFIN** button, with configurable sync windows and daily or weekly automatic syncing.
+- **SimpleFIN Management & Auto-Sync**: Access connections, account visibility, and direct SimpleFIN Bridge account links from the top-right **Manage Accounts** / **Connect SimpleFIN** button, with configurable sync windows and daily or weekly automatic syncing.
 - **Optional Manual & Statement Import Fallback**: Track off-platform assets or import `.csv` / `.ofx` / `.qfx` / `.qbo` / text-based `.pdf` statements (including summary-only retirement statements, which update the balance and list the funds invested in) anytime. Every import shows a preview (new vs. already-present rows, statement balance) before anything is saved. PDFs are read locally; scanned or image-only PDFs are rejected.
 - **Instant Demo Mode**: Sample bank accounts, brokerage holdings, historical snapshots, and 90 days of transactions isolated from your live data.
 
@@ -62,9 +62,9 @@ Reuse the named volume whenever you replace the container. It holds the SQLite d
 
 ## Security & Privacy
 
-- **Strictly Read-Only**: SimpleFIN Bridge and this plugin cannot transfer money or modify bank accounts.
-- **Storage** — The app encrypts the SimpleFIN Access URL with AES-256-GCM. In the container the key is in `/data/.master.key`. Local macOS installs can use Keychain. Financial records in SQLite are readable by anyone with file access. Protect the entire volume and backups.
-- **AI access** — Leave `PF_MCP_TOKEN` unset to disable the HTTP MCP endpoint. Treat a configured bearer token as access to your financial records. Remote clients can read data and preview changes. Use the web app as an owner for edits and syncing. A local stdio client can apply supported assistant edits after interactive approval.
+- **Strictly Read-Only**: SimpleFIN Bridge and this app cannot transfer money or modify bank accounts.
+- **Storage** — The app encrypts the SimpleFIN Access URL with AES-256-GCM using `/data/.master.key`. Financial records in SQLite are readable by anyone with file access. Protect the entire data volume and backups.
+- **AI access** — Leave `PF_MCP_TOKEN` unset to keep the HTTP MCP endpoint unconfigured. Even when set, `/mcp` stays **disabled by default** until an owner turns on **Remote MCP endpoint** under **Access**. Treat an enabled bearer token as access to your financial records. Remote clients can read data and preview changes; use the web app as an owner for edits and syncing.
 - **Privacy** — Share only synthetic examples in issues and pull requests. Keep statements, exports, backups, debug logs, enrollment links, screenshots of live data and credentials out of Git. Avoid logging URL query strings at the reverse proxy because invitation URLs contain one-time tokens.
 
 ## Financial accuracy checks
@@ -106,29 +106,30 @@ Optional flags: `--no-push` (local commit and tag only), `--no-github` (push com
 
 ## Backup & Restore
 
-Run the scripts from a checkout on a host with access to the data directory. Both honor `--data-dir`, then `PF_DATA_DIR`, then `PERSONAL_FINANCE_DATA_DIR`, then the local plugin default. For a container, point them at the **host path** of the mounted data directory. Stop the container before restoring, use `--keyfile`, and check the container user can read the restored files. A database restore also rolls back passkeys, invitations and session settings.
+Run the scripts from a checkout on a host with access to the data directory. Both honor `--data-dir`, then `PF_DATA_DIR`, then `PERSONAL_FINANCE_DATA_DIR`, then `./data`. For a container, point them at the **host path** of the mounted data directory, stop the container before restoring, use `--keyfile`, and verify the container user (UID 1000) can read the restored files. A database restore also rolls back passkeys, invitations and session settings.
 
 Store backups in a private location. The `.tar.gz` archive is unencrypted, so anyone with access to it can read the financial records in `finance.db` without the backup passphrase. The passphrase protects only the exported master key, which is used to decrypt SimpleFIN credentials.
 
-Run the following command to back up `finance.db` and include an encrypted copy of the master key from macOS Keychain or `.master.key` when available.
+Run the following command to back up `finance.db` and include an encrypted copy of `.master.key` when present:
 
 ```bash
-./backup.sh
+./backup.sh --data-dir /path/to/finance-data
 ```
 
 To restore from an archive (creates a `.pre-restore-*.bak` safety copy of any existing `finance.db` first):
 
 ```bash
-./restore.sh ~/Backups/personal-finance/personal-finance-backup-YYYYMMDD-HHMMSS.tar.gz
+./restore.sh ~/Backups/personal-finance/personal-finance-backup-YYYYMMDD-HHMMSS.tar.gz \
+  --data-dir /path/to/finance-data --keyfile
 ```
 
 Run `./backup.sh --help` or `./restore.sh --help` for `--data-dir`, `--out`, `--keyfile`, and `--passphrase-file` options.
 
-## Self-Hosting (Container & iOS PWA)
+## Self-Hosting (Container & Mobile PWA)
 
 > **Network scope:** Self-hosted HTTP/PWA mode is **intended to run on an internal trusted LAN or private VPN (such as Tailscale)** behind HTTPS—do not expose it directly to the public internet.
 
-You can run Personal Finance in a container (see [Containerfile](Containerfile)) to use the dashboard as an iOS/desktop Home Screen PWA while sharing the same SQLite database over HTTPS.
+You can run Personal Finance in a container (see [Containerfile](Containerfile)) to use the dashboard as an iOS, Android, or desktop Home Screen PWA.
 
 - **Image builds:** Tag releases pushed to GitHub build and publish `ghcr.io/<owner>/<repo>:latest` and `:<version>` via `.github/workflows/container.yml`.
 - **Environment variables:**
@@ -140,14 +141,14 @@ You can run Personal Finance in a container (see [Containerfile](Containerfile))
   - `PF_SESSION_DAYS` (default `90`): rolling session cookie lifetime.
   - `PF_SESSION_SECRET`: optional HMAC-SHA256 signing secret (otherwise persisted in SQLite `settings`).
   - `PF_MCP_TOKEN`: bearer token enabling stateless Streamable HTTP MCP at `/mcp`.
-- **Passkeys & sharing (Bitwarden-compatible):** On first start with zero passkeys, open `PF_ORIGIN` on your trusted LAN to go straight to the passkey setup screen and enroll the `owner` passkey (Bitwarden, iCloud Keychain, or a security key). Public registration locks automatically immediately afterward (atomically, so only the first enrollment succeeds). From **Passkeys** in the header, owners can generate **one-time-use enrollment URLs** (`/?enroll=<token>`, hashed in SQLite and expiring after 1 hour, 24 hours, or 7 days) assigned either **Owner (full access)** or **Read-only** rights. Read-only passkeys can view accounts, transactions, investments, budgets, and reports, while all mutating API tools and passkey management are blocked server-side. Deleting a passkey immediately invalidates its active sessions (the last remaining owner passkey cannot be deleted). Run `node dist/server.mjs --reset-passkeys --data-dir=/data` inside the container to revoke all passkeys, sessions and outstanding invites. Restrict access first, then enroll a new owner immediately.
+- **Passkeys & sharing (Bitwarden-compatible):** On first start with zero passkeys, open `PF_ORIGIN` on your trusted LAN to go straight to the passkey setup screen and enroll the `owner` passkey (Bitwarden, platform passkeys, or a security key). Public registration locks automatically immediately afterward (atomically, so only the first enrollment succeeds). From **Access** in the header, owners can generate **one-time-use enrollment URLs** (`/?enroll=<token>`, hashed in SQLite and expiring after 1 hour, 24 hours, or 7 days) assigned either **Owner (full access)** or **Read-only** rights. Read-only passkeys can view accounts, transactions, investments, budgets, and reports, while all mutating API tools and passkey management are blocked server-side. Deleting a passkey immediately invalidates its active sessions (the last remaining owner passkey cannot be deleted). Run `node dist/server.mjs --reset-passkeys --data-dir=/data` inside the container to revoke all passkeys, sessions and outstanding invites. Restrict access first, then enroll a new owner immediately.
 - **Remote AI access:** Remote `/mcp` access is disabled by default even when `PF_MCP_TOKEN` is set; an owner can toggle it on or off under **Access → MCP access**. See [Using with AI Tools (Standalone Skill & MCP)](#using-with-ai-tools-standalone-skill--mcp) below to connect any AI assistant.
 
 The server checks for due syncs at startup and hourly. For a one-off check, `node dist/server.mjs --sync-if-due` exits nonzero if a due sync fails or credentials are unreadable while sync is enabled. HTTP and maintenance modes take precedence over remote client settings.
 
 ## Using with AI Tools (Standalone Skill & MCP)
 
-Once your container is running with `PF_MCP_TOKEN`, any AI tool can query your Personal Finance data over HTTPS—either through the bundled standalone skill CLI (no MCP configuration required) or by connecting directly to `/mcp`.
+Once your container is running with `PF_MCP_TOKEN` and **Remote MCP endpoint** enabled under **Access**, any AI tool can query your Personal Finance data over HTTPS—either through the bundled standalone skill CLI (no MCP configuration required) or by connecting directly to `/mcp`.
 
 ### 1. Save your credentials (optional if using env vars)
 
@@ -208,7 +209,6 @@ For AI clients with native MCP support:
   ```bash
   node /path/to/personal-finance/dist/server.mjs --remote-url=https://finance.example.org
   ```
-  The plugin launcher (`bin/personal-finance-server`) also auto-proxies to `/mcp` whenever `~/.config/personal-finance/remote.json` exists (set `PF_LOCAL_ONLY=1` to bypass).
 
 ### Read-only Q&A vs. making changes
 

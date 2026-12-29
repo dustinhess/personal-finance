@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Personal Finance Plugin — Full Restore Script
+# Personal Finance — Full Restore Script
 #
 # Restores a backup archive created by backup.sh:
 #   1. Verifies archive contents and SQLite integrity_check
 #   2. Creates a pre-restore safety backup of any existing finance.db
 #   3. Replaces finance.db (cleaning stale -wal/-shm files)
-#   4. Decrypts master.key.enc and restores it to macOS Keychain (default)
-#      or ${DATA_DIR}/.master.key (--keyfile)
+#   4. Decrypts master.key.enc and restores it to ${DATA_DIR}/.master.key (--keyfile)
 # =============================================================================
 set -euo pipefail
 umask 077
@@ -15,7 +14,7 @@ umask 077
 # -----------------------------------------------------------------------------
 # Defaults & CLI Argument Parsing
 # -----------------------------------------------------------------------------
-DEFAULT_DATA_DIR="${PF_DATA_DIR:-${PERSONAL_FINANCE_DATA_DIR:-$HOME/.gemini/antigravity/plugin_data/personal-finance}}"
+DEFAULT_DATA_DIR="${PF_DATA_DIR:-${PERSONAL_FINANCE_DATA_DIR:-./data}}"
 DATA_DIR="$DEFAULT_DATA_DIR"
 ARCHIVE_PATH=""
 SKIP_KEY=0
@@ -32,14 +31,13 @@ usage() {
 Usage: $(basename "$0") <backup.tar.gz> [options]
 
 Options:
-  --data-dir <dir>         Target plugin data directory
+  --data-dir <dir>         Target data directory
                            (default: $DEFAULT_DATA_DIR)
-  --skip-key               Restore finance.db only; do not modify Keychain or .master.key
+  --skip-key               Restore finance.db only; do not modify .master.key
   --keyfile                Restore decrypted master key to \${DATA_DIR}/.master.key (0600)
-                           instead of macOS Keychain
   --passphrase-file <path> Read OpenSSL decryption passphrase from file (non-interactive)
   -y, --yes                Skip interactive confirmation prompt
-  --force                  Restore even if the personal-finance MCP server appears to be running
+  --force                  Restore even if the Personal Finance server appears to be running
   -h, --help               Show this help message
 EOF
 }
@@ -374,7 +372,7 @@ cat <<EOF
 
 Restore complete!
 Next steps:
-  1. Restart the 'personal-finance' MCP server (or container) to load the restored database.
+  1. Restart the Personal Finance container (or server) to load the restored database.
   2. On a brand-new machine, ensure the plugin repo is cloned and built:
      npm install && npm run build
 EOF

@@ -10,7 +10,6 @@
     "build": "npm run build:ui && npm run build:server",
     "typecheck": "tsc --noEmit",
     "test": "npm run typecheck && npm run build && node --test tests/*.test.mjs tests/*.browser.mjs tests/e2e/*.e2e.mjs",
-    "restart-mcp": "node bin/restart-mcp.mjs",
     "release": "node scripts/release.mjs"
   },
   "dependencies": {

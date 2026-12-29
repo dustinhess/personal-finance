@@ -9,6 +9,8 @@ Query a self-hosted Personal Finance server from any AI assistant or shell.
 
 ## Choose how to connect
 
+Make sure the server owner has enabled **Remote MCP endpoint** under **Access** in the web app (alongside `PF_MCP_TOKEN`) before connecting to `/mcp`.
+
 1. **Bundled CLI (default when no MCP server is attached):**
    Run `scripts/pf.mjs` inside this skill directory (requires Node.js 22+, zero external dependencies). It reads `~/.config/personal-finance/remote.json` (mode `0600` on POSIX) or `PF_REMOTE_URL` + `PF_MCP_TOKEN`.
    ```bash

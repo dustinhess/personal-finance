@@ -56,13 +56,12 @@ test('parseArgs parses flags and rejects invalid options', () => {
   assert.throws(() => parseArgs(['--unknown-flag']), /Unknown option/);
 });
 
-test('updateVersionFiles updates package.json, plugin.json, src/version.ts, and package-lock.json', (t) => {
+test('updateVersionFiles updates package.json, src/version.ts, and package-lock.json', (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-release-files-'));
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
 
   fs.mkdirSync(path.join(tmpDir, 'src'), { recursive: true });
   fs.writeFileSync(path.join(tmpDir, 'package.json'), '{\n  "name": "test",\n  "version": "1.1.0"\n}\n');
-  fs.writeFileSync(path.join(tmpDir, 'plugin.json'), '{\n  "name": "test",\n  "version": "1.1.0"\n}\n');
   fs.writeFileSync(path.join(tmpDir, 'src/version.ts'), "export const APP_VERSION = '1.1.0';\n");
   fs.writeFileSync(
     path.join(tmpDir, 'package-lock.json'),
@@ -70,10 +69,9 @@ test('updateVersionFiles updates package.json, plugin.json, src/version.ts, and 
   );
 
   const updated = updateVersionFiles(tmpDir, '2026.12.18.12');
-  assert.deepEqual(updated, ['package.json', 'plugin.json', 'src/version.ts', 'package-lock.json']);
+  assert.deepEqual(updated, ['package.json', 'src/version.ts', 'package-lock.json']);
 
   assert.equal(JSON.parse(fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8')).version, '2026.12.18.12');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(tmpDir, 'plugin.json'), 'utf8')).version, '2026.12.18.12');
   assert.equal(fs.readFileSync(path.join(tmpDir, 'src/version.ts'), 'utf8'), "export const APP_VERSION = '2026.12.18.12';\n");
   const lock = JSON.parse(fs.readFileSync(path.join(tmpDir, 'package-lock.json'), 'utf8'));
   assert.equal(lock.version, '2026.12.18.12');
@@ -86,7 +84,6 @@ test('release CLI --dry-run predicts next version without modifying repo', (t) =
 
   fs.mkdirSync(path.join(tmpDir, 'src'), { recursive: true });
   fs.writeFileSync(path.join(tmpDir, 'package.json'), '{\n  "name": "test",\n  "version": "1.1.0"\n}\n');
-  fs.writeFileSync(path.join(tmpDir, 'plugin.json'), '{\n  "name": "test",\n  "version": "1.1.0"\n}\n');
   fs.writeFileSync(path.join(tmpDir, 'src/version.ts'), "export const APP_VERSION = '1.1.0';\n");
 
   execFileSync('git', ['init'], { cwd: tmpDir, stdio: 'ignore' });
@@ -127,7 +124,6 @@ test('a failing test run restores the version files and leaves the tree clean', 
       scripts: { test: 'node -e "process.exit(1)"', build: 'node -e ""' },
     }) + '\n',
   );
-  fs.writeFileSync(path.join(tmpDir, 'plugin.json'), '{\n  "name": "test",\n  "version": "1.1.0"\n}\n');
   fs.writeFileSync(path.join(tmpDir, 'src/version.ts'), "export const APP_VERSION = '1.1.0';\n");
   fs.mkdirSync(path.join(tmpDir, 'tests'));
   fs.writeFileSync(path.join(tmpDir, 'tests/mcp-startup.test.mjs'), "throw new Error('MCP failed to start');\n");
@@ -169,5 +165,5 @@ test('a failing test run restores the version files and leaves the tree clean', 
     execFileSync('node', [scriptPath, '--no-push', '--date', '2026.12.18'], { cwd: tmpDir, stdio: 'ignore' }),
   );
   assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: tmpDir, encoding: 'utf8' }), '');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(tmpDir, 'plugin.json'), 'utf8')).version, '1.1.0');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8')).version, '1.1.0');
 });
