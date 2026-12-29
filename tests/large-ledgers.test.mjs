@@ -41,22 +41,27 @@ const SHAPES = {
     : ['checking', daysAgo(i % 5), `Store ${i}`, -10, 'Shopping'],
 };
 
+// Measure process CPU time rather than wall-clock time so parallel test workers
+// cannot cause false timeouts while keeping the 4000 ms compute budget intact.
+function measureCpuMs(fn) {
+  const start = process.cpuUsage();
+  fn();
+  const { user, system } = process.cpuUsage(start);
+  return (user + system) / 1000;
+}
+
 for (const [name, rowAt] of Object.entries(SHAPES)) {
   test(`the dashboard loads quickly with many ${name}`, async (t) => {
     const store = await ledger(t, rowAt);
-    const start = performance.now();
-    store.getDashboardPayload();
-    const ms = performance.now() - start;
-    assert.ok(ms < LIMIT_MS, `took ${Math.round(ms)} ms`);
+    const ms = measureCpuMs(() => store.getDashboardPayload());
+    assert.ok(ms < LIMIT_MS, `took ${Math.round(ms)} ms CPU`);
   });
 }
 
 test('dividend reinvestments pair quickly, and only within a day', async (t) => {
   const store = await ledger(t, (i) => ['broker', daysAgo(i % 2 ? 400 : (i >> 1) % 380), 'VTSAX', i % 2 ? -5 : 5, 'Other']);
-  const start = performance.now();
-  store.reconcileDividendReinvestments(0);
-  const ms = performance.now() - start;
-  assert.ok(ms < LIMIT_MS, `took ${Math.round(ms)} ms`);
+  const ms = measureCpuMs(() => store.reconcileDividendReinvestments(0));
+  assert.ok(ms < LIMIT_MS, `took ${Math.round(ms)} ms CPU`);
   assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM transactions WHERE drip_role IS NOT NULL').get().n, 0);
 });
 
@@ -64,11 +69,13 @@ test('one merchant with many charges and two price levels is analyzed quickly', 
   const store = await ledger(t, () => [], 0);
   const CHARGES = 60_000;
   const charge = (i, amount) => ({ transactionId: `t${i}`, date: daysAgo(700 - Math.floor(i / (CHARGES / 50)) * 14), amount });
-  const start = performance.now();
-  const step = store.analyzeCadenceForSeries(Array.from({ length: CHARGES }, (_, i) => charge(i, i < CHARGES / 2 ? -10 : -20)), false);
-  const clusters = store.clusterTransactionsByAmount(Array.from({ length: CHARGES }, (_, i) => charge(i, i % 2 ? -10 : -20)));
-  const ms = performance.now() - start;
-  assert.ok(ms < LIMIT_MS, `took ${Math.round(ms)} ms`);
+  let step;
+  let clusters;
+  const ms = measureCpuMs(() => {
+    step = store.analyzeCadenceForSeries(Array.from({ length: CHARGES }, (_, i) => charge(i, i < CHARGES / 2 ? -10 : -20)), false);
+    clusters = store.clusterTransactionsByAmount(Array.from({ length: CHARGES }, (_, i) => charge(i, i % 2 ? -10 : -20)));
+  });
+  assert.ok(ms < LIMIT_MS, `took ${Math.round(ms)} ms CPU`);
   assert.deepEqual([step.cadence, step.hadStepChange], ['biweekly', true]);
   assert.deepEqual(clusters.map((c) => c.length), [CHARGES / 2, CHARGES / 2]);
 });
