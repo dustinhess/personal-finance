@@ -201,6 +201,9 @@ export function registerAssistantTools(
         },
         { signal, timeout: APPROVAL_TIMEOUT_MS },
       );
+      if (signal.aborted) {
+        return 'The approval prompt timed out or was cancelled. Nothing changed. Ask the user before trying again.';
+      }
       if (action === 'accept') return null;
       return action === 'decline'
         ? 'The user declined this change. Nothing changed. Do not try it again unless the user asks.'

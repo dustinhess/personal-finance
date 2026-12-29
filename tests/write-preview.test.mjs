@@ -299,6 +299,8 @@ test('accepting after the app gave up on the call changes nothing', async t => {
   await assert.rejects(client.callTool(
     { name: 'categorize_transactions', arguments: { ...args, confirm: true, previewId } }, undefined, { signal: abort.signal },
   ));
+  // Flush stdio so the server processes notifications/cancelled before the late accept arrives.
+  await call('list_categories');
   accept();
   // The server answers in order, so the late answer has been handled once this returns.
   await call('categorize_transactions', args);
