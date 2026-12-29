@@ -54,6 +54,52 @@ podman rm --force personal-finance
 
 `/healthz` only confirms the server is responding. Check the dashboard for sync errors and balance freshness.
 
+### Health checks
+
+The image defines a health check that polls `/healthz` every 30 seconds using Node (the slim image has no `curl` or `wget`). Podman keeps it only for images built in Docker format, which the published image and the `--format docker` build above both are. To be sure it applies (or to tune it), pass the check explicitly:
+
+```bash
+podman run --detach --name personal-finance --restart unless-stopped \
+  --publish 127.0.0.1:3847:3847 \
+  --volume finance-data:/data \
+  --env TZ=America/Chicago \
+  --env PF_ORIGIN=http://localhost:3847 \
+  --health-cmd "node -e \"fetch('http://127.0.0.1:3847/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"" \
+  --health-interval 30s --health-timeout 5s --health-retries 3 --health-start-period 10s \
+  ghcr.io/dustinhess/personal-finance:latest
+```
+
+See the result with `podman ps` (the status column shows `healthy` or `unhealthy`), `podman healthcheck run personal-finance` (exit code 0 means healthy) or `podman inspect --format '{{.State.Health.Status}}' personal-finance`.
+
+To run it as a systemd service, save this as `~/.config/containers/systemd/personal-finance.container` (rootless) and run `systemctl --user daemon-reload && systemctl --user start personal-finance`:
+
+```ini
+[Unit]
+Description=Personal Finance
+
+[Container]
+ContainerName=personal-finance
+Image=ghcr.io/dustinhess/personal-finance:latest
+PublishPort=127.0.0.1:3847:3847
+Volume=finance-data:/data
+Environment=TZ=America/Chicago
+Environment=PF_ORIGIN=http://localhost:3847
+HealthCmd=node -e "fetch('http://127.0.0.1:3847/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HealthInterval=30s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=10s
+# Restart the container if it stays unhealthy.
+HealthOnFailure=restart
+AutoUpdate=registry
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=default.target
+```
+
 ## Using your own data
 
 ### Connect banks with SimpleFIN Bridge
