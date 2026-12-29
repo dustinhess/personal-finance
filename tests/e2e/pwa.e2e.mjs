@@ -201,7 +201,7 @@ for (const theme of ['light', 'dark']) {
     await roPage.getByRole('button', { name: 'Create passkey & sign in' }).click();
     const roFrame = roPage.frameLocator('#app-frame');
     await roFrame.getByText('View Only').waitFor();
-    assert.equal(await roFrame.getByRole('button', { name: /Manage Accounts|Connect SimpleFIN/ }).count(), 0);
+    assert.equal(await roFrame.getByRole('button', { name: /Manage Accounts|Add Accounts/ }).count(), 0);
     assert.equal(await roFrame.getByRole('button', { name: 'Sync' }).count(), 0);
     await roFrame.getByRole('button', { name: 'Account', exact: true }).click();
     await roPage.getByText(/view-only access/i).waitFor();

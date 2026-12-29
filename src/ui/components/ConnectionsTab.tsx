@@ -120,7 +120,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
   const [accountActionError, setAccountActionError] = useState<string | null>(null);
   // Optimistic visibility state so checkboxes respond immediately while the server persists.
   const [optimisticExcluded, setOptimisticExcluded] = useState<Record<string, boolean>>({});
-  const [showManualFallback, setShowManualFallback] = useState(false);
+  const [showManualFallback, setShowManualFallback] = useState(!data.simplefin.connected);
   const [dataSourceCollapsed, setDataSourceCollapsed] = useState(data.simplefin.connected);
   const [setupCollapsed, setSetupCollapsed] = useState(data.simplefin.connected);
   const [connectionsCollapsed, setConnectionsCollapsed] = useState(data.simplefin.connected);
@@ -693,7 +693,12 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       setManMask('');
       setManBalance('');
       setManLimit('');
-      onNotify('info', `Added manual account "${manName.trim()}".`);
+      onNotify(
+        'info',
+        data.mode === 'demo'
+          ? `Added "${manName.trim()}". You are now viewing your own data. The demo is kept separately under Active Data Source.`
+          : `Added manual account "${manName.trim()}".`,
+      );
     } catch (err) {
       onNotify('error', (err as Error).message || 'Failed to add manual account');
     } finally {
@@ -779,6 +784,293 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
     }
   };
 
+  // Listed last once SimpleFIN is connected, and near the top until then.
+  const manualCard = (
+    <div className="pf-card">
+      <div className="pf-card-header" style={{ marginBottom: showManualFallback ? 12 : 0 }}>
+        <h3 className="pf-card-title">
+          <button
+            type="button"
+            className="pf-card-title pf-card-toggle"
+            style={{
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              color: 'inherit',
+              font: 'inherit',
+            }}
+            aria-expanded={showManualFallback}
+            aria-controls="pf-manual-fallback-body"
+            onClick={() => setShowManualFallback((v) => !v)}
+          >
+            {showManualFallback ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+            <FileSpreadsheet size={15} /> Manual Accounts &amp; Statement Import (CSV / OFX / PDF)
+          </button>
+        </h3>
+      </div>
+
+      {showManualFallback && (
+        <div id="pf-manual-fallback-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {data.mode === 'demo' && (
+            <p style={{ margin: 0, color: 'var(--pf-text-muted)', fontSize: 12.5 }}>
+              Adding an account switches from the sample data to your own. The demo is kept and you
+              can switch back under Active Data Source.
+            </p>
+          )}
+          <form onSubmit={handleAddManualAccount}>
+            <h4 style={{ margin: '0 0 8px', fontSize: 12.5 }}>
+              Add an Account by Hand (no SimpleFIN needed)
+            </h4>
+            <div className="pf-form-grid">
+              <div className="pf-field">
+                <label>Institution</label>
+                <input
+                  className="pf-input"
+                  placeholder="e.g., Bank of America"
+                  value={manInst}
+                  onChange={(e) => setManInst(e.target.value)}
+                />
+              </div>
+              <div className="pf-field">
+                <label>Account Name</label>
+                <input
+                  className="pf-input"
+                  placeholder="e.g., Primary Checking"
+                  value={manName}
+                  onChange={(e) => setManName(e.target.value)}
+                />
+              </div>
+              <div className="pf-field">
+                <label>Type</label>
+                <select
+                  className="pf-select"
+                  value={manType}
+                  onChange={(e) => {
+                    const next = e.target.value as AccountType;
+                    setManType(next);
+                    setManSubtype(
+                      next === 'depository'
+                        ? 'checking'
+                        : next === 'credit'
+                          ? 'credit card'
+                          : next === 'investment'
+                            ? 'brokerage'
+                            : next === 'loan'
+                              ? 'loan'
+                              : 'other',
+                    );
+                  }}
+                >
+                  {TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="pf-field">
+                <label>Subtype</label>
+                <select
+                  className="pf-select"
+                  aria-label="Manual account subtype"
+                  value={manSubtype}
+                  onChange={(e) => setManSubtype(e.target.value)}
+                >
+                  {SUBTYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="pf-field">
+                <label>Current Balance ($)</label>
+                <input
+                  className="pf-input"
+                  placeholder="2500.00"
+                  value={manBalance}
+                  onChange={(e) => setManBalance(e.target.value)}
+                />
+              </div>
+              {manType === 'credit' && (
+                <div className="pf-field">
+                  <label>Credit Limit ($)</label>
+                  <input
+                    className="pf-input"
+                    aria-label="Manual account credit limit"
+                    placeholder="5000.00 (optional)"
+                    value={manLimit}
+                    onChange={(e) => setManLimit(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+            <button className="pf-btn pf-btn-primary" type="submit" disabled={disabled}>
+              <Plus size={14} /> Add Account
+            </button>
+          </form>
+
+          <div style={{ borderTop: '1px solid var(--pf-border-subtle)', paddingTop: 12 }}>
+            <h4 style={{ margin: '0 0 8px', fontSize: 12.5 }}>
+              Import CSV / OFX / QFX / PDF Statement into Any Account
+            </h4>
+            <div className="pf-kpi-sub" style={{ marginBottom: 8 }}>
+              Investment statements add transaction history. Choose “Update balance if present” to use the
+              statement balance in Investments and Net Worth. Position data comes from SimpleFIN.
+            </div>
+            <div className="pf-form-grid">
+              <div className="pf-field">
+                <label>Target Account</label>
+                <select
+                  className="pf-select"
+                  aria-label="Statement target account"
+                  value={targetId}
+                  disabled={disabled}
+                  onChange={(e) => { setImportAccountId(e.target.value); setPreview(null); }}
+                >
+                  <option value="" disabled>
+                    {liveAccounts.length ? 'Select a target account' : 'Add an account above first'}
+                  </option>
+                  {liveAccounts.map((a) => (
+                    <option key={a.accountId} value={a.accountId}>
+                      {a.institutionName} — {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="pf-field">
+                <label>Statement File (.csv, .ofx, .qfx, .pdf)</label>
+                <input
+                  type="file"
+                  accept=".csv,.ofx,.qfx,.qbo,.txt,.pdf,application/pdf"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) readFileText(f, setStatementText);
+                    // Reset input value so re-selecting the same edited file still triggers onChange.
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+            </div>
+            <textarea
+              className="pf-textarea"
+              placeholder="Or paste CSV / OFX rows..."
+              value={statementText}
+              onChange={(e) => { setStatementText(e.target.value); setPdfPayload(''); setPdfName(''); setPreview(null); }}
+            />
+            {pdfName && (
+              <div className="pf-kpi-sub" style={{ margin: '6px 0' }} data-testid="pdf-loaded">
+                PDF loaded: <strong>{pdfName}</strong> — read locally on this computer, never uploaded.
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', margin: '8px 0', fontSize: 12 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <input
+                  type="checkbox"
+                  checked={invertCc}
+                  onChange={(e) => { setInvertCc(e.target.checked); setPreview(null); }}
+                />
+                Invert CSV signs (positive = purchase)
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <input
+                  type="checkbox"
+                  checked={updateBalance}
+                  onChange={(e) => setUpdateBalance(e.target.checked)}
+                />
+                Update balance if present
+              </label>
+            </div>
+            <button
+              className="pf-btn pf-btn-primary"
+              disabled={disabled || !targetId}
+              onClick={handlePreviewStatement}
+            >
+              <Upload size={14} /> Preview Statement
+            </button>
+            {preview && (
+              <div
+                data-testid="statement-preview"
+                style={{ marginTop: 12, border: '1px solid var(--pf-border-subtle)', borderRadius: 8, padding: 12 }}
+              >
+                <div style={{ fontSize: 12.5, marginBottom: 8 }}>
+                  {preview.total === 0 && (
+                    <div style={{ marginBottom: 6 }}>
+                      This {preview.format.toUpperCase()} is a summary statement with no individual transactions
+                      {preview.statementDate ? ` (as of ${preview.statementDate})` : ''}. Only the balance
+                      {preview.funds?.length ? ' and fund breakdown' : ''} can be used.
+                    </div>
+                  )}
+                  {preview.total > 0 && <><strong>{preview.newCount} new</strong> of {preview.total} {preview.format.toUpperCase()} transaction(s)</>}
+                  {preview.firstDate ? ` (${preview.firstDate} to ${preview.lastDate})` : ''}
+                  {preview.alreadyPresentCount > 0 ? ` · ${preview.alreadyPresentCount} already present, will be skipped` : ''}
+                  {preview.skippedRows > 0 ? ` · ${preview.skippedRows} unreadable row(s) skipped` : ''}
+                  {preview.detectedBalance !== null ? `${preview.total > 0 ? ' · ' : ''}statement balance ${fmtMoney(preview.detectedBalance)}` : ' · no balance found'}
+                </div>
+                {!!preview.funds?.length && (
+                  <div className="pf-table-wrap" style={{ marginBottom: 10 }} data-testid="statement-funds">
+                    <table className="pf-table">
+                      <thead>
+                        <tr><th>Invested in</th><th style={{ textAlign: 'right' }}>Beginning</th><th style={{ textAlign: 'right' }}>Ending balance</th></tr>
+                      </thead>
+                      <tbody>
+                        {preview.funds.map((f) => (
+                          <tr key={f.name}>
+                            <td>{f.name}</td>
+                            <td style={{ textAlign: 'right' }}>{f.beginningBalance === null ? '—' : fmtMoney(f.beginningBalance)}</td>
+                            <td style={{ textAlign: 'right' }}>{fmtMoney(f.endingBalance)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {preview.rows.length > 0 && <div className="pf-table-wrap" style={{ maxHeight: 260, overflowY: 'auto' }}>
+                  <table className="pf-table">
+                    <thead>
+                      <tr><th>Date</th><th>Description</th><th>Category</th><th style={{ textAlign: 'right' }}>Amount</th><th /></tr>
+                    </thead>
+                    <tbody>
+                      {preview.rows.map((r, i) => (
+                        <tr key={i} style={r.duplicate ? { opacity: 0.55 } : undefined}>
+                          <td>{r.date}</td>
+                          <td>{r.name}</td>
+                          <td>{r.category}</td>
+                          <td style={{ textAlign: 'right' }}>{fmtMoney(r.amount)}</td>
+                          <td>{r.duplicate ? <span className="pf-badge pf-badge-neutral">Already present</span> : null}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>}
+                {preview.total > preview.rows.length && (
+                  <div className="pf-kpi-sub">Showing the first {preview.rows.length} of {preview.total}.</div>
+                )}
+                {preview.total === 0 && !updateBalance && (
+                  <div className="pf-kpi-sub" style={{ marginTop: 8 }}>
+                    Check “Update balance if present” above to apply the statement balance.
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                  <button
+                    className="pf-btn pf-btn-primary"
+                    disabled={disabled || (preview.total === 0
+                      ? !(updateBalance && preview.detectedBalance !== null)
+                      : preview.newCount === 0)}
+                    onClick={handleImportStatement}
+                  >
+                    <Upload size={14} />{' '}
+                    {preview.total === 0 ? 'Update Balance from Statement' : `Import ${preview.newCount} Transaction(s)`}
+                  </button>
+                  <button className="pf-btn" disabled={disabled} onClick={() => setPreview(null)}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Active Data Mode Card */}
@@ -809,15 +1101,14 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
           </h3>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span className={`pf-badge ${data.mode === 'demo' ? 'pf-badge-demo' : 'pf-badge-live'}`}>
-              {data.mode === 'demo' ? 'Demo Mode (Sample Data)' : 'SimpleFIN / Live Accounts'}
+              {data.mode === 'demo' ? 'Demo Mode (Sample Data)' : 'My Accounts'}
             </span>
           </div>
         </div>
         {!dataSourceCollapsed && (
           <div id="pf-data-source-body">
             <p style={{ margin: '0 0 12px', color: 'var(--pf-text-muted)', fontSize: 12.5 }}>
-              Demo data and your real SimpleFIN accounts are stored in completely separate local
-              partitions.
+              Demo data and your own accounts are stored completely separately.
             </p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
@@ -832,12 +1123,14 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                 disabled={disabled}
                 onClick={() => handleSetMode('live')}
               >
-                My SimpleFIN Accounts
+                My Accounts
               </button>
             </div>
           </div>
         )}
       </div>
+
+      {!data.simplefin.connected && manualCard}
 
       {/* Primary SimpleFIN Bridge Setup Card */}
       <div className="pf-card">
@@ -1616,284 +1909,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
         </div>
       )}
 
-      {/* Optional Manual / CSV-OFX Fallback */}
-      <div className="pf-card">
-        <div className="pf-card-header" style={{ marginBottom: showManualFallback ? 12 : 0 }}>
-          <h3 className="pf-card-title">
-            <button
-              type="button"
-              className="pf-card-title pf-card-toggle"
-              style={{
-                background: 'none',
-                border: 'none',
-                padding: 0,
-                cursor: 'pointer',
-                color: 'inherit',
-                font: 'inherit',
-              }}
-              aria-expanded={showManualFallback}
-              aria-controls="pf-manual-fallback-body"
-              onClick={() => setShowManualFallback((v) => !v)}
-            >
-              {showManualFallback ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-              <FileSpreadsheet size={15} /> Optional Fallback: Manual Accounts &amp; CSV / OFX / PDF Import
-            </button>
-          </h3>
-        </div>
-
-        {showManualFallback && (
-          <div id="pf-manual-fallback-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <form onSubmit={handleAddManualAccount}>
-              <h4 style={{ margin: '0 0 8px', fontSize: 12.5 }}>
-                Add an Off-Platform Account (e.g., HSA, Car Loan, or Non-SimpleFIN Bank)
-              </h4>
-              <div className="pf-form-grid">
-                <div className="pf-field">
-                  <label>Institution</label>
-                  <input
-                    className="pf-input"
-                    placeholder="e.g., Bank of America"
-                    value={manInst}
-                    onChange={(e) => setManInst(e.target.value)}
-                  />
-                </div>
-                <div className="pf-field">
-                  <label>Account Name</label>
-                  <input
-                    className="pf-input"
-                    placeholder="e.g., Primary Checking"
-                    value={manName}
-                    onChange={(e) => setManName(e.target.value)}
-                  />
-                </div>
-                <div className="pf-field">
-                  <label>Type</label>
-                  <select
-                    className="pf-select"
-                    value={manType}
-                    onChange={(e) => {
-                      const next = e.target.value as AccountType;
-                      setManType(next);
-                      setManSubtype(
-                        next === 'depository'
-                          ? 'checking'
-                          : next === 'credit'
-                            ? 'credit card'
-                            : next === 'investment'
-                              ? 'brokerage'
-                              : next === 'loan'
-                                ? 'loan'
-                                : 'other',
-                      );
-                    }}
-                  >
-                    {TYPE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>{opt.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="pf-field">
-                  <label>Subtype</label>
-                  <select
-                    className="pf-select"
-                    aria-label="Manual account subtype"
-                    value={manSubtype}
-                    onChange={(e) => setManSubtype(e.target.value)}
-                  >
-                    {SUBTYPE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>{opt.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="pf-field">
-                  <label>Current Balance ($)</label>
-                  <input
-                    className="pf-input"
-                    placeholder="2500.00"
-                    value={manBalance}
-                    onChange={(e) => setManBalance(e.target.value)}
-                  />
-                </div>
-                {manType === 'credit' && (
-                  <div className="pf-field">
-                    <label>Credit Limit ($)</label>
-                    <input
-                      className="pf-input"
-                      aria-label="Manual account credit limit"
-                      placeholder="5000.00 (optional)"
-                      value={manLimit}
-                      onChange={(e) => setManLimit(e.target.value)}
-                    />
-                  </div>
-                )}
-              </div>
-              <button className="pf-btn pf-btn-primary" type="submit" disabled={disabled}>
-                <Plus size={14} /> Add Account
-              </button>
-            </form>
-
-            <div style={{ borderTop: '1px solid var(--pf-border-subtle)', paddingTop: 12 }}>
-              <h4 style={{ margin: '0 0 8px', fontSize: 12.5 }}>
-                Import CSV / OFX / QFX / PDF Statement into Any Account
-              </h4>
-              <div className="pf-kpi-sub" style={{ marginBottom: 8 }}>
-                Investment statements add transaction history. Choose “Update balance if present” to use the
-                statement balance in Investments and Net Worth. Position data comes from SimpleFIN.
-              </div>
-              <div className="pf-form-grid">
-                <div className="pf-field">
-                  <label>Target Account</label>
-                  <select
-                    className="pf-select"
-                    aria-label="Statement target account"
-                    value={targetId}
-                    disabled={disabled}
-                    onChange={(e) => { setImportAccountId(e.target.value); setPreview(null); }}
-                  >
-                    <option value="" disabled>
-                      {liveAccounts.length ? 'Select a target account' : 'Connect SimpleFIN or add an account first'}
-                    </option>
-                    {liveAccounts.map((a) => (
-                      <option key={a.accountId} value={a.accountId}>
-                        {a.institutionName} — {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="pf-field">
-                  <label>Statement File (.csv, .ofx, .qfx, .pdf)</label>
-                  <input
-                    type="file"
-                    accept=".csv,.ofx,.qfx,.qbo,.txt,.pdf,application/pdf"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) readFileText(f, setStatementText);
-                      // Reset input value so re-selecting the same edited file still triggers onChange.
-                      e.target.value = '';
-                    }}
-                  />
-                </div>
-              </div>
-              <textarea
-                className="pf-textarea"
-                placeholder="Or paste CSV / OFX rows..."
-                value={statementText}
-                onChange={(e) => { setStatementText(e.target.value); setPdfPayload(''); setPdfName(''); setPreview(null); }}
-              />
-              {pdfName && (
-                <div className="pf-kpi-sub" style={{ margin: '6px 0' }} data-testid="pdf-loaded">
-                  PDF loaded: <strong>{pdfName}</strong> — read locally on this computer, never uploaded.
-                </div>
-              )}
-              <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', margin: '8px 0', fontSize: 12 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <input
-                    type="checkbox"
-                    checked={invertCc}
-                    onChange={(e) => { setInvertCc(e.target.checked); setPreview(null); }}
-                  />
-                  Invert CSV signs (positive = purchase)
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <input
-                    type="checkbox"
-                    checked={updateBalance}
-                    onChange={(e) => setUpdateBalance(e.target.checked)}
-                  />
-                  Update balance if present
-                </label>
-              </div>
-              <button
-                className="pf-btn pf-btn-primary"
-                disabled={disabled || !targetId}
-                onClick={handlePreviewStatement}
-              >
-                <Upload size={14} /> Preview Statement
-              </button>
-              {preview && (
-                <div
-                  data-testid="statement-preview"
-                  style={{ marginTop: 12, border: '1px solid var(--pf-border-subtle)', borderRadius: 8, padding: 12 }}
-                >
-                  <div style={{ fontSize: 12.5, marginBottom: 8 }}>
-                    {preview.total === 0 && (
-                      <div style={{ marginBottom: 6 }}>
-                        This {preview.format.toUpperCase()} is a summary statement with no individual transactions
-                        {preview.statementDate ? ` (as of ${preview.statementDate})` : ''}. Only the balance
-                        {preview.funds?.length ? ' and fund breakdown' : ''} can be used.
-                      </div>
-                    )}
-                    {preview.total > 0 && <><strong>{preview.newCount} new</strong> of {preview.total} {preview.format.toUpperCase()} transaction(s)</>}
-                    {preview.firstDate ? ` (${preview.firstDate} to ${preview.lastDate})` : ''}
-                    {preview.alreadyPresentCount > 0 ? ` · ${preview.alreadyPresentCount} already present, will be skipped` : ''}
-                    {preview.skippedRows > 0 ? ` · ${preview.skippedRows} unreadable row(s) skipped` : ''}
-                    {preview.detectedBalance !== null ? `${preview.total > 0 ? ' · ' : ''}statement balance ${fmtMoney(preview.detectedBalance)}` : ' · no balance found'}
-                  </div>
-                  {!!preview.funds?.length && (
-                    <div className="pf-table-wrap" style={{ marginBottom: 10 }} data-testid="statement-funds">
-                      <table className="pf-table">
-                        <thead>
-                          <tr><th>Invested in</th><th style={{ textAlign: 'right' }}>Beginning</th><th style={{ textAlign: 'right' }}>Ending balance</th></tr>
-                        </thead>
-                        <tbody>
-                          {preview.funds.map((f) => (
-                            <tr key={f.name}>
-                              <td>{f.name}</td>
-                              <td style={{ textAlign: 'right' }}>{f.beginningBalance === null ? '—' : fmtMoney(f.beginningBalance)}</td>
-                              <td style={{ textAlign: 'right' }}>{fmtMoney(f.endingBalance)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                  {preview.rows.length > 0 && <div className="pf-table-wrap" style={{ maxHeight: 260, overflowY: 'auto' }}>
-                    <table className="pf-table">
-                      <thead>
-                        <tr><th>Date</th><th>Description</th><th>Category</th><th style={{ textAlign: 'right' }}>Amount</th><th /></tr>
-                      </thead>
-                      <tbody>
-                        {preview.rows.map((r, i) => (
-                          <tr key={i} style={r.duplicate ? { opacity: 0.55 } : undefined}>
-                            <td>{r.date}</td>
-                            <td>{r.name}</td>
-                            <td>{r.category}</td>
-                            <td style={{ textAlign: 'right' }}>{fmtMoney(r.amount)}</td>
-                            <td>{r.duplicate ? <span className="pf-badge pf-badge-neutral">Already present</span> : null}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>}
-                  {preview.total > preview.rows.length && (
-                    <div className="pf-kpi-sub">Showing the first {preview.rows.length} of {preview.total}.</div>
-                  )}
-                  {preview.total === 0 && !updateBalance && (
-                    <div className="pf-kpi-sub" style={{ marginTop: 8 }}>
-                      Check “Update balance if present” above to apply the statement balance.
-                    </div>
-                  )}
-                  <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                    <button
-                      className="pf-btn pf-btn-primary"
-                      disabled={disabled || (preview.total === 0
-                        ? !(updateBalance && preview.detectedBalance !== null)
-                        : preview.newCount === 0)}
-                      onClick={handleImportStatement}
-                    >
-                      <Upload size={14} />{' '}
-                      {preview.total === 0 ? 'Update Balance from Statement' : `Import ${preview.newCount} Transaction(s)`}
-                    </button>
-                    <button className="pf-btn" disabled={disabled} onClick={() => setPreview(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+      {data.simplefin.connected && manualCard}
 
       {/* Security & Privacy Notice */}
       <div className="pf-card" style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>

@@ -20,6 +20,8 @@ ARCHIVE_PATH=""
 SKIP_KEY=0
 USE_KEYFILE=0
 PASSPHRASE_FILE=""
+VOLUME=""
+IMAGE=""
 ASSUME_YES=0
 FORCE_RUNNING=0
 
@@ -31,6 +33,10 @@ usage() {
 Usage: $(basename "$0") <backup.tar.gz> [options]
 
 Options:
+  --volume <name>          Container volume holding the data (e.g. finance-data);
+                           works with podman or docker, including on macOS
+  --image <image>          App image used to access the volume (default: the
+                           image of the volume's container, else the published one)
   --data-dir <dir>         Target data directory
                            (default: $DEFAULT_DATA_DIR)
   --skip-key               Restore finance.db only; do not modify .master.key
@@ -44,6 +50,22 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --volume)
+      VOLUME="${2:-}"
+      shift 2
+      ;;
+    --volume=*)
+      VOLUME="${1#--volume=}"
+      shift
+      ;;
+    --image)
+      IMAGE="${2:-}"
+      shift 2
+      ;;
+    --image=*)
+      IMAGE="${1#--image=}"
+      shift
+      ;;
     --data-dir)
       DATA_DIR="${2:-}"
       shift 2
@@ -114,6 +136,26 @@ if [[ -n "$PASSPHRASE_FILE" && ! -f "$PASSPHRASE_FILE" ]]; then
   exit 1
 fi
 
+if [[ -n "$VOLUME" ]]; then
+  ENGINE="${PF_ENGINE:-}"
+  if [[ -z "$ENGINE" ]]; then
+    ENGINE="$(command -v podman || command -v docker || true)"
+  fi
+  if [[ -z "$ENGINE" ]]; then
+    echo "Error: --volume needs podman or docker." >&2
+    exit 1
+  fi
+  # Use the image of the container that owns the volume, so the versions match.
+  if [[ -z "$IMAGE" ]]; then
+    IMAGE="$("$ENGINE" ps -a --filter "volume=$VOLUME" --format '{{.Image}}' | head -n 1)"
+    IMAGE="${IMAGE:-ghcr.io/dustinhess/personal-finance:latest}"
+  fi
+fi
+# Runs a throwaway container from the app image with the volume at /data.
+in_volume() {
+  "$ENGINE" run --rm -i --network none -v "$VOLUME:/data" --entrypoint "$1" "$IMAGE" "${@:2}"
+}
+
 # -----------------------------------------------------------------------------
 # Extract & Verify Archive
 # -----------------------------------------------------------------------------
@@ -160,7 +202,16 @@ if [[ ! -f "$STAGED_DB" ]]; then
   exit 1
 fi
 
-if command -v sqlite3 >/dev/null 2>&1; then
+if [[ -n "$VOLUME" ]]; then
+  if ! "$ENGINE" run --rm -i --network none --entrypoint sh "$IMAGE" -c 'cat > /tmp/check.db && node --no-warnings -e "
+    const { DatabaseSync } = require(\"node:sqlite\");
+    const row = new DatabaseSync(\"/tmp/check.db\").prepare(\"PRAGMA integrity_check\").get();
+    if (!row || row.integrity_check !== \"ok\") process.exit(1);
+  "' < "$STAGED_DB"; then
+    echo "Error: could not verify the backup's finance.db. Nothing was changed." >&2
+    exit 1
+  fi
+elif command -v sqlite3 >/dev/null 2>&1; then
   INTEGRITY="$(sqlite3 "$STAGED_DB" "PRAGMA integrity_check;" | head -n 1)"
   if [[ "$INTEGRITY" != "ok" ]]; then
     echo "Error: Restored finance.db failed integrity_check: $INTEGRITY" >&2
@@ -202,7 +253,11 @@ fi
 # -----------------------------------------------------------------------------
 # Confirmation Prompt
 # -----------------------------------------------------------------------------
-echo "Target data directory: $DATA_DIR"
+if [[ -n "$VOLUME" ]]; then
+  echo "Target volume: $VOLUME"
+else
+  echo "Target data directory: $DATA_DIR"
+fi
 if [[ -f "$STAGE_DIR/manifest.json" ]]; then
   echo "Backup manifest:"
   cat "$STAGE_DIR/manifest.json"
@@ -214,6 +269,57 @@ if [[ "$ASSUME_YES" -ne 1 ]]; then
     echo "Restore cancelled."
     exit 0
   fi
+fi
+
+# -----------------------------------------------------------------------------
+# Volume Restore (all inside one throwaway container, running as the app's user)
+# -----------------------------------------------------------------------------
+if [[ -n "$VOLUME" ]]; then
+  RUNNING="$("$ENGINE" ps -q --filter "volume=$VOLUME")"
+  if [[ -n "$RUNNING" && "$FORCE_RUNNING" -ne 1 ]]; then
+    echo "Error: a running container is using volume $VOLUME. Stop it first (e.g. $(basename "$ENGINE") stop personal-finance). Nothing was changed." >&2
+    exit 1
+  fi
+  mkdir "$STAGE_DIR/install"
+  cp "$STAGED_DB" "$STAGE_DIR/install/finance.db"
+  if [[ -n "$KEY_HEX" ]]; then printf '%s' "$KEY_HEX" > "$STAGE_DIR/install/.master.key"; fi
+  # Everything is copied into the volume and the current data saved before anything is replaced.
+  INSTALL_SCRIPT='
+    set -eu
+    umask 077
+    cd /data
+    rm -rf .restore
+    mkdir .restore
+    trap "rm -rf /data/.restore" EXIT
+    tar -xf - -C .restore
+    test -s .restore/finance.db
+    if [ -f finance.db ]; then
+      bak="finance.db.pre-restore-$1.bak"
+      if ! node --no-warnings -e "
+        const { DatabaseSync } = require(\"node:sqlite\");
+        new DatabaseSync(\"finance.db\").prepare(\"VACUUM INTO ?\").run(process.argv[1]);
+      " "$bak"; then
+        # A damaged database cannot be snapshotted; keep its raw files.
+        rm -f "$bak"
+        cp finance.db "$bak"
+        if [ -f finance.db-wal ]; then cp finance.db-wal "$bak-wal"; fi
+      fi
+      echo "Saved pre-restore safety backup in the volume: $bak"
+    fi
+    if [ -f .restore/.master.key ] && [ -f .master.key ]; then
+      cp .master.key ".master.key.pre-restore-$1.bak"
+    fi
+    rm -f finance.db-wal finance.db-shm
+    mv -f .restore/finance.db finance.db
+    if [ -f .restore/.master.key ]; then mv -f .restore/.master.key .master.key; fi
+  '
+  if ! COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$STAGE_DIR/install" . \
+      | in_volume sh -c "$INSTALL_SCRIPT" restore "$(date +%Y%m%d-%H%M%S)"; then
+    echo "Error: restore failed; see the message above." >&2
+    exit 1
+  fi
+  printf '\nRestore complete! Start the app again (e.g. %s start personal-finance).\n' "$(basename "$ENGINE")"
+  exit 0
 fi
 
 # -----------------------------------------------------------------------------

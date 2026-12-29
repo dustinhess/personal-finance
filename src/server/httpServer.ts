@@ -1721,7 +1721,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
 
       if (pathname.startsWith('/auth/') && (method === 'POST' || method === 'DELETE')) {
         if (!webAuth.isOriginAllowed(req)) {
-          sendJson(res, 403, { error: 'Forbidden origin.' });
+          sendJson(res, 403, { error: `Forbidden origin. Open this app at ${webAuth.origin} instead (set by PF_ORIGIN).` });
           return;
         }
       }
@@ -2031,7 +2031,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
 
       if (method === 'POST' && pathname === '/api/tool') {
         if (!webAuth.isOriginAllowed(req)) {
-          sendJson(res, 403, { error: 'Forbidden origin.' });
+          sendJson(res, 403, { error: `Forbidden origin. Open this app at ${webAuth.origin} instead (set by PF_ORIGIN).` });
           return;
         }
         const session = webAuth.getSessionInfo(req, res);

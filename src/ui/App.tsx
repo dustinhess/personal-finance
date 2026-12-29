@@ -1488,6 +1488,9 @@ export const AppView: React.FC = () => {
     };
   }, [data]);
 
+  const accountsLabel =
+    data?.simplefin.connected || data?.mode === 'live' ? 'Manage Accounts' : 'Add Accounts';
+
   const handleSync = async () => {
     if (!data) return;
     if (data.mode === 'demo') {
@@ -1495,8 +1498,7 @@ export const AppView: React.FC = () => {
       return;
     }
     if (!data.simplefin.connected) {
-      setActiveTab('connections');
-      notify('warn', 'Paste your SimpleFIN Setup Token under Connections to start syncing.');
+      notify('info', `Nothing to sync: Sync fetches from SimpleFIN. To add or import data, choose ${accountsLabel}.`);
       return;
     }
     const syncReqId = ++dashboardReqIdRef.current;
@@ -2222,7 +2224,7 @@ export const AppView: React.FC = () => {
               onClick={() => setActiveTab('connections')}
             >
               <SlidersHorizontal size={12} />
-              {data.simplefin.connected ? 'Manage Accounts' : 'Connect SimpleFIN'}
+              {accountsLabel}
             </button>
           )}
           {canManagePasskeys && (
@@ -2263,7 +2265,7 @@ export const AppView: React.FC = () => {
                 <span
                   className={`pf-badge ${data.mode === 'demo' ? 'pf-badge-demo' : 'pf-badge-live'}`}
                 >
-                  {data.mode === 'demo' ? 'Demo Mode' : 'SimpleFIN Live'}
+                  {data.mode === 'demo' ? 'Demo Mode' : data.simplefin.connected ? 'SimpleFIN Live' : 'Your Data'}
                 </span>
                 <span className="pf-badge pf-badge-neutral" title="Bank connections are read-only: this app cannot move money.">
                   <Lock size={10} /> Can&rsquo;t move money
@@ -2329,8 +2331,8 @@ export const AppView: React.FC = () => {
             of transactions are shown.
             {!isViewOnly && (
               <>
-                {' '}To use your own accounts, choose <strong>Connect SimpleFIN</strong>. You can
-                connect a bank there or import a statement file.
+                {' '}To use your own accounts, choose <strong>{accountsLabel}</strong>: import a
+                statement file, add an account by hand, or connect a bank through SimpleFIN.
               </>
             )}
           </div>
@@ -2340,7 +2342,7 @@ export const AppView: React.FC = () => {
               onClick={() => setActiveTab('connections')}
               style={{ flexShrink: 0 }}
             >
-              Connect SimpleFIN
+              {accountsLabel}
             </button>
           )}
         </div>
@@ -2644,7 +2646,7 @@ export const AppView: React.FC = () => {
                     className="pf-btn pf-btn-primary"
                     onClick={() => setActiveTab('connections')}
                   >
-                    <Plus size={14} /> Connect SimpleFIN Bridge
+                    <Plus size={14} /> Add Accounts
                   </button>
                 )}
               </div>
@@ -4394,7 +4396,7 @@ export const AppView: React.FC = () => {
 
       {accountsOpen && !isViewOnly && (
         <AccountsPanel
-          title={data.simplefin.connected ? 'Manage Accounts' : 'Connect SimpleFIN'}
+          title={accountsLabel}
           dirtyRef={accountsDirtyRef}
           onClose={() => setAccountsOpen(false)}
           notice={notificationBanner}

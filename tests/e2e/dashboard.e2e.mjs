@@ -15,6 +15,9 @@ const brightness = (app) => app.locator('body').evaluate((body) => {
   return { background: luma(style.backgroundColor), text: luma(style.color) };
 });
 
+// The header button's name until there is data of your own.
+const ACCOUNTS = 'Add Accounts';
+
 for (const theme of ['light', 'dark']) {
   test(`dashboard end to end (${theme})`, async (t) => {
     const ui = await startApp(t, theme);
@@ -72,14 +75,13 @@ for (const theme of ['light', 'dark']) {
     });
 
     await t.test('adding a manual account switches to live data', async () => {
-      await app.getByRole('button', { name: 'Connect SimpleFIN', exact: true }).first().click();
-      const form = ui.card('Optional Fallback');
-      await form.locator('.pf-card-toggle').click();
+      await app.getByRole('button', { name: ACCOUNTS, exact: true }).first().click();
+      const form = ui.card('Manual Accounts');
       await form.getByPlaceholder('e.g., Bank of America', { exact: true }).fill('Scratch Bank');
       await form.getByPlaceholder('e.g., Primary Checking').fill('E2E Checking');
       await form.getByPlaceholder('2500.00').fill('1234.56');
       await form.getByRole('button', { name: 'Add Account', exact: true }).click();
-      await app.getByText('SimpleFIN Live', { exact: true }).waitFor();
+      await app.getByText('Your Data', { exact: true }).waitFor();
       const dashboard = await ui.server('app_get_dashboard');
       assert.deepEqual(dashboard.accounts.map((a) => [a.name, a.currentBalance]),
         [['E2E Checking', 1234.56]]);
@@ -92,9 +94,8 @@ for (const theme of ['light', 'dark']) {
 
     await t.test('a credit card manual account saves its credit limit', async () => {
       await ui.tab('Accounts & Balances');
-      await app.getByRole('button', { name: 'Connect SimpleFIN', exact: true }).first().click();
-      const form = ui.card('Optional Fallback');
-      await form.locator('.pf-card-toggle').click();
+      await app.getByRole('button', { name: 'Manage Accounts', exact: true }).first().click();
+      const form = ui.card('Manual Accounts');
       assert.equal(await form.getByLabel('Manual account credit limit').count(), 0);
       await form.getByPlaceholder('e.g., Bank of America', { exact: true }).fill('Scratch Bank');
       await form.getByPlaceholder('e.g., Primary Checking').fill('E2E Card');
@@ -118,8 +119,8 @@ for (const theme of ['light', 'dark']) {
   test(`Manage Accounts opens over the current tab and guards unsaved input (${theme})`, async (t) => {
     const { app, page, tab, assertNoErrors, shot } = await startApp(t, theme);
     await tab('Spending');
-    const opener = app.getByRole('button', { name: 'Connect SimpleFIN', exact: true }).first();
-    const panel = app.getByRole('dialog', { name: 'Connect SimpleFIN' });
+    const opener = app.getByRole('button', { name: ACCOUNTS, exact: true }).first();
+    const panel = app.getByRole('dialog', { name: ACCOUNTS });
     const done = panel.getByRole('button', { name: 'Done' });
 
     // Done, a click outside and Escape all close it, leaving the tab underneath.

@@ -2,6 +2,8 @@
 **
 !Containerfile
 !package.json
+!backup.sh
+!restore.sh
 !dist/
 dist/*
 !dist/app.html

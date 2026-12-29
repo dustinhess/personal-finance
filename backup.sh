@@ -21,6 +21,8 @@ TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 OUT_PATH="$HOME/Backups/personal-finance/personal-finance-backup-${TIMESTAMP}.tar.gz"
 INCLUDE_KEY=1
 PASSPHRASE_FILE=""
+VOLUME=""
+IMAGE=""
 
 KEYCHAIN_SERVICE="${PERSONAL_FINANCE_KEYCHAIN_SERVICE:-antigravity-personal-finance-plugin}"
 KEYCHAIN_ACCOUNT="local-master-key"
@@ -31,6 +33,10 @@ usage() {
 Usage: $(basename "$0") [options]
 
 Options:
+  --volume <name>          Container volume holding the data (e.g. finance-data);
+                           works with podman or docker, including on macOS
+  --image <image>          App image used to access the volume (default: the
+                           image of the volume's container, else the published one)
   --data-dir <dir>         Data directory containing finance.db
                            (default: $DEFAULT_DATA_DIR)
   --out <path>             Output .tar.gz archive path
@@ -43,6 +49,22 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --volume)
+      VOLUME="${2:-}"
+      shift 2
+      ;;
+    --volume=*)
+      VOLUME="${1#--volume=}"
+      shift
+      ;;
+    --image)
+      IMAGE="${2:-}"
+      shift 2
+      ;;
+    --image=*)
+      IMAGE="${1#--image=}"
+      shift
+      ;;
     --data-dir)
       DATA_DIR="${2:-}"
       shift 2
@@ -83,9 +105,40 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -n "$VOLUME" ]]; then
+  ENGINE="${PF_ENGINE:-}"
+  if [[ -z "$ENGINE" ]]; then
+    ENGINE="$(command -v podman || command -v docker || true)"
+  fi
+  if [[ -z "$ENGINE" ]]; then
+    echo "Error: --volume needs podman or docker." >&2
+    exit 1
+  fi
+  # Use the image of the container that owns the volume, so the versions match.
+  if [[ -z "$IMAGE" ]]; then
+    IMAGE="$("$ENGINE" ps -a --filter "volume=$VOLUME" --format '{{.Image}}' | head -n 1)"
+    IMAGE="${IMAGE:-ghcr.io/dustinhess/personal-finance:latest}"
+  fi
+fi
+# Runs a throwaway container from the app image with the volume at /data.
+in_volume() {
+  "$ENGINE" run --rm -i --network none -v "$VOLUME:/data" --entrypoint "$1" "$IMAGE" "${@:2}"
+}
+
 DB_PATH="$DATA_DIR/finance.db"
-if [[ ! -f "$DB_PATH" ]]; then
+if [[ -n "$VOLUME" ]]; then
+  DATA_DIR="volume:$VOLUME"
+  if ! "$ENGINE" volume inspect "$VOLUME" >/dev/null 2>&1; then
+    echo "Error: no volume named $VOLUME (see: $(basename "$ENGINE") volume ls)" >&2
+    exit 1
+  fi
+  if ! in_volume test -f /data/finance.db </dev/null; then
+    echo "Error: finance.db not found in volume $VOLUME" >&2
+    exit 1
+  fi
+elif [[ ! -f "$DB_PATH" ]]; then
   echo "Error: finance.db not found at $DB_PATH" >&2
+  echo "If the app runs in a container, use --volume <name> instead." >&2
   exit 1
 fi
 
@@ -104,7 +157,18 @@ trap 'rm -rf "$STAGE_DIR"' EXIT
 # Consistent SQLite Snapshot (WAL-safe)
 # -----------------------------------------------------------------------------
 STAGED_DB="$STAGE_DIR/finance.db"
-if command -v sqlite3 >/dev/null 2>&1; then
+if [[ -n "$VOLUME" ]]; then
+  # Snapshot inside a container: the volume may not be readable (or even exist) on the host.
+  in_volume node --no-warnings -e "
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync('/data/finance.db');
+    db.exec('PRAGMA busy_timeout = 10000');
+    db.prepare('VACUUM INTO ?').run('/tmp/snapshot.db');
+    const row = new DatabaseSync('/tmp/snapshot.db', { readOnly: true }).prepare('PRAGMA integrity_check').get();
+    if (!row || row.integrity_check !== 'ok') throw new Error('SQLite integrity check failed');
+    process.stdout.write(require('node:fs').readFileSync('/tmp/snapshot.db'));
+  " </dev/null > "$STAGED_DB"
+elif command -v sqlite3 >/dev/null 2>&1; then
   sqlite3 "$DB_PATH" ".backup '$STAGED_DB'"
   INTEGRITY="$(sqlite3 "$STAGED_DB" "PRAGMA integrity_check;" | head -n 1)"
   if [[ "$INTEGRITY" != "ok" ]]; then
@@ -134,7 +198,11 @@ if [[ "$INCLUDE_KEY" -eq 1 ]]; then
   KEY_HEX=""
   KEYFILE_PATH="$DATA_DIR/.master.key"
 
-  if [[ -f "$KEYFILE_PATH" ]]; then
+  if [[ -n "$VOLUME" ]]; then
+    KEYFILE_PATH="volume $VOLUME"
+    KEY_HEX="$(in_volume sh -c 'cat /data/.master.key 2>/dev/null || true' </dev/null | tr -d '[:space:]')"
+    if [[ -n "$KEY_HEX" ]]; then KEY_SOURCE="keyfile"; fi
+  elif [[ -f "$KEYFILE_PATH" ]]; then
     KEY_HEX="$(tr -d '[:space:]' < "$KEYFILE_PATH")"
     KEY_SOURCE="keyfile"
   elif [[ "$(uname -s)" == "Darwin" ]] && command -v security >/dev/null 2>&1; then

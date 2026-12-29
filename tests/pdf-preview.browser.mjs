@@ -47,7 +47,7 @@ for (const theme of ['light','dark']) test(`PDF choose -> preview -> import (${t
   },{html:readFileSync('dist/app.html','utf8'),dashboard,theme});
   const f=page.frameLocator('iframe');
   await f.getByRole('button',{name:'Manage Accounts',exact:true}).first().click();
-  const sec=f.locator('.pf-card').filter({has:f.locator('h3').filter({hasText:'Optional Fallback'})}).first();
+  const sec=f.locator('.pf-card').filter({has:f.locator('h3').filter({hasText:'Manual Accounts'})}).first();
   await sec.locator('.pf-card-toggle').click();
   const subtype=sec.getByLabel('Manual account subtype');
   const labels=await subtype.locator('option').allInnerTexts();

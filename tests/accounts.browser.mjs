@@ -126,7 +126,7 @@ test('accounts and investments in the bundled dashboard', async t => {
     await categoriesCard.locator('h3').getByRole('button').click();
     assert.ok(await categoriesBody.isVisible());
 
-    const fallbackCard=section('Optional Fallback');
+    const fallbackCard=section('Manual Accounts');
     const fallbackBody=fallbackCard.locator('#pf-manual-fallback-body');
     const fallbackHeadingBtn=fallbackCard.locator('h3').getByRole('button');
     assert.equal(await fallbackBody.count(),0);
@@ -137,7 +137,7 @@ test('accounts and investments in the bundled dashboard', async t => {
     await fallbackCard.locator('.pf-card-toggle').click();
     assert.equal(await fallbackBody.count(),0);
   });
-  await section('Optional Fallback').locator('.pf-card-toggle').click();
+  await section('Manual Accounts').locator('.pf-card-toggle').click();
   await t.test('failed credit limit changes restore the saved amount',async()=>{
     const limit=f.getByPlaceholder('e.g. 15000');
     await limit.fill('2800');
@@ -205,7 +205,7 @@ test('accounts and investments in the bundled dashboard', async t => {
     await page.waitForFunction(()=>window.calls.some(c=>c.name==='app_upsert_manual_account' && c.arguments.currentBalance===1234.56));
   });
   await t.test('a missing statement destination never redirects to another account',async()=>{
-    const target=section('Optional Fallback').locator('select').last();
+    const target=section('Manual Accounts').locator('select').last();
     await target.selectOption(card.accountId);
     await f.getByPlaceholder('Or paste CSV / OFX rows...').fill('Date,Description,Amount\n2025-01-01,Shop,-10');
     // The header Sync sits behind the panel; dispatch it to stand in for a refresh arriving meanwhile.
@@ -306,7 +306,7 @@ test('accounts and investments in the bundled dashboard', async t => {
   });
   await t.test('account categories table has no desktop horizontal overflow and keeps headers sticky',async()=>{
     await page.setViewportSize({width:1280,height:800});
-    await f.getByRole('button',{name:/Manage Accounts|Connect SimpleFIN/}).click();
+    await f.getByRole('button',{name:/Manage Accounts|Add Accounts/}).click();
     const wrap=f.locator('.pf-table-wrap-sticky').first();
     await wrap.waitFor();
     const check=await wrap.evaluate(el=>{
@@ -399,7 +399,7 @@ test('SimpleFIN Bridge Setup auto-collapses after connecting', async t => {
   const button = (name, root = f) => root.getByRole('button', {name, exact: true}).first();
   const section = name => f.locator('.pf-card').filter({has: f.locator('h3').filter({hasText: name})}).first();
 
-  await button('Connect SimpleFIN').click();
+  await button('Add Accounts').click();
   const dataSourceCard = section('Active Data Source');
   const setupCard = section('SimpleFIN Bridge Setup');
   const connectionsCard = section('Active Connections');

@@ -7,6 +7,12 @@ A self-hosted personal finance dashboard for accounts, net worth, transactions, 
 - **Optional AI access:** connect an assistant over MCP to ask questions and preview edits. This is off by default.
 - **Read-only by design:** the app cannot move money.
 
+![Accounts and net worth, shown with the built-in demo data](assets/screenshots/overview.png)
+
+| Spending and budgets | Recurring bills |
+| --- | --- |
+| ![Spending breakdown and budgets in dark mode](assets/screenshots/spending.png) | ![Recurring bills](assets/screenshots/bills.png) |
+
 > [!WARNING]
 > Run it on a private LAN or VPN (for example Tailscale). Do not expose it to the public internet. Whoever first reaches the setup page can claim ownership, so keep access restricted to yourself until you have created your passkey.
 
@@ -29,7 +35,7 @@ Then:
 
 1. Open <http://localhost:3847> on the same machine and create your **owner passkey** (a password manager, device passkey or hardware key all work). Public sign-up locks as soon as the first passkey exists.
 2. Look around the demo data.
-3. When you are ready for your own data, use **Connect SimpleFIN** in the header or import statements (see [Using your own data](#using-your-own-data)).
+3. When you are ready for your own data, choose **Add Accounts** in the header to import statements, add accounts by hand or connect SimpleFIN (see [Using your own data](#using-your-own-data)).
 
 > [!IMPORTANT]
 > Passkeys are bound to the exact hostname in `PF_ORIGIN`. `http://localhost` is fine for trying it out on one machine, but for phone or network access, **choose your permanent HTTPS hostname first** and enroll your passkey there. See [Phone and network access](#phone-and-network-access-https). Changing the hostname later means resetting passkeys.
@@ -106,29 +112,39 @@ WantedBy=default.target
 
 1. Sign up at [SimpleFIN Bridge](https://beta-bridge.simplefin.org) and link your banks, cards and investment accounts.
 2. In SimpleFIN Bridge, open **Apps → New Connection**, create a connection for **Personal Finance** and copy the one-time **Setup Token**.
-3. In the app, click **Connect SimpleFIN** in the header, paste the token and choose **Claim Token & Sync Accounts**. Switching from demo to live data keeps the two separate.
+3. In the app, click **Add Accounts** (or **Manage Accounts**) in the header, paste the token and choose **Claim Token & Sync Accounts**. Switching from demo to live data keeps the two separate.
 
 The app then syncs daily or weekly (configurable under **Manage Accounts**). The SimpleFIN access URL is encrypted at rest with a master key stored in the data volume.
 
 ### Import statements or add manual accounts
 
-You can skip SimpleFIN entirely. Import `.csv`, `.ofx`, `.qfx`, `.qbo` or text-based `.pdf` statements (scanned PDFs are rejected) and see a preview of new versus existing rows before anything is saved. Manual accounts cover assets that no bank feed reaches.
+You can skip SimpleFIN entirely. Choose **Add Accounts** (**Manage Accounts** once you have data), add an account, then import `.csv`, `.ofx`, `.qfx`, `.qbo` or text-based `.pdf` statements (scanned PDFs are rejected) and see a preview of new versus existing rows before anything is saved. Manual accounts cover assets that no bank feed reaches.
 
 ## Phone and network access (HTTPS)
 
-Phones need HTTPS for passkeys and for installing the Home Screen app. Keep the container bound to loopback, set `PF_ORIGIN` to the final HTTPS URL (for example `https://finance.example.org`) and terminate TLS in a reverse proxy such as [Caddy](https://caddyserver.com):
+Phones need HTTPS for passkeys and for installing the Home Screen app. Keep the container bound to loopback, choose one permanent HTTPS address, set `PF_ORIGIN` to it, and create your passkey there. Opening the app at any other address will not sign you in.
+
+**With Tailscale** (no domain or certificate to manage): with [MagicDNS and HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) enabled for your tailnet, run this on the host:
+
+```bash
+tailscale serve --bg 3847
+```
+
+It prints an address like `https://myhost.example-tailnet.ts.net`, reachable only from your tailnet. Recreate the container with `--env PF_ORIGIN=<that address>`. Use `serve`, not `funnel`, which would publish the app to the internet.
+
+**With your own reverse proxy**, set `PF_ORIGIN` to its URL (for example `https://finance.example.org`). With [Caddy](https://caddyserver.com) on the same host:
 
 ```caddyfile
 finance.example.org {
-  # For a private LAN/VPN hostname without opening ports 80/443 to the internet,
-  # use a DNS-01 TLS plugin (e.g., Cloudflare/Route53) or `tls internal`.
-  tls {
-    dns cloudflare {env.CF_API_TOKEN}
-  }
+  # A certificate from Caddy's own local authority. Each device must trust
+  # Caddy's root certificate before passkeys will work.
+  tls internal
 
   reverse_proxy 127.0.0.1:3847
 }
 ```
+
+For a publicly trusted certificate without opening ports 80/443, use a DNS-01 challenge instead. That needs a [Caddy build with your DNS provider's plugin](https://caddyserver.com/download); stock Caddy does not include one.
 
 - **DNS:** point the hostname at the proxy host with local DNS or your VPN.
 - **Logs:** do not log full URLs or query strings at the proxy, because one-time passkey invites look like `/?enroll=<token>`.
@@ -190,20 +206,32 @@ podman exec personal-finance node dist/server.mjs --disable-user-verification --
 
 ## Backup and restore
 
-Back up the data volume regularly. It holds everything. The scripts run on the host against the data directory, so find the volume's host path first (`podman volume inspect finance-data`). Both honor `--data-dir`, then `PF_DATA_DIR`, then `./data`. They need Bash, tar and OpenSSL.
+Back up the data volume regularly. It holds everything. The two scripts run on your computer and reach the volume through Podman or Docker, so they work on Linux (rootless or not) and on macOS. They need Bash, tar and OpenSSL. Copy them out of the container once (they are also in this repository):
 
 ```bash
-./backup.sh --data-dir /path/to/finance-data
+podman cp personal-finance:/app/backup.sh .
+podman cp personal-finance:/app/restore.sh .
 ```
 
-Stop the container before restoring, and make sure the container user (UID 1000) can read the restored files. A restore also rolls back passkeys, invitations and settings. It keeps a `.pre-restore-*.bak` copy of any existing `finance.db`.
+**Back up** (the app can keep running). You are asked for a passphrase that protects the master key:
 
 ```bash
-./restore.sh ~/Backups/personal-finance/personal-finance-backup-YYYYMMDD-HHMMSS.tar.gz \
-  --data-dir /path/to/finance-data --keyfile
+bash backup.sh --volume finance-data
 ```
 
-The archive is **not encrypted**. Anyone who has it can read your financial records. The passphrase protects only the exported master key. Store backups somewhere private. Run either script with `--help` for `--out`, `--keyfile` and `--passphrase-file`.
+The archive is saved under `~/Backups/personal-finance/`.
+
+**Restore** with the app stopped. This replaces the volume's data, including passkeys, invitations and settings, with the backup's. The previous database and key are kept in the volume as `*.pre-restore-*.bak`.
+
+```bash
+podman stop personal-finance
+bash restore.sh ~/Backups/personal-finance/personal-finance-backup-YYYYMMDD-HHMMSS.tar.gz --volume finance-data
+podman start personal-finance
+```
+
+With the systemd unit, use `systemctl --user stop personal-finance` and `start` instead. On a new computer, take the script out of the archive with `tar -xzf <archive> restore.sh`, run the same restore command before starting the app for the first time, then open it at the same address so your passkey still works.
+
+The archive is **not encrypted**. Anyone who has it can read your financial records. The passphrase protects only the exported master key. Store backups somewhere private. If you use Docker, replace `podman` with `docker`, and set `PF_ENGINE=docker` if both are installed. If you run the server without a container, or with a bind mount your user can read, pass `--data-dir <dir>` instead of `--volume`. Run either script with `--help` for the other options.
 
 ## Features
 
@@ -229,7 +257,7 @@ The archive is **not encrypted**. Anyone who has it can read your financial reco
 
 ### Customization, Sync & Fallbacks
 - **Draggable Navigation Tabs**: Drag and drop the top navigation tabs to reorder your layout; order is persisted locally in SQLite.
-- **SimpleFIN Management & Auto-Sync**: Access connections, account visibility, and direct SimpleFIN Bridge account links from the top-right **Manage Accounts** / **Connect SimpleFIN** button, with configurable sync windows and daily or weekly automatic syncing.
+- **SimpleFIN Management & Auto-Sync**: Access connections, account visibility, and direct SimpleFIN Bridge account links from the top-right **Add Accounts** / **Manage Accounts** button, with configurable sync windows and daily or weekly automatic syncing.
 - **Optional Manual & Statement Import Fallback**: Track off-platform assets or import `.csv` / `.ofx` / `.qfx` / `.qbo` / text-based `.pdf` statements (including summary-only retirement statements, which update the balance and list the funds invested in) anytime. Every import shows a preview (new vs. already-present rows, statement balance) before anything is saved. PDFs are read locally; scanned or image-only PDFs are rejected.
 - **Instant Demo Mode**: Sample bank accounts, brokerage holdings, historical snapshots, and 90 days of transactions isolated from your live data.
 

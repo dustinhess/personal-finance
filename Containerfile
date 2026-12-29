@@ -6,6 +6,8 @@ WORKDIR /app
 COPY dist/server.mjs dist/app.html ./dist/
 COPY assets/logo.svg assets/apple-touch-icon.png assets/icon-512.png ./assets/
 COPY package.json ./
+# Run on the host: `podman cp <container>:/app/backup.sh .`
+COPY backup.sh restore.sh ./
 
 ENV NODE_ENV=production \
     PF_DATA_DIR=/data \
