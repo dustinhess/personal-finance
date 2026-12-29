@@ -87,9 +87,13 @@ test('budget editor in the bundled dashboard', async t => {
   await t.test('deleting the budget being edited closes the obsolete form', async () => {
     await edit('Fixture B');
     await row('Fixture C').getByTitle('Delete budget').click();
+    assert.equal(await row('Fixture C').count(), 1, 'the first click only asks');
+    await f.getByRole('button', { name: 'Delete', exact: true }).click();
     await row('Fixture C').waitFor({state:'hidden'});
     assert.equal(await f.getByPlaceholder('Monthly limit ($)').inputValue(), '456');
     await row('Fixture B').getByTitle('Delete budget').click();
+    assert.equal(await row('Fixture B').count(), 1, 'the first click only asks');
+    await f.getByRole('button', { name: 'Delete', exact: true }).click();
     await row('Fixture B').waitFor({state:'hidden'});
     assert.equal(await save.isVisible(), false);
   });

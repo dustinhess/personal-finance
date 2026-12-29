@@ -107,6 +107,20 @@ export function BudgetsCard(props: BudgetsCardProps) {
 
   const [saving, setSaving] = useState(false);
   const locked = busy || saving;
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const deleteBudget = async (category: string) => {
+    setConfirmDelete(null);
+    setSaving(true);
+    try {
+      const res = await props.callServerTool('app_delete_budget', { category, periodDays: props.periodDays });
+      if (res.dashboard) props.onDashboard(res.dashboard as DashboardPayload);
+      setForm(current => current?.editing && current.category === category ? null : current);
+    } catch (err) {
+      props.notify('error', (err as Error).message || 'Could not delete budget');
+    } finally {
+      setSaving(false);
+    }
+  };
   const thisMonth = monthKeyOf(new Date());
   const rolloverOptions = Array.from({ length: MAX_ROLLOVER_MONTHS + 1 }, (_, i) => shiftMonth(thisMonth, -i));
 
@@ -205,6 +219,8 @@ export function BudgetsCard(props: BudgetsCardProps) {
               />
             )}
           </div>
+          <label className="pf-inline-field">
+          Period
           <select
             className="pf-select"
             style={{ width: 'auto', fontSize: 12 }}
@@ -214,6 +230,9 @@ export function BudgetsCard(props: BudgetsCardProps) {
             <option value="monthly">Monthly</option>
             <option value="annual">Annual (irregular costs)</option>
           </select>
+          </label>
+          <label className="pf-inline-field">
+          {form.period === 'annual' ? 'Yearly limit' : 'Monthly limit'}
           <input
             className="pf-input"
             type="number"
@@ -223,6 +242,7 @@ export function BudgetsCard(props: BudgetsCardProps) {
             value={form.amount}
             onChange={(e) => setForm((f) => (f ? { ...f, amount: e.target.value } : f))}
           />
+          </label>
           {form.period === 'monthly' && (
             <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
               <input
@@ -298,7 +318,7 @@ export function BudgetsCard(props: BudgetsCardProps) {
                       {fmtMoney(b.periodSpent)} / {fmtMoney(b.periodLimit)} ({b.pctUsed.toFixed(0)}%)
                     </span>
                     <button
-                      className="pf-btn pf-btn-sm"
+                      className="pf-btn pf-btn-sm pf-budget-btn"
                       style={{ padding: '1px 5px' }}
                       disabled={locked}
                       title="Edit budget"
@@ -311,32 +331,31 @@ export function BudgetsCard(props: BudgetsCardProps) {
                       ✎
                     </button>
                     <button
-                      className="pf-btn pf-btn-sm"
+                      className="pf-btn pf-btn-sm pf-budget-btn"
                       style={{ padding: '1px 5px' }}
                       disabled={locked}
                       title="Delete budget"
                       aria-label={`Delete ${b.category} budget`}
-                      onClick={async (e) => {
+                      onClick={(e) => {
                         e.stopPropagation();
-                        setSaving(true);
-                        try {
-                          const res = await props.callServerTool('app_delete_budget', {
-                            category: b.category,
-                            periodDays: props.periodDays,
-                          });
-                          if (res.dashboard) props.onDashboard(res.dashboard as DashboardPayload);
-                          setForm(current => current?.editing && current.category === b.category ? null : current);
-                        } catch (err) {
-                          props.notify('error', (err as Error).message || 'Could not delete budget');
-                        } finally {
-                          setSaving(false);
-                        }
+                        setConfirmDelete(b.category);
                       }}
                     >
                       ✕
                     </button>
                   </div>
                 </div>
+                {confirmDelete === b.category && (
+                  <div className="pf-confirm-row" role="alert" onClick={(e) => e.stopPropagation()}>
+                    <span>Delete the {b.category} budget?</span>
+                    <button type="button" className="pf-btn pf-btn-sm pf-btn-danger" disabled={locked} onClick={() => void deleteBudget(b.category)}>
+                      Delete
+                    </button>
+                    <button type="button" className="pf-btn pf-btn-sm" onClick={() => setConfirmDelete(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                )}
                 <div className="pf-budget-bar">
                   <div
                     style={{
