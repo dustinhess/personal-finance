@@ -184,11 +184,11 @@ A bind mount instead of a named volume must be writable by the container user (U
 
 ### Passkeys and sharing
 
-Under **Manage Access → People Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. Deleting a passkey ends its sessions, and the last owner passkey cannot be deleted.
+Under **Manage Access → People Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. **Remove** on a passkey ends its sessions, **Revoke** cancels a link that has not been used, and both ask for a second tap. The last owner passkey cannot be removed. To add a passkey for yourself, choose **Add passkey on this device**.
 
 **Lock when idle (optional, off by default).** Under **Manage Access → Sign-in security** an owner can have the app lock after 5, 15 or 30 minutes without use. A lock screen then covers it and asks for your passkey again, including when you come back to the app (or reopen the tab) after that long. Unlocking keeps what you were doing. The server enforces the lock, so calling the API directly gets nothing while locked. Only real use (taps, typing, scrolling) postpones the lock, not background refreshes, and `/mcp` clients are not affected. It applies to read-only passkeys too.
 
-Turning it on first asks you to confirm with the passkey you are signed in with, and the server accepts that only if the passkey reports that it verified you. Whether you actually see Face ID, Touch ID, a fingerprint or face unlock, Windows Hello or a PIN depends on where the passkey is saved: the app cannot force that prompt. A passkey saved in a password manager such as Bitwarden may be approved without one while the manager is unlocked. The passkey list shows when each passkey was last used and whether it reported that it verified you. If a passkey cannot unlock the app, sign out from the lock screen, sign in again and turn the lock off.
+Turning it on first asks you to confirm with the passkey you are signed in with, and the server accepts that only if the passkey reports that it verified you. Whether you actually see Face ID, Touch ID, a fingerprint or face unlock, Windows Hello or a PIN depends on where the passkey is saved: the app cannot force that prompt. A passkey saved in a password manager such as Bitwarden may be approved without one while the manager is unlocked. The passkey list shows when each passkey was last used and whether it reported that it verified you. If a passkey cannot unlock the app, choose **Sign out** on the lock screen and sign in again, which does not require that check. An owner can then turn the lock off; a read-only user can ask an owner to.
 
 Signing out revokes that session on the server, so a copied session cookie stops working too. **Sign out all devices** revokes every session.
 
@@ -295,7 +295,7 @@ You do not need to set anything up at install time. Create a key in the app when
 
 The same list shows when each key was last used, and **Revoke** cuts it off at once.
 
-**Alternative: a token in the container settings.** If you would rather manage it there, start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`; shorter than 32 characters is ignored). It is listed under **Manage Access** as **Container token**, with its access level and when it was last used. You must set it to **Read-only** or **Read / Write** because it starts disabled. To remove it, delete the setting and restart.
+**Alternative: a token in the container settings.** If you would rather manage it there, start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`; shorter than 32 characters is ignored). It is listed under **Manage Access → Tool Access** as **Container token**, with its access level and when it was last used. You must set it to **Read-only** or **Read / Write** because it starts disabled. To remove it, delete `PF_MCP_TOKEN` from your `podman run` command or systemd unit, then recreate or restart the container (a plain restart of an existing container keeps its old settings).
 
 Edits are always previewed first (`previewId`) and applied only with `confirm: true`.
 
