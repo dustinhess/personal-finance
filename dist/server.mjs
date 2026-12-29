@@ -161686,6 +161686,24 @@ var MIGRATIONS = [
         last_used_at TEXT
       );
     `)
+  },
+  {
+    version: 5,
+    name: "passkey roles and enrollment invites",
+    up: (db) => db.exec(`
+      ALTER TABLE webauthn_credentials ADD COLUMN role TEXT NOT NULL DEFAULT 'owner';
+
+      CREATE TABLE IF NOT EXISTS webauthn_invites (
+        invite_id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'readonly',
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        used_at TEXT,
+        used_by_credential_id TEXT
+      );
+    `)
   }
 ];
 var userVersion = (db) => Number(db.prepare("PRAGMA user_version").get().user_version);
@@ -168375,11 +168393,11 @@ var FinanceStore = class {
     };
   }
   // -------------------------------------------------------------------------
-  // WebAuthn Passkeys
+  // WebAuthn Passkeys & One-Time Enrollment Invites
   // -------------------------------------------------------------------------
   listWebAuthnCredentials() {
     const rows = this.db.prepare(
-      `SELECT credential_id, public_key, counter, transports, label, created_at, last_used_at
+      `SELECT credential_id, public_key, counter, transports, label, role, created_at, last_used_at
          FROM webauthn_credentials
          ORDER BY created_at ASC`
     ).all();
@@ -168401,6 +168419,7 @@ var FinanceStore = class {
         counter: Number(row.counter) || 0,
         transports,
         label: row.label,
+        role: row.role === "readonly" ? "readonly" : "owner",
         createdAt: row.created_at,
         lastUsedAt: row.last_used_at
       };
@@ -168408,7 +168427,7 @@ var FinanceStore = class {
   }
   getWebAuthnCredential(credentialId) {
     const row = this.db.prepare(
-      `SELECT credential_id, public_key, counter, transports, label, created_at, last_used_at
+      `SELECT credential_id, public_key, counter, transports, label, role, created_at, last_used_at
          FROM webauthn_credentials
          WHERE credential_id = ?`
     ).get(credentialId);
@@ -168430,22 +168449,25 @@ var FinanceStore = class {
       counter: Number(row.counter) || 0,
       transports,
       label: row.label,
+      role: row.role === "readonly" ? "readonly" : "owner",
       createdAt: row.created_at,
       lastUsedAt: row.last_used_at
     };
   }
   saveWebAuthnCredential(cred) {
     const safeLabel = cred.label.trim().slice(0, 80) || "Passkey";
+    const role = cred.role === "readonly" ? "readonly" : "owner";
     const now = (/* @__PURE__ */ new Date()).toISOString();
     this.db.prepare(
-      `INSERT INTO webauthn_credentials (credential_id, public_key, counter, transports, label, created_at, last_used_at)
-         VALUES (?, ?, ?, ?, ?, ?, NULL)`
+      `INSERT INTO webauthn_credentials (credential_id, public_key, counter, transports, label, role, created_at, last_used_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`
     ).run(
       cred.credentialId,
       cred.publicKey,
       Math.max(0, Math.trunc(cred.counter)),
       JSON.stringify(cred.transports),
       safeLabel,
+      role,
       now
     );
   }
@@ -168464,6 +168486,90 @@ var FinanceStore = class {
   clearWebAuthnCredentials() {
     const result = this.db.prepare("DELETE FROM webauthn_credentials").run();
     return Number(result.changes);
+  }
+  createWebAuthnInvite(invite) {
+    const safeLabel = invite.label.trim().slice(0, 80) || "Passkey";
+    const role = invite.role === "owner" ? "owner" : "readonly";
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    this.db.prepare(
+      `INSERT INTO webauthn_invites (invite_id, token_hash, label, role, created_at, expires_at, used_at, used_by_credential_id)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`
+    ).run(invite.inviteId, invite.tokenHash, safeLabel, role, now, invite.expiresAt);
+  }
+  getWebAuthnInviteByHash(tokenHash) {
+    const row = this.db.prepare(
+      `SELECT invite_id, token_hash, label, role, created_at, expires_at, used_at, used_by_credential_id
+         FROM webauthn_invites
+         WHERE token_hash = ?`
+    ).get(tokenHash);
+    if (!row) return null;
+    return {
+      inviteId: row.invite_id,
+      tokenHash: row.token_hash,
+      label: row.label,
+      role: row.role === "owner" ? "owner" : "readonly",
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      usedAt: row.used_at,
+      usedByCredentialId: row.used_by_credential_id
+    };
+  }
+  listPendingWebAuthnInvites(nowIso = (/* @__PURE__ */ new Date()).toISOString()) {
+    const rows = this.db.prepare(
+      `SELECT invite_id, label, role, created_at, expires_at
+         FROM webauthn_invites
+         WHERE used_at IS NULL AND expires_at > ?
+         ORDER BY created_at DESC`
+    ).all(nowIso);
+    return rows.map((row) => ({
+      inviteId: row.invite_id,
+      label: row.label,
+      role: row.role === "owner" ? "owner" : "readonly",
+      createdAt: row.created_at,
+      expiresAt: row.expires_at
+    }));
+  }
+  deleteWebAuthnInvite(inviteId) {
+    const result = this.db.prepare("DELETE FROM webauthn_invites WHERE invite_id = ?").run(inviteId);
+    return Number(result.changes) > 0;
+  }
+  /**
+   * Atomically consumes an unused, unexpired invite link and persists the new
+   * WebAuthn credential. Returns false if the invite was already used, revoked,
+   * or expired.
+   */
+  consumeWebAuthnInviteAndSaveCredential(inviteId, cred, nowIso = (/* @__PURE__ */ new Date()).toISOString()) {
+    const safeLabel = cred.label.trim().slice(0, 80) || "Passkey";
+    const role = cred.role === "owner" ? "owner" : "readonly";
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const updated = this.db.prepare(
+        `UPDATE webauthn_invites
+           SET used_at = ?, used_by_credential_id = ?
+           WHERE invite_id = ? AND used_at IS NULL AND expires_at > ?`
+      ).run(nowIso, cred.credentialId, inviteId, nowIso);
+      if (Number(updated.changes) !== 1) {
+        this.db.exec("ROLLBACK");
+        return false;
+      }
+      this.db.prepare(
+        `INSERT INTO webauthn_credentials (credential_id, public_key, counter, transports, label, role, created_at, last_used_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`
+      ).run(
+        cred.credentialId,
+        cred.publicKey,
+        Math.max(0, Math.trunc(cred.counter)),
+        JSON.stringify(cred.transports),
+        safeLabel,
+        role,
+        nowIso
+      );
+      this.db.exec("COMMIT");
+      return true;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
   }
 };
 function detectPerShareCostBasisAccounts(rows) {
@@ -178787,7 +178893,9 @@ var SESSION_SECRET_SETTING = "web_session_secret";
 var SESSION_EPOCH_SETTING = "web_session_epoch";
 var CHALLENGE_TTL_MS = 5 * 6e4;
 var ROLLING_REFRESH_AFTER_MS = 24 * 60 * 6e4;
-var OWNER_USER_ID = new TextEncoder().encode("personal-finance-owner");
+function hashInviteToken(rawToken) {
+  return crypto5.createHash("sha256").update(rawToken.trim()).digest("hex");
+}
 function resolveWebAuthConfig(host, port) {
   const originEnv = process.env.PF_ORIGIN?.trim();
   const normalizedHost = host === "0.0.0.0" || host === "::" ? "localhost" : host;
@@ -178830,6 +178938,10 @@ function parseCookies(header) {
     if (key) result[key] = decodeURIComponent(val);
   }
   return result;
+}
+function normalizePasskeyRole(input2, fallback) {
+  if (input2 === "owner" || input2 === "readonly") return input2;
+  return fallback;
 }
 var WebAuthManager = class {
   rpId;
@@ -178886,11 +178998,13 @@ var WebAuthManager = class {
     if (!originHeader || typeof originHeader !== "string") return false;
     return originHeader.replace(/\/+$/, "") === this.origin;
   }
-  signSessionCookie(now = Date.now()) {
+  signSessionCookie(now = Date.now(), meta3) {
     const payload = {
       iat: now,
       exp: now + this.sessionTtlMs,
-      v: this.getSessionEpoch()
+      v: this.getSessionEpoch(),
+      ...meta3?.credentialId ? { cid: meta3.credentialId } : {},
+      ...meta3?.role ? { role: meta3.role } : {}
     };
     const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
     const sig = crypto5.createHmac("sha256", this.sessionSecret).update(encoded).digest("base64url");
@@ -178941,36 +179055,60 @@ var WebAuthManager = class {
     return payload;
   }
   /**
-   * Returns whether the request carries a valid session cookie and performs a
-   * rolling refresh if the cookie is older than 24 hours.
+   * Resolves the authenticated session and its live role from SQLite.
+   * Deleting a passkey immediately invalidates any cookie carrying its `cid`.
    */
-  checkSession(req, res) {
+  getSessionInfo(req, res) {
     const cookies = parseCookies(req.headers.cookie);
     const payload = this.verifySessionToken(cookies[SESSION_COOKIE_NAME]);
-    if (!payload) return false;
-    if (res && !res.headersSent && Date.now() - payload.iat >= ROLLING_REFRESH_AFTER_MS) {
-      res.setHeader("Set-Cookie", this.formatSessionSetCookie(this.signSessionCookie()));
+    if (!payload) return { authenticated: false };
+    let role = payload.role === "readonly" ? "readonly" : "owner";
+    let credentialId = null;
+    if (payload.cid) {
+      const cred = this.store.getWebAuthnCredential(payload.cid);
+      if (!cred) return { authenticated: false };
+      role = cred.role;
+      credentialId = cred.credentialId;
     }
-    return true;
+    if (res && !res.headersSent && Date.now() - payload.iat >= ROLLING_REFRESH_AFTER_MS) {
+      res.setHeader(
+        "Set-Cookie",
+        this.formatSessionSetCookie(
+          this.signSessionCookie(Date.now(), {
+            ...credentialId ? { credentialId } : {},
+            role
+          })
+        )
+      );
+    }
+    return { authenticated: true, role, credentialId };
+  }
+  checkSession(req, res) {
+    return this.getSessionInfo(req, res).authenticated;
   }
   getStatus(req, res) {
-    const authenticated = this.checkSession(req, res);
+    const session = this.getSessionInfo(req, res);
     const creds = this.store.listWebAuthnCredentials();
     const hasPasskeys = creds.length > 0;
     const status = {
-      authenticated,
+      authenticated: session.authenticated,
       needsSetup: !hasPasskeys,
       hasPasskeys,
       rpId: this.rpId
     };
-    if (authenticated) {
-      status.passkeys = creds.map((c) => ({
-        credentialId: c.credentialId,
-        label: c.label,
-        transports: c.transports,
-        createdAt: c.createdAt,
-        lastUsedAt: c.lastUsedAt
-      }));
+    if (session.authenticated) {
+      status.role = session.role;
+      if (session.role === "owner") {
+        status.passkeys = creds.map((c) => ({
+          credentialId: c.credentialId,
+          label: c.label,
+          role: c.role,
+          transports: c.transports,
+          createdAt: c.createdAt,
+          lastUsedAt: c.lastUsedAt
+        }));
+        status.invites = this.store.listPendingWebAuthnInvites();
+      }
     }
     return status;
   }
@@ -178978,18 +179116,78 @@ var WebAuthManager = class {
     if (!this.bootstrapToken || !token || typeof token !== "string") return false;
     return constantTimeEqual(token.trim(), this.bootstrapToken);
   }
+  // -------------------------------------------------------------------------
+  // One-Time Enrollment Invites
+  // -------------------------------------------------------------------------
+  createInvite(label, roleInput, expiresHoursInput) {
+    const role = normalizePasskeyRole(roleInput, "readonly");
+    const hoursRaw = Number(expiresHoursInput);
+    const expiresHours = Number.isFinite(hoursRaw) ? Math.min(168, Math.max(1, Math.round(hoursRaw))) : 24;
+    const safeLabel = typeof label === "string" && label.trim() ? label.trim().slice(0, 80) : role === "owner" ? "Owner Passkey" : "Read-only Passkey";
+    const inviteId = crypto5.randomBytes(12).toString("base64url");
+    const rawToken = crypto5.randomBytes(24).toString("hex");
+    const tokenHash = hashInviteToken(rawToken);
+    const expiresAt = new Date(Date.now() + expiresHours * 36e5).toISOString();
+    this.store.createWebAuthnInvite({
+      inviteId,
+      tokenHash,
+      label: safeLabel,
+      role,
+      expiresAt
+    });
+    return {
+      inviteId,
+      url: `${this.origin}/?enroll=${encodeURIComponent(rawToken)}`,
+      label: safeLabel,
+      role,
+      expiresAt
+    };
+  }
+  inspectInvite(rawToken) {
+    if (!rawToken || typeof rawToken !== "string" || !rawToken.trim()) {
+      return { ok: false, status: 400, error: "Missing enrollment token." };
+    }
+    const invite = this.store.getWebAuthnInviteByHash(hashInviteToken(rawToken));
+    if (!invite) {
+      return { ok: false, status: 404, error: "Enrollment link not found or revoked." };
+    }
+    if (invite.usedAt) {
+      return { ok: false, status: 410, error: "This enrollment link has already been used." };
+    }
+    if (Date.parse(invite.expiresAt) <= Date.now()) {
+      return { ok: false, status: 410, error: "This enrollment link has expired." };
+    }
+    return {
+      ok: true,
+      inviteId: invite.inviteId,
+      label: invite.label,
+      role: invite.role,
+      expiresAt: invite.expiresAt
+    };
+  }
+  revokeInvite(inviteId) {
+    if (!this.store.deleteWebAuthnInvite(inviteId)) {
+      return { ok: false, status: 404, error: "Invite link not found." };
+    }
+    return { ok: true };
+  }
+  // -------------------------------------------------------------------------
+  // Challenges & WebAuthn Flows
+  // -------------------------------------------------------------------------
   pruneChallenges(now = Date.now()) {
     for (const [id, entry] of this.challenges) {
       if (entry.expiresAt <= now) this.challenges.delete(id);
     }
   }
-  saveChallenge(kind, challenge, label) {
+  saveChallenge(kind, challenge, extra) {
     this.pruneChallenges();
     const id = crypto5.randomBytes(16).toString("base64url");
     this.challenges.set(id, {
       challenge,
       kind,
-      label,
+      label: extra?.label,
+      role: extra?.role,
+      inviteId: extra?.inviteId,
       expiresAt: Date.now() + CHALLENGE_TTL_MS
     });
     return id;
@@ -179004,27 +179202,52 @@ var WebAuthManager = class {
   }
   /**
    * Authorizes a registration request:
-   * - If zero passkeys exist, requires the one-time setup token.
-   * - If at least one passkey exists, requires an authenticated session.
+   * - If zero passkeys exist, requires the one-time setup token (grants `owner`).
+   * - If `inviteToken` is provided, validates the one-time invite link (bound role).
+   * - Otherwise requires an authenticated `owner` session.
    */
-  canRegister(req, setupToken) {
+  canRegister(req, opts) {
     if (!this.hasPasskeys()) {
-      if (!this.validateBootstrapToken(setupToken)) {
-        return { ok: false, status: 403, error: "Invalid setup token. Check the server startup log for the one-time token." };
+      if (!this.validateBootstrapToken(opts?.setupToken)) {
+        return {
+          ok: false,
+          status: 403,
+          error: "Invalid setup token. Check the server startup log for the one-time token."
+        };
       }
-      return { ok: true };
+      return { ok: true, role: "owner" };
     }
-    if (this.checkSession(req)) return { ok: true };
-    return { ok: false, status: 403, error: "Passkey registration is locked. Sign in with an existing passkey to add another." };
+    if (opts?.inviteToken) {
+      const invite = this.inspectInvite(opts.inviteToken);
+      if (!invite.ok) return invite;
+      return {
+        ok: true,
+        role: invite.role,
+        inviteId: invite.inviteId,
+        defaultLabel: invite.label
+      };
+    }
+    const session = this.getSessionInfo(req);
+    if (session.authenticated && session.role === "owner") {
+      return { ok: true, role: normalizePasskeyRole(opts?.role, "owner") };
+    }
+    return {
+      ok: false,
+      status: 403,
+      error: "Passkey registration is locked. Ask an owner for a one-time enrollment link."
+    };
   }
-  async beginRegistration(label) {
+  async beginRegistration(params = {}) {
     const existing = this.store.listWebAuthnCredentials();
+    const role = params.role === "readonly" ? "readonly" : "owner";
+    const safeLabel = typeof params.label === "string" && params.label.trim() ? params.label.trim().slice(0, 80) : role === "owner" ? "Owner Passkey" : "Read-only Passkey";
+    const uniqueUserId = new Uint8Array(crypto5.randomBytes(16));
     const options = await generateRegistrationOptions({
       rpName: "Personal Finance",
       rpID: this.rpId,
-      userID: OWNER_USER_ID,
-      userName: "owner",
-      userDisplayName: "Personal Finance Owner",
+      userID: uniqueUserId,
+      userName: safeLabel,
+      userDisplayName: safeLabel,
       attestationType: "none",
       excludeCredentials: existing.map((c) => ({
         id: c.credentialId,
@@ -179038,9 +179261,12 @@ var WebAuthManager = class {
         userVerification: "preferred"
       }
     });
-    const safeLabel = typeof label === "string" && label.trim() ? label.trim().slice(0, 80) : "Passkey";
-    const challengeId = this.saveChallenge("registration", options.challenge, safeLabel);
-    return { challengeId, options };
+    const challengeId = this.saveChallenge("registration", options.challenge, {
+      label: safeLabel,
+      role,
+      inviteId: params.inviteId
+    });
+    return { challengeId, options, role, label: safeLabel };
   }
   async finishRegistration(challengeId, response, labelOverride) {
     const pending = this.consumeChallenge(challengeId, "registration");
@@ -179064,19 +179290,30 @@ var WebAuthManager = class {
     }
     const { credential } = verification.registrationInfo;
     const transports = credential.transports ?? response.response.transports ?? [];
+    const role = pending.role === "readonly" ? "readonly" : "owner";
     const label = (typeof labelOverride === "string" && labelOverride.trim() ? labelOverride : pending.label) || "Passkey";
-    this.store.saveWebAuthnCredential({
+    const credRecord = {
       credentialId: credential.id,
       publicKey: Buffer.from(credential.publicKey).toString("base64url"),
       counter: credential.counter,
       transports,
-      label
-    });
-    const sessionToken = this.signSessionCookie();
+      label,
+      role
+    };
+    if (pending.inviteId) {
+      const saved = this.store.consumeWebAuthnInviteAndSaveCredential(pending.inviteId, credRecord);
+      if (!saved) {
+        return { ok: false, status: 410, error: "This enrollment link has expired or already been used." };
+      }
+    } else {
+      this.store.saveWebAuthnCredential(credRecord);
+    }
+    const sessionToken = this.signSessionCookie(Date.now(), { credentialId: credential.id, role });
     return {
       ok: true,
       credentialId: credential.id,
       label,
+      role,
       setCookie: this.formatSessionSetCookie(sessionToken)
     };
   }
@@ -179124,19 +179361,27 @@ var WebAuthManager = class {
       return { ok: false, status: 401, error: "Passkey sign-in failed." };
     }
     this.store.updateWebAuthnCounter(stored.credentialId, verification.authenticationInfo.newCounter);
-    const sessionToken = this.signSessionCookie();
+    const sessionToken = this.signSessionCookie(Date.now(), {
+      credentialId: stored.credentialId,
+      role: stored.role
+    });
     return {
       ok: true,
+      role: stored.role,
       setCookie: this.formatSessionSetCookie(sessionToken)
     };
   }
   deletePasskey(credentialId) {
     const creds = this.store.listWebAuthnCredentials();
-    if (!creds.some((c) => c.credentialId === credentialId)) {
+    const target = creds.find((c) => c.credentialId === credentialId);
+    if (!target) {
       return { ok: false, status: 404, error: "Passkey not found." };
     }
-    if (creds.length <= 1) {
-      return { ok: false, status: 400, error: "Cannot delete the last remaining passkey." };
+    if (target.role === "owner") {
+      const ownerCount = creds.filter((c) => c.role === "owner").length;
+      if (ownerCount <= 1) {
+        return { ok: false, status: 400, error: "Cannot delete the last remaining owner passkey." };
+      }
     }
     this.store.deleteWebAuthnCredential(credentialId);
     return { ok: true };
@@ -179147,6 +179392,30 @@ var WebAuthManager = class {
 var MAX_TOOL_BODY_BYTES = 20 * 1024 * 1024;
 var MAX_AUTH_BODY_BYTES = 256 * 1024;
 var MAX_MCP_BODY_BYTES = 20 * 1024 * 1024;
+var READONLY_ALLOWED_TOOLS = /* @__PURE__ */ new Set([
+  "app_get_dashboard",
+  "app_query_transactions",
+  "app_investment_history",
+  "app_investment_savings",
+  "app_list_pattern_rules",
+  "app_preview_pattern_rules",
+  "app_get_report",
+  "app_export_report",
+  "open_personal_finance",
+  "get_accounts_overview",
+  "get_investment_holdings",
+  "get_transactions",
+  "get_spending_breakdown",
+  "get_recurring_bills",
+  "get_safe_to_pay",
+  "get_financial_alerts",
+  "get_other_income",
+  "list_categories",
+  "get_budget_status",
+  "get_monthly_trend",
+  "get_net_worth_history",
+  "list_uncategorized"
+]);
 function resolveAssetsDir(appHtmlPath, explicit) {
   if (explicit) return explicit;
   const adjacent = path6.resolve(path6.dirname(appHtmlPath), "../assets");
@@ -179267,6 +179536,10 @@ function buildPwaHostHtml() {
         --muted: #64748b;
         --accent: #0f766e;
         --accent-hover: #0d9488;
+        --accent-soft: #ecfdf5;
+        --accent-text: #065f46;
+        --indigo-soft: #eef2ff;
+        --indigo-text: #3730a3;
         --danger: #b91c1c;
         --danger-bg: #fef2f2;
       }
@@ -179279,6 +179552,10 @@ function buildPwaHostHtml() {
           --muted: #94a3b8;
           --accent: #10b981;
           --accent-hover: #34d399;
+          --accent-soft: rgba(16, 185, 129, 0.16);
+          --accent-text: #6ee7b7;
+          --indigo-soft: rgba(99, 102, 241, 0.2);
+          --indigo-text: #c7d2fe;
           --danger: #fca5a5;
           --danger-bg: rgba(127, 29, 29, 0.35);
         }
@@ -179322,18 +179599,20 @@ function buildPwaHostHtml() {
       #auth-view.hidden { display: none; }
       .card {
         width: 100%;
-        max-width: 400px;
+        max-width: 420px;
+        max-height: 92vh;
+        overflow-y: auto;
         background: var(--card);
         border: 1px solid var(--border);
         border-radius: 18px;
-        padding: 28px 24px;
-        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.1);
+        padding: 24px 22px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
       }
       .brand {
         display: flex;
         align-items: center;
         gap: 12px;
-        margin-bottom: 18px;
+        margin-bottom: 16px;
       }
       .brand img {
         width: 44px;
@@ -179342,40 +179621,45 @@ function buildPwaHostHtml() {
       }
       h1 {
         margin: 0;
-        font-size: 20px;
+        font-size: 19px;
         font-weight: 650;
         letter-spacing: -0.02em;
       }
       p.sub {
         margin: 4px 0 0;
         color: var(--muted);
-        font-size: 14px;
+        font-size: 13.5px;
         line-height: 1.45;
       }
       label {
         display: block;
-        margin-top: 14px;
-        margin-bottom: 6px;
-        font-size: 13px;
+        margin-top: 12px;
+        margin-bottom: 5px;
+        font-size: 12.5px;
         font-weight: 500;
       }
-      input[type="text"], input[type="password"] {
+      input[type="text"], input[type="password"], select {
         width: 100%;
-        min-height: 44px;
-        padding: 10px 12px;
+        min-height: 42px;
+        padding: 9px 11px;
         border-radius: 10px;
         border: 1px solid var(--border);
         background: var(--bg);
         color: var(--text);
-        font-size: 16px;
+        font-size: 15px;
+      }
+      .grid-2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
       }
       button.primary, button.secondary, button.danger {
         width: 100%;
-        min-height: 44px;
-        margin-top: 16px;
-        padding: 10px 16px;
-        border-radius: 12px;
-        font-size: 15px;
+        min-height: 42px;
+        margin-top: 12px;
+        padding: 9px 14px;
+        border-radius: 11px;
+        font-size: 14px;
         font-weight: 600;
         cursor: pointer;
         border: 1px solid transparent;
@@ -179396,16 +179680,22 @@ function buildPwaHostHtml() {
         border-color: transparent;
       }
       button:disabled { opacity: 0.6; cursor: wait; }
-      .error {
+      .error, .notice {
         margin-top: 12px;
         padding: 10px 12px;
         border-radius: 10px;
-        background: var(--danger-bg);
-        color: var(--danger);
         font-size: 13px;
         display: none;
       }
-      .error.visible { display: block; }
+      .error {
+        background: var(--danger-bg);
+        color: var(--danger);
+      }
+      .notice {
+        background: var(--accent-soft);
+        color: var(--accent-text);
+      }
+      .error.visible, .notice.visible { display: block; }
       .backdrop {
         position: fixed;
         inset: 0;
@@ -179414,36 +179704,56 @@ function buildPwaHostHtml() {
         display: none;
         align-items: center;
         justify-content: center;
-        padding: 20px;
+        padding: 16px;
       }
       .backdrop.visible { display: flex; }
-      .passkey-row {
+      .list-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        padding: 10px 0;
+        padding: 9px 0;
         border-bottom: 1px solid var(--border);
       }
-      .passkey-row:last-child { border-bottom: 0; }
-      .passkey-meta { font-size: 12px; color: var(--muted); }
-      .passkey-del {
+      .list-row:last-child { border-bottom: 0; }
+      .item-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 14px;
+        font-weight: 500;
+        flex-wrap: wrap;
+      }
+      .item-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+      .role-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .role-owner { background: var(--accent-soft); color: var(--accent-text); }
+      .role-readonly { background: var(--indigo-soft); color: var(--indigo-text); }
+      .mini-btn {
         width: auto;
-        min-height: 32px;
+        min-height: 30px;
         margin: 0;
         padding: 4px 10px;
         font-size: 12px;
+        font-weight: 600;
         border-radius: 8px;
         background: var(--danger-bg);
         color: var(--danger);
         border: 0;
         cursor: pointer;
+        flex-shrink: 0;
       }
       .row-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 12px;
+        margin-bottom: 10px;
       }
       .close-btn {
         background: transparent;
@@ -179455,11 +179765,42 @@ function buildPwaHostHtml() {
         cursor: pointer;
       }
       .section-sep {
-        margin: 18px 0 8px;
-        font-size: 12px;
+        margin: 18px 0 6px;
+        font-size: 11px;
+        font-weight: 600;
         text-transform: uppercase;
         letter-spacing: 0.06em;
         color: var(--muted);
+      }
+      .invite-box {
+        margin-top: 10px;
+        padding: 10px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        display: none;
+      }
+      .invite-box.visible { display: block; }
+      .invite-box input {
+        font-size: 12.5px;
+        min-height: 36px;
+      }
+      .invite-actions {
+        display: flex;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .invite-actions button {
+        margin-top: 0;
+        min-height: 34px;
+        font-size: 13px;
+      }
+      .invite-summary {
+        padding: 12px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        margin-bottom: 6px;
       }
     </style>
   </head>
@@ -179485,17 +179826,67 @@ function buildPwaHostHtml() {
     <div id="account-modal" class="backdrop" role="dialog" aria-modal="true" aria-labelledby="account-title">
       <section class="card">
         <div class="row-header">
-          <h1 id="account-title">Passkeys & Session</h1>
+          <h1 id="account-title">Passkeys &amp; Access</h1>
           <button id="close-modal" class="close-btn" type="button">Done</button>
         </div>
-        <div class="section-sep">Registered passkeys</div>
-        <div id="passkey-list"></div>
-        <label for="new-passkey-label">Add another passkey</label>
-        <input id="new-passkey-label" type="text" placeholder="e.g. Laptop or Bitwarden backup" maxlength="80" />
-        <button id="add-passkey-btn" class="primary" type="button">Register passkey</button>
-        <button id="logout-btn" class="secondary" type="button">Sign out</button>
-        <button id="logout-all-btn" class="danger" type="button">Sign out all devices</button>
-        <div id="modal-error" class="error" role="alert"></div>
+
+        <div id="modal-notice" class="notice" role="status" style="margin-top:0;margin-bottom:10px"></div>
+        <div id="modal-error" class="error" role="alert" style="margin-top:0;margin-bottom:10px"></div>
+
+        <div id="owner-panel">
+          <div class="section-sep">Registered passkeys</div>
+          <div id="passkey-list"></div>
+
+          <div class="section-sep">Share one-time enrollment link</div>
+          <label for="invite-label">Label for new passkey</label>
+          <input id="invite-label" type="text" placeholder="e.g. Spouse iPhone" maxlength="80" />
+          <div class="grid-2">
+            <div>
+              <label for="invite-role">Access</label>
+              <select id="invite-role">
+                <option value="readonly" selected>Read-only</option>
+                <option value="owner">Owner (full access)</option>
+              </select>
+            </div>
+            <div>
+              <label for="invite-expiry">Expires in</label>
+              <select id="invite-expiry">
+                <option value="1">1 hour</option>
+                <option value="24" selected>24 hours</option>
+                <option value="168">7 days</option>
+              </select>
+            </div>
+          </div>
+          <button id="create-invite-btn" class="primary" type="button">Generate one-time link</button>
+
+          <div id="invite-result" class="invite-box">
+            <input id="invite-url" type="text" readonly aria-label="One-time enrollment URL" />
+            <div class="invite-actions">
+              <button id="copy-invite-btn" class="secondary" type="button">Copy link</button>
+              <button id="share-invite-btn" class="secondary" type="button" style="display:none">Share</button>
+            </div>
+          </div>
+
+          <div id="pending-invites-wrap" style="display:none">
+            <div class="section-sep">Pending invite links</div>
+            <div id="invite-list"></div>
+          </div>
+
+          <div class="section-sep">This device</div>
+          <button id="add-passkey-btn" class="secondary" type="button">Add passkey on this device</button>
+          <button id="logout-btn" class="secondary" type="button">Sign out</button>
+          <button id="logout-all-btn" class="danger" type="button">Sign out all devices</button>
+        </div>
+
+        <div id="readonly-panel" style="display:none">
+          <div class="invite-summary">
+            <span class="role-badge role-readonly">Read-only</span>
+            <p class="sub" style="margin-top:8px">
+              This passkey has view-only access to accounts, transactions, investments, budgets, and reports. Changes and syncing are disabled.
+            </p>
+          </div>
+          <button id="ro-logout-btn" class="secondary" type="button">Sign out</button>
+        </div>
       </section>
     </div>
 
@@ -179508,18 +179899,44 @@ function buildPwaHostHtml() {
         const appShell = document.getElementById('app-shell');
         const appFrame = document.getElementById('app-frame');
         const accountModal = document.getElementById('account-modal');
+        const accountTitle = document.getElementById('account-title');
         const closeModalBtn = document.getElementById('close-modal');
+        const ownerPanel = document.getElementById('owner-panel');
+        const readonlyPanel = document.getElementById('readonly-panel');
         const passkeyList = document.getElementById('passkey-list');
-        const newPasskeyLabel = document.getElementById('new-passkey-label');
+        const inviteLabel = document.getElementById('invite-label');
+        const inviteRole = document.getElementById('invite-role');
+        const inviteExpiry = document.getElementById('invite-expiry');
+        const createInviteBtn = document.getElementById('create-invite-btn');
+        const inviteResult = document.getElementById('invite-result');
+        const inviteUrl = document.getElementById('invite-url');
+        const copyInviteBtn = document.getElementById('copy-invite-btn');
+        const shareInviteBtn = document.getElementById('share-invite-btn');
+        const pendingInvitesWrap = document.getElementById('pending-invites-wrap');
+        const inviteList = document.getElementById('invite-list');
         const addPasskeyBtn = document.getElementById('add-passkey-btn');
         const logoutBtn = document.getElementById('logout-btn');
         const logoutAllBtn = document.getElementById('logout-all-btn');
+        const roLogoutBtn = document.getElementById('ro-logout-btn');
+        const modalNotice = document.getElementById('modal-notice');
         const modalError = document.getElementById('modal-error');
 
         let currentStatus = null;
         let frameLoaded = false;
+        let loadedRole = null;
 
-        function setError(el, msg) {
+        // Read and immediately strip any one-time enrollment token from the URL bar.
+        const initialParams = new URLSearchParams(window.location.search);
+        let pendingEnrollToken = initialParams.get('enroll');
+        if (pendingEnrollToken) {
+          window.history.replaceState({}, '', '/');
+        }
+
+        if (typeof navigator.share === 'function') {
+          shareInviteBtn.style.display = '';
+        }
+
+        function setMsg(el, msg) {
           if (!msg) {
             el.textContent = '';
             el.classList.remove('visible');
@@ -179527,6 +179944,14 @@ function buildPwaHostHtml() {
             el.textContent = msg;
             el.classList.add('visible');
           }
+        }
+
+        function roleBadge(role) {
+          const span = document.createElement('span');
+          const isOwner = role === 'owner';
+          span.className = 'role-badge ' + (isOwner ? 'role-owner' : 'role-readonly');
+          span.textContent = isOwner ? 'Owner' : 'Read-only';
+          return span;
         }
 
         function b64urlToBuf(str) {
@@ -179608,19 +180033,78 @@ function buildPwaHostHtml() {
           return data;
         }
 
-        function showApp() {
+        function showApp(status) {
           authView.classList.add('hidden');
           appShell.classList.add('visible');
-          if (!frameLoaded) {
+          if (!frameLoaded || loadedRole !== status.role) {
             frameLoaded = true;
+            loadedRole = status.role || 'owner';
             appFrame.src = '/app';
           }
+        }
+
+        function showInviteEnroll(token, invite) {
+          appShell.classList.remove('visible');
+          authView.classList.remove('hidden');
+          setMsg(authError, '');
+          authBody.innerHTML = '';
+          authSubtitle.textContent = 'You were invited to enroll a passkey for this Personal Finance server.';
+
+          const box = document.createElement('div');
+          box.className = 'invite-summary';
+          const title = document.createElement('div');
+          title.className = 'item-title';
+          const name = document.createElement('span');
+          name.textContent = invite.label;
+          title.append(name, roleBadge(invite.role));
+          const meta = document.createElement('div');
+          meta.className = 'item-meta';
+          meta.textContent = 'One-time link \xB7 Expires ' + new Date(invite.expiresAt).toLocaleString();
+          box.append(title, meta);
+
+          const btn = document.createElement('button');
+          btn.className = 'primary';
+          btn.type = 'button';
+          btn.textContent = 'Create passkey & sign in';
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            setMsg(authError, '');
+            try {
+              const { challengeId, options } = await apiJson('/auth/register/options', {
+                method: 'POST',
+                body: JSON.stringify({ inviteToken: token, label: invite.label }),
+              });
+              const cred = await navigator.credentials.create({ publicKey: toCreationOptions(options) });
+              if (!cred) throw new Error('Passkey creation was cancelled.');
+              await apiJson('/auth/register/verify', {
+                method: 'POST',
+                body: JSON.stringify({ challengeId, label: invite.label, response: serializeCredential(cred) }),
+              });
+              pendingEnrollToken = null;
+              await refresh();
+            } catch (err) {
+              setMsg(authError, err.message || 'Could not enroll passkey.');
+            } finally {
+              btn.disabled = false;
+            }
+          });
+
+          const cancel = document.createElement('button');
+          cancel.className = 'secondary';
+          cancel.type = 'button';
+          cancel.textContent = 'Back to sign in';
+          cancel.addEventListener('click', async () => {
+            pendingEnrollToken = null;
+            await refresh();
+          });
+
+          authBody.append(box, btn, cancel);
         }
 
         function showAuth(status) {
           appShell.classList.remove('visible');
           authView.classList.remove('hidden');
-          setError(authError, '');
+          setMsg(authError, '');
           authBody.innerHTML = '';
 
           if (status.needsSetup) {
@@ -179636,7 +180120,7 @@ function buildPwaHostHtml() {
               ev.preventDefault();
               const btn = form.querySelector('button');
               btn.disabled = true;
-              setError(authError, '');
+              setMsg(authError, '');
               try {
                 const setupToken = document.getElementById('setup-token').value.trim();
                 const label = document.getElementById('passkey-label').value.trim() || 'Passkey';
@@ -179652,7 +180136,7 @@ function buildPwaHostHtml() {
                 });
                 await refresh();
               } catch (err) {
-                setError(authError, err.message || 'Could not create passkey.');
+                setMsg(authError, err.message || 'Could not create passkey.');
               } finally {
                 btn.disabled = false;
               }
@@ -179666,7 +180150,7 @@ function buildPwaHostHtml() {
             btn.textContent = 'Sign in with passkey';
             btn.addEventListener('click', async () => {
               btn.disabled = true;
-              setError(authError, '');
+              setMsg(authError, '');
               try {
                 const { challengeId, options } = await apiJson('/auth/login/options', {
                   method: 'POST',
@@ -179680,7 +180164,7 @@ function buildPwaHostHtml() {
                 });
                 await refresh();
               } catch (err) {
-                setError(authError, err.message || 'Passkey sign-in failed.');
+                setMsg(authError, err.message || 'Passkey sign-in failed.');
               } finally {
                 btn.disabled = false;
               }
@@ -179695,32 +180179,37 @@ function buildPwaHostHtml() {
             passkeyList.textContent = 'None';
             return;
           }
+          const ownerCount = passkeys.filter((p) => p.role === 'owner').length;
           for (const pk of passkeys) {
             const row = document.createElement('div');
-            row.className = 'passkey-row';
+            row.className = 'list-row';
             const info = document.createElement('div');
             const title = document.createElement('div');
-            title.textContent = pk.label;
+            title.className = 'item-title';
+            const name = document.createElement('span');
+            name.textContent = pk.label;
+            title.append(name, roleBadge(pk.role));
             const meta = document.createElement('div');
-            meta.className = 'passkey-meta';
+            meta.className = 'item-meta';
             meta.textContent = pk.lastUsedAt
               ? 'Last used ' + new Date(pk.lastUsedAt).toLocaleDateString()
               : 'Added ' + new Date(pk.createdAt).toLocaleDateString();
             info.append(title, meta);
             row.appendChild(info);
-            if (passkeys.length > 1) {
+            const canDelete = !(pk.role === 'owner' && ownerCount <= 1);
+            if (canDelete) {
               const del = document.createElement('button');
-              del.className = 'passkey-del';
+              del.className = 'mini-btn';
               del.type = 'button';
               del.textContent = 'Remove';
               del.addEventListener('click', async () => {
-                setError(modalError, '');
+                setMsg(modalError, '');
                 try {
                   await apiJson('/auth/passkeys/' + encodeURIComponent(pk.credentialId), { method: 'DELETE' });
                   await refresh();
-                  renderPasskeyList(currentStatus.passkeys);
+                  renderAccountModal();
                 } catch (err) {
-                  setError(modalError, err.message || 'Failed to remove passkey.');
+                  setMsg(modalError, err.message || 'Failed to remove passkey.');
                 }
               });
               row.appendChild(del);
@@ -179729,25 +180218,97 @@ function buildPwaHostHtml() {
           }
         }
 
+        function renderInviteList(invites) {
+          inviteList.innerHTML = '';
+          if (!invites || invites.length === 0) {
+            pendingInvitesWrap.style.display = 'none';
+            return;
+          }
+          pendingInvitesWrap.style.display = '';
+          for (const inv of invites) {
+            const row = document.createElement('div');
+            row.className = 'list-row';
+            const info = document.createElement('div');
+            const title = document.createElement('div');
+            title.className = 'item-title';
+            const name = document.createElement('span');
+            name.textContent = inv.label;
+            title.append(name, roleBadge(inv.role));
+            const meta = document.createElement('div');
+            meta.className = 'item-meta';
+            meta.textContent = 'Expires ' + new Date(inv.expiresAt).toLocaleString();
+            info.append(title, meta);
+            const rev = document.createElement('button');
+            rev.className = 'mini-btn';
+            rev.type = 'button';
+            rev.textContent = 'Revoke';
+            rev.addEventListener('click', async () => {
+              setMsg(modalError, '');
+              try {
+                await apiJson('/auth/invites/' + encodeURIComponent(inv.inviteId), { method: 'DELETE' });
+                await refresh();
+                renderAccountModal();
+              } catch (err) {
+                setMsg(modalError, err.message || 'Failed to revoke link.');
+              }
+            });
+            row.append(info, rev);
+            inviteList.appendChild(row);
+          }
+        }
+
+        function renderAccountModal() {
+          const isOwner = currentStatus && currentStatus.role === 'owner';
+          accountTitle.textContent = isOwner ? 'Passkeys & Access' : 'Account';
+          ownerPanel.style.display = isOwner ? '' : 'none';
+          readonlyPanel.style.display = isOwner ? 'none' : '';
+          if (isOwner) {
+            renderPasskeyList(currentStatus.passkeys);
+            renderInviteList(currentStatus.invites);
+          }
+        }
+
         async function refresh() {
           try {
+            if (pendingEnrollToken) {
+              try {
+                const invite = await apiJson('/auth/invites/inspect', {
+                  method: 'POST',
+                  body: JSON.stringify({ token: pendingEnrollToken }),
+                });
+                showInviteEnroll(pendingEnrollToken, invite);
+                return;
+              } catch (err) {
+                pendingEnrollToken = null;
+                currentStatus = await apiJson('/auth/status');
+                if (currentStatus.authenticated) {
+                  showApp(currentStatus);
+                } else {
+                  showAuth(currentStatus);
+                }
+                setMsg(authError, err.message || 'Invalid enrollment link.');
+                return;
+              }
+            }
             currentStatus = await apiJson('/auth/status');
             if (currentStatus.authenticated) {
-              showApp();
+              showApp(currentStatus);
             } else {
               frameLoaded = false;
+              loadedRole = null;
               appFrame.src = 'about:blank';
               showAuth(currentStatus);
             }
           } catch (err) {
             authSubtitle.textContent = 'Unable to connect to server.';
-            setError(authError, err.message || 'Connection error.');
+            setMsg(authError, err.message || 'Connection error.');
           }
         }
 
         function openPasskeysModal() {
-          setError(modalError, '');
-          renderPasskeyList(currentStatus && currentStatus.passkeys);
+          setMsg(modalError, '');
+          setMsg(modalNotice, '');
+          renderAccountModal();
           accountModal.classList.add('visible');
         }
 
@@ -179767,7 +180328,11 @@ function buildPwaHostHtml() {
                 protocolVersion: msg.params && msg.params.protocolVersion,
                 hostInfo: { name: 'personal-finance-pwa', version: '${APP_VERSION}' },
                 hostCapabilities: {},
-                hostContext: { theme: currentTheme(), pwaPasskeys: true },
+                hostContext: {
+                  theme: currentTheme(),
+                  pwaPasskeys: true,
+                  pwaRole: (currentStatus && currentStatus.role) || 'owner',
+                },
               };
             } else if (msg.method === 'tools/call') {
               const res = await fetch('/api/tool', {
@@ -179806,14 +180371,62 @@ function buildPwaHostHtml() {
         accountModal.addEventListener('click', (ev) => {
           if (ev.target === accountModal) accountModal.classList.remove('visible');
         });
+
+        createInviteBtn.addEventListener('click', async () => {
+          createInviteBtn.disabled = true;
+          setMsg(modalError, '');
+          setMsg(modalNotice, '');
+          try {
+            const label = inviteLabel.value.trim() || (inviteRole.value === 'owner' ? 'Owner Passkey' : 'Read-only Passkey');
+            const created = await apiJson('/auth/invites', {
+              method: 'POST',
+              body: JSON.stringify({
+                label,
+                role: inviteRole.value,
+                expiresHours: Number(inviteExpiry.value),
+              }),
+            });
+            inviteUrl.value = created.url;
+            inviteResult.classList.add('visible');
+            inviteLabel.value = '';
+            setMsg(modalNotice, 'One-time link created. It expires after a single enrollment.');
+            await refresh();
+            renderAccountModal();
+          } catch (err) {
+            setMsg(modalError, err.message || 'Could not create invite link.');
+          } finally {
+            createInviteBtn.disabled = false;
+          }
+        });
+
+        copyInviteBtn.addEventListener('click', async () => {
+          setMsg(modalError, '');
+          try {
+            await navigator.clipboard.writeText(inviteUrl.value);
+            setMsg(modalNotice, 'Enrollment link copied to clipboard.');
+          } catch {
+            inviteUrl.select();
+            setMsg(modalNotice, 'Select and copy the link above.');
+          }
+        });
+
+        shareInviteBtn.addEventListener('click', async () => {
+          try {
+            await navigator.share({ title: 'Personal Finance Passkey Invite', url: inviteUrl.value });
+          } catch {
+            // User cancelled share sheet.
+          }
+        });
+
         addPasskeyBtn.addEventListener('click', async () => {
           addPasskeyBtn.disabled = true;
-          setError(modalError, '');
+          setMsg(modalError, '');
+          setMsg(modalNotice, '');
           try {
-            const label = newPasskeyLabel.value.trim() || 'Passkey';
+            const label = inviteLabel.value.trim() || 'Owner Passkey';
             const { challengeId, options } = await apiJson('/auth/register/options', {
               method: 'POST',
-              body: JSON.stringify({ label }),
+              body: JSON.stringify({ label, role: 'owner' }),
             });
             const cred = await navigator.credentials.create({ publicKey: toCreationOptions(options) });
             if (!cred) throw new Error('Passkey creation was cancelled.');
@@ -179821,25 +180434,26 @@ function buildPwaHostHtml() {
               method: 'POST',
               body: JSON.stringify({ challengeId, label, response: serializeCredential(cred) }),
             });
-            newPasskeyLabel.value = '';
+            inviteLabel.value = '';
+            setMsg(modalNotice, 'Passkey added.');
             await refresh();
-            renderPasskeyList(currentStatus.passkeys);
+            renderAccountModal();
           } catch (err) {
-            setError(modalError, err.message || 'Could not add passkey.');
+            setMsg(modalError, err.message || 'Could not add passkey.');
           } finally {
             addPasskeyBtn.disabled = false;
           }
         });
-        logoutBtn.addEventListener('click', async () => {
-          await apiJson('/auth/logout', { method: 'POST', body: JSON.stringify({}) });
+
+        async function doLogout(all) {
+          await apiJson('/auth/logout', { method: 'POST', body: JSON.stringify(all ? { all: true } : {}) });
+          inviteResult.classList.remove('visible');
           accountModal.classList.remove('visible');
           await refresh();
-        });
-        logoutAllBtn.addEventListener('click', async () => {
-          await apiJson('/auth/logout', { method: 'POST', body: JSON.stringify({ all: true }) });
-          accountModal.classList.remove('visible');
-          await refresh();
-        });
+        }
+        logoutBtn.addEventListener('click', () => doLogout(false));
+        logoutAllBtn.addEventListener('click', () => doLogout(true));
+        roLogoutBtn.addEventListener('click', () => doLogout(false));
 
         refresh();
       })();
@@ -179923,14 +180537,74 @@ async function startHttpServer(options) {
           return;
         }
       }
+      if (method === "POST" && pathname === "/auth/invites/inspect") {
+        const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
+        const inspected = webAuth.inspectInvite(body.token);
+        if (!inspected.ok) {
+          sendJson(res, inspected.status, { error: inspected.error });
+          return;
+        }
+        sendJson(res, 200, {
+          valid: true,
+          label: inspected.label,
+          role: inspected.role,
+          expiresAt: inspected.expiresAt
+        });
+        return;
+      }
+      if (method === "POST" && pathname === "/auth/invites") {
+        const session = webAuth.getSessionInfo(req, res);
+        if (!session.authenticated) {
+          sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
+        if (session.role !== "owner") {
+          sendJson(res, 403, { error: "Owner access is required to create enrollment links." });
+          return;
+        }
+        const body = await readJsonBody(
+          req,
+          MAX_AUTH_BODY_BYTES
+        );
+        const created = webAuth.createInvite(body.label ?? "", body.role, body.expiresHours);
+        sendJson(res, 200, created);
+        return;
+      }
+      if (method === "DELETE" && pathname.startsWith("/auth/invites/")) {
+        const session = webAuth.getSessionInfo(req, res);
+        if (!session.authenticated) {
+          sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
+        if (session.role !== "owner") {
+          sendJson(res, 403, { error: "Owner access is required to revoke enrollment links." });
+          return;
+        }
+        const id = decodeURIComponent(pathname.slice("/auth/invites/".length));
+        const revoked = webAuth.revokeInvite(id);
+        if (!revoked.ok) {
+          sendJson(res, revoked.status, { error: revoked.error });
+          return;
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
       if (method === "POST" && pathname === "/auth/register/options") {
         const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
-        const gate = webAuth.canRegister(req, body.setupToken);
+        const gate = webAuth.canRegister(req, {
+          setupToken: body.setupToken,
+          inviteToken: body.inviteToken,
+          role: body.role
+        });
         if (!gate.ok) {
           sendJson(res, gate.status, { error: gate.error });
           return;
         }
-        const started = await webAuth.beginRegistration(body.label);
+        const started = await webAuth.beginRegistration({
+          label: body.label ?? gate.defaultLabel,
+          role: gate.role,
+          inviteId: gate.inviteId
+        });
         sendJson(res, 200, started);
         return;
       }
@@ -179948,7 +180622,7 @@ async function startHttpServer(options) {
         sendJson(
           res,
           200,
-          { ok: true, credentialId: verified.credentialId, label: verified.label },
+          { ok: true, credentialId: verified.credentialId, label: verified.label, role: verified.role },
           { "Set-Cookie": verified.setCookie }
         );
         return;
@@ -179973,20 +180647,34 @@ async function startHttpServer(options) {
           sendJson(res, verified.status, { error: verified.error });
           return;
         }
-        sendJson(res, 200, { ok: true }, { "Set-Cookie": verified.setCookie });
+        sendJson(res, 200, { ok: true, role: verified.role }, { "Set-Cookie": verified.setCookie });
         return;
       }
       if (method === "POST" && pathname === "/auth/logout") {
         const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
-        if (body.all && webAuth.checkSession(req)) {
+        if (body.all) {
+          const session = webAuth.getSessionInfo(req);
+          if (!session.authenticated) {
+            sendJson(res, 401, { error: "Authentication required." });
+            return;
+          }
+          if (session.role !== "owner") {
+            sendJson(res, 403, { error: "Owner access is required to sign out all devices." });
+            return;
+          }
           webAuth.bumpSessionEpoch();
         }
         sendJson(res, 200, { ok: true }, { "Set-Cookie": webAuth.formatClearSessionCookie() });
         return;
       }
       if (method === "DELETE" && pathname.startsWith("/auth/passkeys/")) {
-        if (!webAuth.checkSession(req, res)) {
+        const session = webAuth.getSessionInfo(req, res);
+        if (!session.authenticated) {
           sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
+        if (session.role !== "owner") {
+          sendJson(res, 403, { error: "Owner access is required to remove passkeys." });
           return;
         }
         const id = decodeURIComponent(pathname.slice("/auth/passkeys/".length));
@@ -180003,7 +180691,8 @@ async function startHttpServer(options) {
           sendJson(res, 403, { error: "Forbidden origin." });
           return;
         }
-        if (!webAuth.checkSession(req, res)) {
+        const session = webAuth.getSessionInfo(req, res);
+        if (!session.authenticated) {
           sendJson(res, 401, { error: "Authentication required." });
           return;
         }
@@ -180013,6 +180702,15 @@ async function startHttpServer(options) {
         );
         if (typeof body.name !== "string" || !body.name.trim()) {
           sendJson(res, 400, { error: "Tool name is required." });
+          return;
+        }
+        if (session.role === "readonly" && !READONLY_ALLOWED_TOOLS.has(body.name)) {
+          const errorText = "Read-only access: changes are disabled for this passkey.";
+          sendJson(res, 403, {
+            error: errorText,
+            isError: true,
+            content: [{ type: "text", text: errorText }]
+          });
           return;
         }
         const result = await internalClient.callTool({

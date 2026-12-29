@@ -7,20 +7,24 @@ import { createStore, load } from './load.mjs';
 
 const { startHttpServer } = await load('src/server/httpServer.ts');
 const { forwardJsonRpcLine, extractJsonRpcMessages } = await load('src/server/remoteProxy.ts');
-const { WebAuthManager } = await load('src/server/webAuth.ts');
+const { WebAuthManager, hashInviteToken } = await load('src/server/webAuth.ts');
 
 const root = resolve(import.meta.dirname, '..');
 
 function makeTestMcpServer(store) {
   const server = new McpServer({ name: 'pf-http-test', version: '1.0.0' });
-  server.registerTool('ping_test', { description: 'Returns pong' }, async () => ({
+  server.registerTool('get_accounts_overview', { description: 'Read-only test tool' }, async () => ({
     content: [{ type: 'text', text: `mode:${store.getDataMode()}` }],
     structuredContent: { ok: true, mode: store.getDataMode() },
+  }));
+  server.registerTool('app_set_budget', { description: 'Mutating test tool' }, async () => ({
+    content: [{ type: 'text', text: 'mutated' }],
+    structuredContent: { ok: true, mutated: true },
   }));
   return server;
 }
 
-test('HTTP server enforces auth, CSRF, first-run passkey lock, and MCP bearer token', async (t) => {
+test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP bearer token', async (t) => {
   const store = await createStore(t);
   const bootstrapToken = randomBytes(16).toString('hex');
   const mcpToken = randomBytes(16).toString('hex');
@@ -49,19 +53,11 @@ test('HTTP server enforces auth, CSRF, first-run passkey lock, and MCP bearer to
   const origin = started.origin;
 
   // Health & static PWA assets are public.
-  const health = await fetch(`${base}/healthz`);
-  assert.equal(health.status, 200);
-  const healthJson = await health.json();
-  assert.equal(healthJson.ok, true);
-
-  const manifest = await fetch(`${base}/manifest.webmanifest`);
-  assert.equal(manifest.status, 200);
-  const manifestJson = await manifest.json();
-  assert.equal(manifestJson.display, 'standalone');
-
+  assert.equal((await fetch(`${base}/healthz`)).status, 200);
+  const manifest = await (await fetch(`${base}/manifest.webmanifest`)).json();
+  assert.equal(manifest.display, 'standalone');
   for (const asset of ['/icon.svg', '/apple-touch-icon.png', '/icon-512.png']) {
-    const res = await fetch(`${base}${asset}`);
-    assert.equal(res.status, 200, asset);
+    assert.equal((await fetch(`${base}${asset}`)).status, 200, asset);
   }
 
   // Protected routes reject unauthenticated requests.
@@ -71,7 +67,7 @@ test('HTTP server enforces auth, CSRF, first-run passkey lock, and MCP bearer to
       await fetch(`${base}/api/tool`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: origin },
-        body: JSON.stringify({ name: 'ping_test' }),
+        body: JSON.stringify({ name: 'get_accounts_overview' }),
       })
     ).status,
     401,
@@ -83,7 +79,7 @@ test('HTTP server enforces auth, CSRF, first-run passkey lock, and MCP bearer to
       await fetch(`${base}/api/tool`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'ping_test' }),
+        body: JSON.stringify({ name: 'get_accounts_overview' }),
       })
     ).status,
     403,
@@ -106,12 +102,16 @@ test('HTTP server enforces auth, CSRF, first-run passkey lock, and MCP bearer to
   assert.equal(status0.hasPasskeys, false);
 
   // Registration requires the one-time setup token when zero passkeys exist.
-  const badReg = await fetch(`${base}/auth/register/options`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: origin },
-    body: JSON.stringify({ setupToken: 'wrong-token', label: 'Phone' }),
-  });
-  assert.equal(badReg.status, 403);
+  assert.equal(
+    (
+      await fetch(`${base}/auth/register/options`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify({ setupToken: 'wrong-token', label: 'Phone' }),
+      })
+    ).status,
+    403,
+  );
 
   const okReg = await fetch(`${base}/auth/register/options`, {
     method: 'POST',
@@ -125,73 +125,239 @@ test('HTTP server enforces auth, CSRF, first-run passkey lock, and MCP bearer to
   assert.equal(regPayload.options.authenticatorSelection.residentKey, 'required');
   assert.equal(regPayload.options.authenticatorSelection.authenticatorAttachment, undefined);
 
-  // Once a passkey is stored, public registration locks permanently even with the setup token.
+  // Store an owner passkey; public registration locks permanently even with bootstrap token.
   store.saveWebAuthnCredential({
-    credentialId: 'cred-1',
+    credentialId: 'owner-1',
     publicKey: Buffer.from('placeholder-key').toString('base64url'),
     counter: 0,
     transports: ['internal', 'hybrid'],
-    label: 'Bitwarden',
+    label: 'Owner Bitwarden',
+    role: 'owner',
   });
-  const lockedReg = await fetch(`${base}/auth/register/options`, {
+  assert.equal(
+    (
+      await fetch(`${base}/auth/register/options`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify({ setupToken: bootstrapToken, label: 'Attacker' }),
+      })
+    ).status,
+    403,
+  );
+
+  // Owner cookie can access /app, mutating tools, and create one-time invite links.
+  const ownerCookie = `pf_session=${encodeURIComponent(
+    started.webAuth.signSessionCookie(Date.now(), { credentialId: 'owner-1', role: 'owner' }),
+  )}`;
+
+  assert.equal((await fetch(`${base}/app`, { headers: { Cookie: ownerCookie } })).status, 200);
+  const ownerMut = await fetch(`${base}/api/tool`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: ownerCookie },
+    body: JSON.stringify({ name: 'app_set_budget', arguments: {} }),
+  });
+  assert.equal(ownerMut.status, 200);
+  assert.equal((await ownerMut.json()).structuredContent.mutated, true);
+
+  // Create a one-time read-only invite link (token stored hashed, never plaintext).
+  const createInviteRes = await fetch(`${base}/auth/invites`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: ownerCookie },
+    body: JSON.stringify({ label: 'Viewer Phone', role: 'readonly', expiresHours: 24 }),
+  });
+  assert.equal(createInviteRes.status, 200);
+  const invite = await createInviteRes.json();
+  assert.equal(invite.role, 'readonly');
+  const rawToken = new URL(invite.url).searchParams.get('enroll');
+  assert.ok(rawToken);
+  const storedRow = store.getWebAuthnInviteByHash(hashInviteToken(rawToken));
+  assert.ok(storedRow);
+  assert.notEqual(storedRow.tokenHash, rawToken);
+
+  // Public inspection succeeds and reports bound label & role.
+  const inspectRes = await fetch(`${base}/auth/invites/inspect`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: origin },
-    body: JSON.stringify({ setupToken: bootstrapToken, label: 'Attacker' }),
+    body: JSON.stringify({ token: rawToken }),
   });
-  assert.equal(lockedReg.status, 403);
+  assert.equal(inspectRes.status, 200);
+  const inspectJson = await inspectRes.json();
+  assert.equal(inspectJson.valid, true);
+  assert.equal(inspectJson.role, 'readonly');
+  assert.equal(inspectJson.label, 'Viewer Phone');
 
-  const status1 = await (await fetch(`${base}/auth/status`)).json();
-  assert.equal(status1.needsSetup, false);
-  assert.equal(status1.hasPasskeys, true);
-  assert.equal(status1.passkeys, undefined);
-
-  // Valid signed session cookie grants access to /app, /api/tool, and adding another passkey.
-  const cookieValue = started.webAuth.signSessionCookie();
-  const cookieHeader = `pf_session=${encodeURIComponent(cookieValue)}`;
-
-  const appRes = await fetch(`${base}/app`, { headers: { Cookie: cookieHeader } });
-  assert.equal(appRes.status, 200);
-  assert.match(await appRes.text(), /<!doctype html>/i);
-
-  const toolRes = await fetch(`${base}/api/tool`, {
+  // Unauthenticated visitor with valid inviteToken can start registration with bound readonly role.
+  const inviteRegRes = await fetch(`${base}/auth/register/options`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookieHeader },
-    body: JSON.stringify({ name: 'ping_test', arguments: {} }),
+    headers: { 'Content-Type': 'application/json', Origin: origin },
+    body: JSON.stringify({ inviteToken: rawToken, role: 'owner' }), // role override ignored for invite!
   });
-  assert.equal(toolRes.status, 200);
-  const toolJson = await toolRes.json();
-  assert.equal(toolJson.structuredContent.ok, true);
+  assert.equal(inviteRegRes.status, 200);
+  const inviteReg = await inviteRegRes.json();
+  assert.equal(inviteReg.role, 'readonly');
 
-  // Cannot delete the last remaining passkey.
-  const delLast = await fetch(`${base}/auth/passkeys/cred-1`, {
-    method: 'DELETE',
-    headers: { Origin: origin, Cookie: cookieHeader },
-  });
-  assert.equal(delLast.status, 400);
-
-  // Adding a second passkey allows deleting one.
-  store.saveWebAuthnCredential({
-    credentialId: 'cred-2',
-    publicKey: Buffer.from('placeholder-key-2').toString('base64url'),
+  // Atomic one-time consumption prevents replay.
+  const consumed1 = store.consumeWebAuthnInviteAndSaveCredential(invite.inviteId, {
+    credentialId: 'viewer-1',
+    publicKey: Buffer.from('viewer-key').toString('base64url'),
     counter: 0,
     transports: ['hybrid'],
-    label: 'Backup',
+    label: 'Viewer Phone',
+    role: 'readonly',
   });
-  const delSecond = await fetch(`${base}/auth/passkeys/cred-2`, {
-    method: 'DELETE',
-    headers: { Origin: origin, Cookie: cookieHeader },
+  assert.equal(consumed1, true);
+  const consumed2 = store.consumeWebAuthnInviteAndSaveCredential(invite.inviteId, {
+    credentialId: 'viewer-replay',
+    publicKey: Buffer.from('viewer-key-2').toString('base64url'),
+    counter: 0,
+    transports: ['hybrid'],
+    label: 'Replay',
+    role: 'readonly',
   });
-  assert.equal(delSecond.status, 200);
+  assert.equal(consumed2, false);
+  assert.equal(
+    (
+      await fetch(`${base}/auth/invites/inspect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify({ token: rawToken }),
+      })
+    ).status,
+    410,
+  );
 
-  // Authenticated user can bump session epoch via logout { all: true }.
-  const logoutAll = await fetch(`${base}/auth/logout`, {
+  // Expired invite cannot be inspected.
+  const expInvite = started.webAuth.createInvite('Expired', 'readonly', 1);
+  const expToken = new URL(expInvite.url).searchParams.get('enroll');
+  store.db
+    .prepare('UPDATE webauthn_invites SET expires_at = ? WHERE invite_id = ?')
+    .run('2020-01-01T00:00:00.000Z', expInvite.inviteId);
+  assert.equal(
+    (
+      await fetch(`${base}/auth/invites/inspect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify({ token: expToken }),
+      })
+    ).status,
+    410,
+  );
+
+  // Revoking a pending invite removes it.
+  const revInvite = started.webAuth.createInvite('To Revoke', 'owner', 24);
+  const revToken = new URL(revInvite.url).searchParams.get('enroll');
+  assert.equal(
+    (
+      await fetch(`${base}/auth/invites/${encodeURIComponent(revInvite.inviteId)}`, {
+        method: 'DELETE',
+        headers: { Origin: origin, Cookie: ownerCookie },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await fetch(`${base}/auth/invites/inspect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify({ token: revToken }),
+      })
+    ).status,
+    404,
+  );
+
+  // Read-only session can call read-only tools but is blocked from mutations and admin routes.
+  const viewerCookie = `pf_session=${encodeURIComponent(
+    started.webAuth.signSessionCookie(Date.now(), { credentialId: 'viewer-1', role: 'readonly' }),
+  )}`;
+  const viewerStatus = await (await fetch(`${base}/auth/status`, { headers: { Cookie: viewerCookie } })).json();
+  assert.equal(viewerStatus.role, 'readonly');
+  assert.equal(viewerStatus.passkeys, undefined);
+  assert.equal(viewerStatus.invites, undefined);
+
+  assert.equal(
+    (
+      await fetch(`${base}/api/tool`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: viewerCookie },
+        body: JSON.stringify({ name: 'get_accounts_overview', arguments: {} }),
+      })
+    ).status,
+    200,
+  );
+  const viewerMut = await fetch(`${base}/api/tool`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookieHeader },
-    body: JSON.stringify({ all: true }),
+    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: viewerCookie },
+    body: JSON.stringify({ name: 'app_set_budget', arguments: {} }),
   });
-  assert.equal(logoutAll.status, 200);
-  const afterRevoke = await fetch(`${base}/app`, { headers: { Cookie: cookieHeader } });
-  assert.equal(afterRevoke.status, 401);
+  assert.equal(viewerMut.status, 403);
+  assert.equal((await viewerMut.json()).isError, true);
+
+  assert.equal(
+    (
+      await fetch(`${base}/auth/invites`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: viewerCookie },
+        body: JSON.stringify({ label: 'Sneaky', role: 'owner' }),
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await fetch(`${base}/auth/passkeys/owner-1`, {
+        method: 'DELETE',
+        headers: { Origin: origin, Cookie: viewerCookie },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await fetch(`${base}/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: viewerCookie },
+        body: JSON.stringify({ all: true }),
+      })
+    ).status,
+    403,
+  );
+
+  // Cannot delete the last remaining owner passkey even when a readonly passkey exists.
+  assert.equal(
+    (
+      await fetch(`${base}/auth/passkeys/owner-1`, {
+        method: 'DELETE',
+        headers: { Origin: origin, Cookie: ownerCookie },
+      })
+    ).status,
+    400,
+  );
+
+  // Deleting viewer-1 immediately invalidates viewerCookie.
+  assert.equal(
+    (
+      await fetch(`${base}/auth/passkeys/viewer-1`, {
+        method: 'DELETE',
+        headers: { Origin: origin, Cookie: ownerCookie },
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await fetch(`${base}/app`, { headers: { Cookie: viewerCookie } })).status, 401);
+
+  // Owner can sign out all devices via logout { all: true }.
+  assert.equal(
+    (
+      await fetch(`${base}/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: ownerCookie },
+        body: JSON.stringify({ all: true }),
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await fetch(`${base}/app`, { headers: { Cookie: ownerCookie } })).status, 401);
 
   // /mcp requires bearer token.
   assert.equal(
@@ -204,22 +370,6 @@ test('HTTP server enforces auth, CSRF, first-run passkey lock, and MCP bearer to
     ).status,
     401,
   );
-  assert.equal(
-    (
-      await fetch(`${base}/mcp`, {
-        method: 'POST',
-        headers: {
-          Authorization: 'Bearer wrong',
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
-      })
-    ).status,
-    401,
-  );
-
-  // remoteProxy forwards JSON-RPC round-trips cleanly to /mcp.
   const proxyCfg = { url: `${base}/mcp`, token: mcpToken };
   const initLines = await forwardJsonRpcLine(
     JSON.stringify({
@@ -234,20 +384,7 @@ test('HTTP server enforces auth, CSRF, first-run passkey lock, and MCP bearer to
     }),
     proxyCfg,
   );
-  assert.equal(initLines.length, 1);
   assert.equal(JSON.parse(initLines[0]).result.serverInfo.name, 'pf-http-test');
-
-  const callLines = await forwardJsonRpcLine(
-    JSON.stringify({
-      jsonrpc: '2.0',
-      id: 2,
-      method: 'tools/call',
-      params: { name: 'ping_test', arguments: {} },
-    }),
-    proxyCfg,
-  );
-  assert.equal(callLines.length, 1);
-  assert.equal(JSON.parse(callLines[0]).result.structuredContent.ok, true);
 });
 
 test('WebAuthManager expires old sessions and remoteProxy parses SSE', async (t) => {

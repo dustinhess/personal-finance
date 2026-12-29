@@ -377,6 +377,24 @@ export const MIGRATIONS: Migration[] = [
       );
     `),
   },
+  {
+    version: 5,
+    name: 'passkey roles and enrollment invites',
+    up: db => db.exec(`
+      ALTER TABLE webauthn_credentials ADD COLUMN role TEXT NOT NULL DEFAULT 'owner';
+
+      CREATE TABLE IF NOT EXISTS webauthn_invites (
+        invite_id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'readonly',
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        used_at TEXT,
+        used_by_credential_id TEXT
+      );
+    `),
+  },
 ];
 
 const userVersion = (db: DatabaseSync): number =>

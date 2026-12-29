@@ -621,6 +621,8 @@ export const AppView: React.FC = () => {
   const [canMessage, setCanMessage] = useState(false);
   const [canContext, setCanContext] = useState(false);
   const [canManagePasskeys, setCanManagePasskeys] = useState(false);
+  const [pwaRole, setPwaRole] = useState<'owner' | 'readonly' | null>(null);
+  const isViewOnly = pwaRole === 'readonly';
   const [canOpenLinks, setCanOpenLinks] = useState(false);
 
   const [data, setData] = useState<DashboardPayload | null>(null);
@@ -1009,15 +1011,19 @@ export const AppView: React.FC = () => {
         // Only expose appRef after ui/initialize completes so no pre-handshake RPCs can fire.
         appRef.current = app;
         setConnected(true);
-        setUiPrefSender((key, value) =>
-          callServerTool('app_set_ui_pref', {
-            key,
-            valueJson: value === undefined ? null : JSON.stringify(value),
-          }),
-        );
-
         const ctx = app.getHostContext();
+        const roleFromHost = (ctx as { pwaRole?: string } | undefined)?.pwaRole;
+        const resolvedRole = roleFromHost === 'readonly' ? 'readonly' : roleFromHost === 'owner' ? 'owner' : null;
         setCanManagePasskeys(Boolean((ctx as { pwaPasskeys?: boolean } | undefined)?.pwaPasskeys));
+        setPwaRole(resolvedRole);
+        if (resolvedRole !== 'readonly') {
+          setUiPrefSender((key, value) =>
+            callServerTool('app_set_ui_pref', {
+              key,
+              valueJson: value === undefined ? null : JSON.stringify(value),
+            }),
+          );
+        }
         if (ctx?.theme) applyDocumentTheme(ctx.theme);
         else if (typeof window.matchMedia === 'function') {
           const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -2137,19 +2143,26 @@ export const AppView: React.FC = () => {
                 <span className="pf-badge pf-badge-neutral">
                   <Lock size={10} /> Read-Only
                 </span>
+                {isViewOnly && (
+                  <span className="pf-badge pf-badge-indigo">
+                    View Only
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
           <div className="pf-header-util">
-            <button
-              className={`pf-btn-util${data.simplefin.connected ? '' : ' pf-btn-util-primary'}${activeTab === 'connections' ? ' active' : ''}`}
-              aria-pressed={activeTab === 'connections'}
-              onClick={() => setActiveTab('connections')}
-            >
-              <SlidersHorizontal size={12} />
-              {data.simplefin.connected ? 'Manage Accounts' : 'Connect SimpleFIN'}
-            </button>
+            {!isViewOnly && (
+              <button
+                className={`pf-btn-util${data.simplefin.connected ? '' : ' pf-btn-util-primary'}${activeTab === 'connections' ? ' active' : ''}`}
+                aria-pressed={activeTab === 'connections'}
+                onClick={() => setActiveTab('connections')}
+              >
+                <SlidersHorizontal size={12} />
+                {data.simplefin.connected ? 'Manage Accounts' : 'Connect SimpleFIN'}
+              </button>
+            )}
             {canManagePasskeys && (
               <button
                 type="button"
@@ -2157,16 +2170,18 @@ export const AppView: React.FC = () => {
                 onClick={() => window.parent.postMessage({ type: 'pf:open-passkeys' }, '*')}
               >
                 <KeyRound size={12} />
-                Passkeys
+                {isViewOnly ? 'Account' : 'Passkeys'}
               </button>
             )}
           </div>
         </div>
 
         <div className="pf-actions">
-          <button className="pf-btn pf-btn-sm" disabled={busy} onClick={handleSync}>
-            <RefreshCw size={13} className={busy ? 'pf-spin' : ''} /> Sync
-          </button>
+          {!isViewOnly && (
+            <button className="pf-btn pf-btn-sm" disabled={busy} onClick={handleSync}>
+              <RefreshCw size={13} className={busy ? 'pf-spin' : ''} /> Sync
+            </button>
+          )}
           {canContext && (
             <button
               className="pf-btn pf-btn-sm"
@@ -2223,16 +2238,23 @@ export const AppView: React.FC = () => {
         <div className="pf-banner pf-banner-warn">
           <div>
             <strong>Demo Mode Active:</strong> Sample accounts, Vanguard ETF holdings, and 90 days
-            of transactions are shown. To connect your own accounts, click{' '}
-            <strong>Connect SimpleFIN</strong> below and paste your SimpleFIN Bridge Setup Token.
+            of transactions are shown.
+            {!isViewOnly && (
+              <>
+                {' '}To connect your own accounts, click <strong>Connect SimpleFIN</strong> below
+                and paste your SimpleFIN Bridge Setup Token.
+              </>
+            )}
           </div>
-          <button
-            className="pf-btn pf-btn-sm pf-btn-primary"
-            onClick={() => setActiveTab('connections')}
-            style={{ flexShrink: 0 }}
-          >
-            Connect SimpleFIN
-          </button>
+          {!isViewOnly && (
+            <button
+              className="pf-btn pf-btn-sm pf-btn-primary"
+              onClick={() => setActiveTab('connections')}
+              style={{ flexShrink: 0 }}
+            >
+              Connect SimpleFIN
+            </button>
+          )}
         </div>
       )}
 
@@ -4236,7 +4258,7 @@ export const AppView: React.FC = () => {
       {/* =================================================================== */}
       {/* TAB 6: SIMPLEFIN SETUP & CONNECTIONS                                */}
       {/* =================================================================== */}
-      {activeTab === 'connections' && (
+      {activeTab === 'connections' && !isViewOnly && (
         <ConnectionsTab
           data={data}
           busy={busy}

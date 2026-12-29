@@ -8414,7 +8414,7 @@ export class FinanceStore {
   }
 
   // -------------------------------------------------------------------------
-  // WebAuthn Passkeys
+  // WebAuthn Passkeys & One-Time Enrollment Invites
   // -------------------------------------------------------------------------
 
   public listWebAuthnCredentials(): Array<{
@@ -8423,12 +8423,13 @@ export class FinanceStore {
     counter: number;
     transports: string[];
     label: string;
+    role: PasskeyRole;
     createdAt: string;
     lastUsedAt: string | null;
   }> {
     const rows = this.db
       .prepare(
-        `SELECT credential_id, public_key, counter, transports, label, created_at, last_used_at
+        `SELECT credential_id, public_key, counter, transports, label, role, created_at, last_used_at
          FROM webauthn_credentials
          ORDER BY created_at ASC`,
       )
@@ -8438,6 +8439,7 @@ export class FinanceStore {
       counter: number;
       transports: string | null;
       label: string;
+      role: string;
       created_at: string;
       last_used_at: string | null;
     }>;
@@ -8459,6 +8461,7 @@ export class FinanceStore {
         counter: Number(row.counter) || 0,
         transports,
         label: row.label,
+        role: row.role === 'readonly' ? 'readonly' : 'owner',
         createdAt: row.created_at,
         lastUsedAt: row.last_used_at,
       };
@@ -8471,12 +8474,13 @@ export class FinanceStore {
     counter: number;
     transports: string[];
     label: string;
+    role: PasskeyRole;
     createdAt: string;
     lastUsedAt: string | null;
   } | null {
     const row = this.db
       .prepare(
-        `SELECT credential_id, public_key, counter, transports, label, created_at, last_used_at
+        `SELECT credential_id, public_key, counter, transports, label, role, created_at, last_used_at
          FROM webauthn_credentials
          WHERE credential_id = ?`,
       )
@@ -8487,6 +8491,7 @@ export class FinanceStore {
           counter: number;
           transports: string | null;
           label: string;
+          role: string;
           created_at: string;
           last_used_at: string | null;
         }
@@ -8509,6 +8514,7 @@ export class FinanceStore {
       counter: Number(row.counter) || 0,
       transports,
       label: row.label,
+      role: row.role === 'readonly' ? 'readonly' : 'owner',
       createdAt: row.created_at,
       lastUsedAt: row.last_used_at,
     };
@@ -8520,13 +8526,15 @@ export class FinanceStore {
     counter: number;
     transports: string[];
     label: string;
+    role?: PasskeyRole;
   }): void {
     const safeLabel = cred.label.trim().slice(0, 80) || 'Passkey';
+    const role: PasskeyRole = cred.role === 'readonly' ? 'readonly' : 'owner';
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO webauthn_credentials (credential_id, public_key, counter, transports, label, created_at, last_used_at)
-         VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+        `INSERT INTO webauthn_credentials (credential_id, public_key, counter, transports, label, role, created_at, last_used_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
       )
       .run(
         cred.credentialId,
@@ -8534,6 +8542,7 @@ export class FinanceStore {
         Math.max(0, Math.trunc(cred.counter)),
         JSON.stringify(cred.transports),
         safeLabel,
+        role,
         now,
       );
   }
@@ -8560,7 +8569,159 @@ export class FinanceStore {
     const result = this.db.prepare('DELETE FROM webauthn_credentials').run();
     return Number(result.changes);
   }
+
+  public createWebAuthnInvite(invite: {
+    inviteId: string;
+    tokenHash: string;
+    label: string;
+    role: PasskeyRole;
+    expiresAt: string;
+  }): void {
+    const safeLabel = invite.label.trim().slice(0, 80) || 'Passkey';
+    const role: PasskeyRole = invite.role === 'owner' ? 'owner' : 'readonly';
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO webauthn_invites (invite_id, token_hash, label, role, created_at, expires_at, used_at, used_by_credential_id)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`,
+      )
+      .run(invite.inviteId, invite.tokenHash, safeLabel, role, now, invite.expiresAt);
+  }
+
+  public getWebAuthnInviteByHash(tokenHash: string): {
+    inviteId: string;
+    tokenHash: string;
+    label: string;
+    role: PasskeyRole;
+    createdAt: string;
+    expiresAt: string;
+    usedAt: string | null;
+    usedByCredentialId: string | null;
+  } | null {
+    const row = this.db
+      .prepare(
+        `SELECT invite_id, token_hash, label, role, created_at, expires_at, used_at, used_by_credential_id
+         FROM webauthn_invites
+         WHERE token_hash = ?`,
+      )
+      .get(tokenHash) as
+      | {
+          invite_id: string;
+          token_hash: string;
+          label: string;
+          role: string;
+          created_at: string;
+          expires_at: string;
+          used_at: string | null;
+          used_by_credential_id: string | null;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      inviteId: row.invite_id,
+      tokenHash: row.token_hash,
+      label: row.label,
+      role: row.role === 'owner' ? 'owner' : 'readonly',
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      usedAt: row.used_at,
+      usedByCredentialId: row.used_by_credential_id,
+    };
+  }
+
+  public listPendingWebAuthnInvites(nowIso = new Date().toISOString()): Array<{
+    inviteId: string;
+    label: string;
+    role: PasskeyRole;
+    createdAt: string;
+    expiresAt: string;
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT invite_id, label, role, created_at, expires_at
+         FROM webauthn_invites
+         WHERE used_at IS NULL AND expires_at > ?
+         ORDER BY created_at DESC`,
+      )
+      .all(nowIso) as Array<{
+      invite_id: string;
+      label: string;
+      role: string;
+      created_at: string;
+      expires_at: string;
+    }>;
+    return rows.map((row) => ({
+      inviteId: row.invite_id,
+      label: row.label,
+      role: row.role === 'owner' ? 'owner' : 'readonly',
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+    }));
+  }
+
+  public deleteWebAuthnInvite(inviteId: string): boolean {
+    const result = this.db
+      .prepare('DELETE FROM webauthn_invites WHERE invite_id = ?')
+      .run(inviteId);
+    return Number(result.changes) > 0;
+  }
+
+  /**
+   * Atomically consumes an unused, unexpired invite link and persists the new
+   * WebAuthn credential. Returns false if the invite was already used, revoked,
+   * or expired.
+   */
+  public consumeWebAuthnInviteAndSaveCredential(
+    inviteId: string,
+    cred: {
+      credentialId: string;
+      publicKey: string;
+      counter: number;
+      transports: string[];
+      label: string;
+      role: PasskeyRole;
+    },
+    nowIso = new Date().toISOString(),
+  ): boolean {
+    const safeLabel = cred.label.trim().slice(0, 80) || 'Passkey';
+    const role: PasskeyRole = cred.role === 'owner' ? 'owner' : 'readonly';
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const updated = this.db
+        .prepare(
+          `UPDATE webauthn_invites
+           SET used_at = ?, used_by_credential_id = ?
+           WHERE invite_id = ? AND used_at IS NULL AND expires_at > ?`,
+        )
+        .run(nowIso, cred.credentialId, inviteId, nowIso);
+      if (Number(updated.changes) !== 1) {
+        this.db.exec('ROLLBACK');
+        return false;
+      }
+      this.db
+        .prepare(
+          `INSERT INTO webauthn_credentials (credential_id, public_key, counter, transports, label, role, created_at, last_used_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+        )
+        .run(
+          cred.credentialId,
+          cred.publicKey,
+          Math.max(0, Math.trunc(cred.counter)),
+          JSON.stringify(cred.transports),
+          safeLabel,
+          role,
+          nowIso,
+        );
+      this.db.exec('COMMIT');
+      return true;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
 }
+
+export type PasskeyRole = 'owner' | 'readonly';
 
 // ---------------------------------------------------------------------------
 // Holdings Cost-Basis Normalization Helpers
