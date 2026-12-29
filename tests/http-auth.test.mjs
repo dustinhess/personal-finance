@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { createStore, load } from './load.mjs';
 
+const { createMcpKey } = await load('src/server/mcpKeys.ts');
 const { startHttpServer } = await load('src/server/httpServer.ts');
 const { forwardJsonRpcLine, extractJsonRpcMessages } = await load('src/server/remoteProxy.ts');
 const { WebAuthManager, hashInviteToken } = await load('src/server/webAuth.ts');
@@ -804,4 +805,90 @@ test('the passkey list reports when each passkey was last used and whether it wa
   store.updateWebAuthnCounter('owner', 3);
   [pk] = await list();
   assert.equal(pk.lastVerified, false);
+});
+
+test('MCP keys: owner-only, shown once, stored hashed, scoped, and dead once revoked', async (t) => {
+  const { store, started, base, origin } = await startAuthServer(t, { mcpToken: '' });
+  const auth = started.webAuth;
+  store.saveWebAuthnCredential({ credentialId: 'viewer', label: 'Viewer', counter: 0, publicKey: 'test', transports: [], role: 'readonly' });
+  const cookieFor = (id) => `pf_session=${auth.signSessionCookie(Date.now(), { credentialId: id })}`;
+  const owner = cookieFor('owner');
+  const call = (path, { cookie = owner, body, method = 'POST', from = origin } = {}) =>
+    fetch(`${base}${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Origin: from, Cookie: cookie },
+      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+    });
+  const rpc = (token) =>
+    fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+
+  // Nothing is reachable until an owner creates a key.
+  assert.equal((await rpc('anything')).status, 503);
+
+  const request = { label: 'Laptop', mode: 'readonly' };
+  assert.equal((await call('/auth/mcp/keys', { cookie: '', body: request })).status, 401);
+  assert.equal((await call('/auth/mcp/keys', { cookie: cookieFor('viewer'), body: request })).status, 403);
+  assert.equal((await call('/auth/mcp/keys', { from: 'https://evil.example.org', body: request })).status, 403);
+  assert.equal((await call('/auth/mcp/keys', { body: { label: 'x', mode: 'admin' } })).status, 400);
+  assert.equal(store.listMcpKeys().length, 0);
+
+  const created = await (await call('/auth/mcp/keys', { body: request })).json();
+  assert.match(created.key, /^pfk_[A-Za-z0-9_-]{43}$/);
+
+  // The key is never returned again, and only its hash is stored.
+  const status = await (await call('/auth/status', { method: 'GET' })).json();
+  assert.equal(status.mcpKeys.length, 1);
+  assert.equal(status.mcpUrl, `${origin}/mcp`);
+  assert.ok(!JSON.stringify(status).includes(created.key));
+  const rows = store.db.prepare('SELECT * FROM mcp_keys').all();
+  assert.ok(!JSON.stringify(rows).includes(created.key));
+  const viewerStatus = await (await call('/auth/status', { method: 'GET', cookie: cookieFor('viewer') })).json();
+  assert.equal(viewerStatus.mcpKeys, undefined);
+
+  assert.equal((await rpc('wrong')).status, 401);
+  assert.equal((await rpc(created.key)).status, 200);
+  assert.ok(store.listMcpKeys()[0].lastUsedAt);
+
+  // Revoking needs an owner, takes effect at once, and leaves other keys working.
+  const other = await (await call('/auth/mcp/keys', { body: { label: 'Other', mode: 'readwrite' } })).json();
+  const path = `/auth/mcp/keys/${created.keyId}`;
+  assert.equal((await call(path, { method: 'DELETE', cookie: cookieFor('viewer') })).status, 403);
+  assert.equal((await call(path, { method: 'DELETE' })).status, 200);
+  assert.equal((await rpc(created.key)).status, 401);
+  assert.equal((await rpc(other.key)).status, 200);
+
+  // Resetting passkeys also revokes keys.
+  store.clearWebAuthnCredentials();
+  assert.equal((await rpc(other.key)).status, 503);
+});
+
+test('MCP keys work alongside PF_MCP_TOKEN, each with its own access', async (t) => {
+  const token = randomBytes(32).toString('hex');
+  const modes = [];
+  let store;
+  const started = await startAuthServer(t, {
+    mcpToken: token,
+    createMcpServer: (mode) => { modes.push(mode); return makeTestMcpServer(store); },
+  });
+  store = started.store;
+  const rw = createMcpKey(store, 'Writer', 'readwrite');
+  const ro = createMcpKey(store, 'Reader', 'readonly');
+  const rpc = (bearer) =>
+    fetch(`${started.base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${bearer}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+  modes.length = 0;
+  assert.equal((await rpc(rw.key)).status, 200);
+  assert.equal((await rpc(ro.key)).status, 200);
+  // The switch in Access governs only the container token.
+  assert.equal((await rpc(token)).status, 503);
+  store.setMcpHttpMode('readonly');
+  assert.equal((await rpc(token)).status, 200);
+  assert.deepEqual(modes, ['remote-rw', 'remote', 'remote']);
 });

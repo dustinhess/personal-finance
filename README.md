@@ -42,6 +42,7 @@ Then:
 1. Open <http://localhost:3847> on the same machine and create your **owner passkey** (a password manager, device passkey or hardware key all work). Public sign-up locks as soon as the first passkey exists.
 2. Look around the demo data.
 3. When you are ready for your own data, choose **Add Accounts** in the header to import statements, add accounts by hand or connect SimpleFIN (see [Using your own data](#using-your-own-data)).
+4. To connect an AI assistant, now or later, create a key under **Access** (see [AI assistants](#ai-assistants-optional)). Nothing needs to be set at install time.
 
 > [!IMPORTANT]
 > Passkeys are bound to the exact hostname in `PF_ORIGIN`. `http://localhost` is fine for trying it out on one machine, but for phone or network access, **choose your permanent HTTPS hostname first** and enroll your passkey there. See [Phone and network access](#phone-and-network-access-https). Changing the hostname later means resetting passkeys.
@@ -177,7 +178,7 @@ Set these with `--env` on `podman run`.
 | `PF_HTTP_HOST` / `PF_HTTP_PORT` | `0.0.0.0` / `3847` | Listen address inside the container. |
 | `PF_SESSION_DAYS` | `90` | Rolling session lifetime. |
 | `PF_SESSION_SECRET` | generated | Optional session signing secret. Otherwise one is stored in SQLite. |
-| `PF_MCP_TOKEN` | unset | Bearer token (at least 32 characters) that makes the optional `/mcp` endpoint available. |
+| `PF_MCP_TOKEN` | unset | Optional. A bearer token (at least 32 characters) for `/mcp`, if you prefer container settings to creating keys in the app. |
 
 A bind mount instead of a named volume must be writable by the container user (UID 1000).
 
@@ -206,8 +207,8 @@ If you lost every passkey (or want to start sign-in over), run this on the host 
 podman exec personal-finance node dist/server.mjs --reset-passkeys --data-dir=/data
 ```
 
-- **Removes:** every registered passkey, every pending enrollment link and every signed-in session on every device.
-- **Keeps:** all your financial data, SimpleFIN connection, budgets, MCP setting and the sign-in security options.
+- **Removes:** every registered passkey, every pending enrollment link, every MCP key created in the app and every signed-in session on every device.
+- **Keeps:** all your financial data, SimpleFIN connection, budgets, the container token's MCP setting and the sign-in security options.
 - **No restart needed.** The running server notices straight away.
 - **Then:** the server is back in its first-run state, so the next person to open it can create the owner passkey. Open it yourself right away (on a trusted network or `http://localhost:3847`) and create the new owner passkey before anyone else can.
 
@@ -278,16 +279,19 @@ The archive is **not encrypted**. Anyone who has it can read your financial reco
 
 - **Read-only:** SimpleFIN Bridge and this app cannot transfer money or modify bank accounts.
 - **Storage:** the SimpleFIN access URL is encrypted with AES-256-GCM using `/data/.master.key`. The SQLite records are readable by anyone with file access, so protect the whole data volume and every backup.
-- **AI access:** leave `PF_MCP_TOKEN` unset and `/mcp` does not exist. Even with the token set, it stays disabled until an owner picks **Read-only** or **Read / Write** under **Access → MCP access**. The token must be at least 32 characters; a shorter one keeps `/mcp` off and the **Access** screen and container log say so. After 20 wrong guesses in a minute, further wrong tokens get `429 Too Many Requests` until the minute passes (the correct token keeps working). Treat the token as access to your financial records.
+- **AI access:** `/mcp` is off until an owner creates a key under **Access → AI tools** (or you set `PF_MCP_TOKEN`). Each key is shown once, stored only as a hash, is **Read-only** or **Read / Write**, and stops working as soon as you revoke it. After 20 wrong guesses in a minute, further wrong tokens get `429 Too Many Requests` until the minute passes (a correct one keeps working). Treat a key as access to your financial records. Restoring an older backup also restores the keys it held, so check the list afterward.
 - **Your own data stays yours:** share only synthetic examples in issues and pull requests. Keep statements, exports, backups, debug logs, enrollment links and screenshots of live data out of Git, and keep query strings out of reverse proxy logs.
 
 ## AI assistants (optional)
 
 Any MCP-compatible assistant can query your running server. Everything here is optional.
 
-1. Start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`). Tokens shorter than 32 characters are refused and `/mcp` stays off (the **Access** screen and the container log tell you to generate a new one), so replace a short one before upgrading. Then restart the container and update the token in your AI client.
-2. In the web app, open **Access** and set **Remote MCP access** to **Read-only** (queries and edit previews) or **Read / Write** (also allows confirmed edits). Admin, sync and passkey tools stay blocked either way.
-3. Add the server to your MCP client:
+You do not need to set anything up at install time. Create a key in the app whenever you want to connect an assistant:
+
+1. In the web app, sign in as an owner and open **Access → AI tools: MCP keys**.
+2. Name the key, choose **Read-only** (queries and edit previews) or **Read / Write** (also allows confirmed edits), and select **Create key**. Admin, sync and passkey tools stay blocked either way.
+3. Copy the key or the ready-made client settings. The key is shown only once; if you lose it, revoke it and create another.
+4. Add the server to your MCP client:
 
 ```json
 {
@@ -295,12 +299,16 @@ Any MCP-compatible assistant can query your running server. Everything here is o
     "personal-finance": {
       "url": "https://finance.example.org/mcp",
       "headers": {
-        "Authorization": "Bearer <PF_MCP_TOKEN>"
+        "Authorization": "Bearer <your key>"
       }
     }
   }
 }
 ```
+
+The same list shows when each key was last used, and **Revoke** cuts it off at once.
+
+**Alternative: a token in the container settings.** If you would rather manage it there, start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`; shorter than 32 characters is ignored). It appears under **Access**, where you must also set it to **Read-only** or **Read / Write** because it starts disabled. To remove it, delete the setting and restart.
 
 Edits are always previewed first (`previewId`) and applied only with `confirm: true`.
 
@@ -314,7 +322,7 @@ Edits are always previewed first (`previewId`) and applied only with `confirm: t
 <details>
 <summary>Alternatives: command-line skill or stdio proxy</summary>
 
-Both accept `PF_REMOTE_URL` plus `PF_MCP_TOKEN`, or a mode-`0600` `~/.config/personal-finance/remote.json` (they refuse group- or world-readable files):
+Both accept a key from the app (or your container token): set `PF_REMOTE_URL` plus `PF_MCP_TOKEN` on the client machine, or a mode-`0600` `~/.config/personal-finance/remote.json` (they refuse group- or world-readable files):
 
 ```bash
 (
@@ -322,7 +330,7 @@ umask 077
 mkdir -p ~/.config/personal-finance
 set -C
 cat <<'EOT' > ~/.config/personal-finance/remote.json
-{ "url": "https://finance.example.org", "token": "<PF_MCP_TOKEN>" }
+{ "url": "https://finance.example.org", "token": "<your key>" }
 EOT
 )
 ```

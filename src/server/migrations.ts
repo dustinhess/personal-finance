@@ -416,6 +416,20 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE webauthn_credentials ADD COLUMN last_uv INTEGER;
     `),
   },
+  {
+    version: 8,
+    name: 'app-generated MCP keys',
+    up: db => db.exec(`
+      CREATE TABLE IF NOT EXISTS mcp_keys (
+        key_id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'readonly',
+        created_at TEXT NOT NULL,
+        last_used_at TEXT
+      );
+    `),
+  },
 ];
 
 const userVersion = (db: DatabaseSync): number =>

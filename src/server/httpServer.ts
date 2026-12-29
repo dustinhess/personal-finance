@@ -43,6 +43,7 @@ import {
   WebAuthManager,
   type WebAuthConfig,
 } from './webAuth.js';
+import { createMcpKey, hashMcpKey, MAX_MCP_KEYS } from './mcpKeys.js';
 
 const MAX_TOOL_BODY_BYTES = 20 * 1024 * 1024; // 20 MiB for PDF statement uploads
 const MAX_AUTH_BODY_BYTES = 256 * 1024;
@@ -565,6 +566,13 @@ function buildPwaHostHtml(): string {
         font-weight: 500;
         color: var(--text);
       }
+      .code-box {
+        margin: 6px 0 0;
+        font-size: 11px;
+        white-space: pre-wrap;
+        word-break: break-all;
+        user-select: all;
+      }
       .toggle-sub {
         font-size: 12px;
         color: var(--muted);
@@ -602,18 +610,7 @@ function buildPwaHostHtml(): string {
         <div id="modal-error" class="error" role="alert" style="margin-top:0;margin-bottom:10px"></div>
 
         <div id="owner-panel">
-          <div class="section-sep" style="margin-top:4px">MCP access</div>
-          <div class="mcp-box">
-            <label for="mcp-mode-select">Remote MCP access</label>
-            <select id="mcp-mode-select" aria-label="Remote MCP access">
-              <option value="disabled">Disabled</option>
-              <option value="readonly">Read-only (previews only)</option>
-              <option value="readwrite">Read / Write</option>
-            </select>
-            <div id="mcp-status-text" class="toggle-sub">Disabled.</div>
-          </div>
-
-          <div class="section-sep">Sign-in security</div>
+          <div class="section-sep" style="margin-top:4px">Sign-in security</div>
           <div class="mcp-box">
             <div id="uv-title" style="font-size:13px;font-weight:500">Require passkey verification to sign in</div>
             <div id="uv-status-text" class="toggle-sub">Off.</div>
@@ -628,7 +625,7 @@ function buildPwaHostHtml(): string {
             <div id="idle-status-text" class="toggle-sub">Off.</div>
           </div>
 
-          <div class="section-sep">Registered passkeys</div>
+          <div class="section-sep">People: passkeys</div>
           <div id="passkey-list"></div>
 
           <div class="section-sep">Share one-time enrollment link</div>
@@ -664,6 +661,39 @@ function buildPwaHostHtml(): string {
           <div id="pending-invites-wrap" style="display:none">
             <div class="section-sep">Pending invite links</div>
             <div id="invite-list"></div>
+          </div>
+
+          <div class="section-sep">AI tools: MCP keys</div>
+          <div id="mcp-key-list"></div>
+
+          <div id="mcp-env-box" class="mcp-box" style="display:none;margin-top:8px">
+            <label for="mcp-mode-select">Token from the container settings (PF_MCP_TOKEN)</label>
+            <select id="mcp-mode-select" aria-label="Remote MCP access">
+              <option value="disabled">Disabled</option>
+              <option value="readonly">Read-only (previews only)</option>
+              <option value="readwrite">Read / Write</option>
+            </select>
+            <div id="mcp-status-text" class="toggle-sub">Disabled.</div>
+          </div>
+
+          <label for="mcp-key-label">Name for a new key</label>
+          <input id="mcp-key-label" type="text" placeholder="e.g. Laptop assistant" maxlength="80" />
+          <label for="mcp-key-mode">Key can</label>
+          <select id="mcp-key-mode">
+            <option value="readonly" selected>Read-only (previews only)</option>
+            <option value="readwrite">Read / Write</option>
+          </select>
+          <button id="create-mcp-key-btn" class="primary" type="button">Create key</button>
+
+          <div id="mcp-key-result" class="invite-box">
+            <div class="item-meta" style="margin:0 0 6px">Copy this now. The key is not shown again.</div>
+            <input id="mcp-key-value" type="text" readonly aria-label="New MCP key" />
+            <div class="invite-actions">
+              <button id="copy-mcp-key-btn" class="secondary" type="button">Copy key</button>
+              <button id="copy-mcp-config-btn" class="secondary" type="button">Copy client settings</button>
+            </div>
+            <div class="item-meta" style="margin-top:10px">Settings for your AI client:</div>
+            <pre id="mcp-key-config" class="code-box"></pre>
           </div>
 
           <div class="section-sep">This device</div>
@@ -713,6 +743,16 @@ function buildPwaHostHtml(): string {
         const readonlyPanel = document.getElementById('readonly-panel');
         const mcpModeSelect = document.getElementById('mcp-mode-select');
         const mcpStatusText = document.getElementById('mcp-status-text');
+        const mcpEnvBox = document.getElementById('mcp-env-box');
+        const mcpKeyList = document.getElementById('mcp-key-list');
+        const mcpKeyLabel = document.getElementById('mcp-key-label');
+        const mcpKeyMode = document.getElementById('mcp-key-mode');
+        const createMcpKeyBtn = document.getElementById('create-mcp-key-btn');
+        const mcpKeyResult = document.getElementById('mcp-key-result');
+        const mcpKeyValue = document.getElementById('mcp-key-value');
+        const mcpKeyConfig = document.getElementById('mcp-key-config');
+        const copyMcpKeyBtn = document.getElementById('copy-mcp-key-btn');
+        const copyMcpConfigBtn = document.getElementById('copy-mcp-config-btn');
         const uvStatusText = document.getElementById('uv-status-text');
         const uvToggleBtn = document.getElementById('uv-toggle-btn');
         const idleLockSelect = document.getElementById('idle-lock-select');
@@ -880,6 +920,7 @@ function buildPwaHostHtml(): string {
           if (isLocked) return;
           isLocked = true;
           accountModal.classList.remove('visible');
+          clearMcpKeyResult();
           appShell.classList.add('veiled');
           lockView.classList.add('visible');
           setMsg(lockError, '');
@@ -1170,19 +1211,88 @@ function buildPwaHostHtml(): string {
 
         function renderMcpState() {
           const configured = Boolean(currentStatus && currentStatus.mcpConfigured);
-          const mode = (currentStatus && currentStatus.mcpMode) || (currentStatus && currentStatus.mcpEnabled ? 'readonly' : 'disabled');
+          const tooShort = Boolean(currentStatus && currentStatus.mcpTokenTooShort);
+          const mode = (currentStatus && currentStatus.mcpMode) || 'disabled';
+          mcpEnvBox.style.display = configured || tooShort ? '' : 'none';
           mcpModeSelect.value = mode;
           mcpModeSelect.disabled = !configured;
-          if (currentStatus && currentStatus.mcpTokenTooShort) {
-            mcpStatusText.textContent = 'PF_MCP_TOKEN is shorter than ' + currentStatus.mcpMinTokenChars + ' characters, so /mcp is off. Run "openssl rand -hex 32", set the result as PF_MCP_TOKEN and restart the container.';
-          } else if (!configured) {
-            mcpStatusText.textContent = 'PF_MCP_TOKEN is not configured on this server.';
-          } else if (mode === 'readwrite') {
-            mcpStatusText.textContent = 'Read / Write: AI clients can query data and apply confirmed assistant edits (categories, tags, notes, budgets, bill rules) on /mcp without an in-app prompt.';
-          } else if (mode === 'readonly') {
-            mcpStatusText.textContent = 'Read-only: AI clients can query data and preview edits on /mcp.';
-          } else {
-            mcpStatusText.textContent = 'Disabled. Choose Read-only or Read / Write to allow bearer-token AI clients on /mcp.';
+          if (tooShort) {
+            mcpStatusText.textContent = 'PF_MCP_TOKEN is shorter than ' + currentStatus.mcpMinTokenChars + ' characters, so it is ignored. Remove it and create a key below, or set a longer one and restart the container.';
+            return;
+          }
+          const does = mode === 'readwrite'
+            ? 'AI clients using it can query data and apply confirmed assistant edits (categories, tags, notes, budgets, bill rules) without an in-app prompt.'
+            : mode === 'readonly'
+              ? 'AI clients using it can query data and preview edits.'
+              : 'It is switched off.';
+          mcpStatusText.textContent = does + ' To remove it, delete PF_MCP_TOKEN from the container settings and restart.';
+        }
+
+        function renderMcpKeyList(keys) {
+          mcpKeyList.innerHTML = '';
+          if (!keys || keys.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'item-meta';
+            empty.textContent = currentStatus.mcpConfigured
+              ? 'No keys created in the app.'
+              : 'No keys yet, so AI tools cannot connect. Create one to allow it.';
+            mcpKeyList.appendChild(empty);
+            return;
+          }
+          for (const k of keys) {
+            const row = document.createElement('div');
+            row.className = 'list-row';
+            const info = document.createElement('div');
+            const title = document.createElement('div');
+            title.className = 'item-title';
+            const name = document.createElement('span');
+            name.textContent = k.label;
+            const badge = document.createElement('span');
+            badge.className = 'role-badge ' + (k.mode === 'readwrite' ? 'role-owner' : 'role-readonly');
+            badge.textContent = k.mode === 'readwrite' ? 'Read / Write' : 'Read-only';
+            title.append(name, badge);
+            const meta = document.createElement('div');
+            meta.className = 'item-meta';
+            meta.textContent = 'Added ' + new Date(k.createdAt).toLocaleDateString() + ' · ' + (k.lastUsedAt
+              ? 'last used ' + new Date(k.lastUsedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+              : 'not used yet');
+            info.append(title, meta);
+            const rev = document.createElement('button');
+            rev.className = 'mini-btn';
+            rev.type = 'button';
+            rev.textContent = 'Revoke';
+            confirmTap(rev, 'Tap again to revoke', async () => {
+              setMsg(modalError, '');
+              try {
+                await apiJson('/auth/mcp/keys/' + encodeURIComponent(k.keyId), { method: 'DELETE' });
+                // The key shown below may be the one just revoked.
+                clearMcpKeyResult();
+                await refresh();
+                renderAccountModal();
+              } catch (err) {
+                setMsg(modalError, err.message || 'Failed to revoke key.');
+              }
+            });
+            row.append(info, rev);
+            mcpKeyList.appendChild(row);
+          }
+        }
+
+        // A new key lives only in this page, and only until the panel closes.
+        function clearMcpKeyResult() {
+          mcpKeyResult.classList.remove('visible');
+          mcpKeyValue.value = '';
+          mcpKeyConfig.textContent = '';
+        }
+
+        async function copyText(text, done, fallback) {
+          setMsg(modalError, '');
+          try {
+            await navigator.clipboard.writeText(text);
+            setMsg(modalNotice, done);
+          } catch {
+            fallback();
+            setMsg(modalNotice, 'Select and copy the text above.');
           }
         }
 
@@ -1250,6 +1360,7 @@ function buildPwaHostHtml(): string {
             renderUvState();
             renderPasskeyList(currentStatus.passkeys);
             renderInviteList(currentStatus.invites);
+            renderMcpKeyList(currentStatus.mcpKeys);
           }
         }
 
@@ -1284,6 +1395,8 @@ function buildPwaHostHtml(): string {
               inviteUrl.value = '';
               passkeyList.replaceChildren();
               inviteList.replaceChildren();
+              mcpKeyList.replaceChildren();
+              clearMcpKeyResult();
               frameLoaded = false;
               loadedRole = null;
               appView = { tab: null, overlay: false };
@@ -1302,6 +1415,8 @@ function buildPwaHostHtml(): string {
           setMsg(modalNotice, '');
           renderAccountModal();
           accountModal.classList.add('visible');
+          // "Last used" and the lists may have changed since the page last asked.
+          refresh().then(renderAccountModal);
         }
 
         // ---- Browser Back: one history entry per tab change, and one while a pop-in is open.
@@ -1545,6 +1660,37 @@ function buildPwaHostHtml(): string {
           }
         });
 
+        createMcpKeyBtn.addEventListener('click', async () => {
+          createMcpKeyBtn.disabled = true;
+          setMsg(modalError, '');
+          setMsg(modalNotice, '');
+          try {
+            const created = await apiJson('/auth/mcp/keys', {
+              method: 'POST',
+              body: JSON.stringify({ label: mcpKeyLabel.value, mode: mcpKeyMode.value }),
+            });
+            mcpKeyLabel.value = '';
+            await refresh();
+            renderAccountModal();
+            mcpKeyValue.value = created.key;
+            mcpKeyConfig.textContent = JSON.stringify({
+              mcpServers: {
+                'personal-finance': { url: currentStatus.mcpUrl, headers: { Authorization: 'Bearer ' + created.key } },
+              },
+            }, null, 2);
+            mcpKeyResult.classList.add('visible');
+            mcpKeyResult.scrollIntoView({ block: 'nearest' });
+          } catch (err) {
+            setMsg(modalError, err.message || 'Could not create the key.');
+          } finally {
+            createMcpKeyBtn.disabled = false;
+          }
+        });
+        copyMcpKeyBtn.addEventListener('click', () => copyText(mcpKeyValue.value, 'Key copied.', () => mcpKeyValue.select()));
+        copyMcpConfigBtn.addEventListener('click', () => copyText(mcpKeyConfig.textContent, 'Client settings copied.', () => getSelection().selectAllChildren(mcpKeyConfig)));
+        new MutationObserver(() => { if (!accountModal.classList.contains('visible')) clearMcpKeyResult(); })
+          .observe(accountModal, { attributes: true, attributeFilter: ['class'] });
+
         uvToggleBtn.addEventListener('click', () => {
           const turningOn = !(currentStatus && currentStatus.requireUserVerification);
           changeSignInSecurity(
@@ -1712,6 +1858,8 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
             mcpMinTokenChars: MIN_MCP_TOKEN_CHARS,
             mcpMode,
             mcpEnabled: mcpMode !== 'disabled',
+            mcpKeys: options.store.listMcpKeys(),
+            mcpUrl: `${webAuth.origin}/mcp`,
           });
           return;
         }
@@ -2068,6 +2216,46 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         return;
       }
 
+      // Only a signed-in owner can create or revoke keys; no MCP tool reaches these routes.
+      if (
+        (method === 'POST' && pathname === '/auth/mcp/keys') ||
+        (method === 'DELETE' && pathname.startsWith('/auth/mcp/keys/'))
+      ) {
+        const session = webAuth.getSessionInfo(req, res);
+        if (!session.authenticated) {
+          sendJson(res, 401, { error: 'Authentication required.' });
+          return;
+        }
+        if (session.locked) {
+          sendJson(res, 423, LOCKED_BODY);
+          return;
+        }
+        if (session.role !== 'owner') {
+          sendJson(res, 403, { error: 'Owner access is required to manage MCP keys.' });
+          return;
+        }
+        if (method === 'DELETE') {
+          const id = decodeURIComponent(pathname.slice('/auth/mcp/keys/'.length));
+          if (!options.store.deleteMcpKey(id)) {
+            sendJson(res, 404, { error: 'Key not found.' });
+            return;
+          }
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+        const body = await readJsonBody<{ label?: unknown; mode?: unknown }>(req, MAX_AUTH_BODY_BYTES);
+        if (body.mode !== 'readonly' && body.mode !== 'readwrite') {
+          sendJson(res, 400, { error: 'Expected "mode" ("readonly" | "readwrite").' });
+          return;
+        }
+        if (options.store.listMcpKeys().length >= MAX_MCP_KEYS) {
+          sendJson(res, 400, { error: `There are already ${MAX_MCP_KEYS} keys. Revoke one you no longer use.` });
+          return;
+        }
+        sendJson(res, 200, createMcpKey(options.store, body.label, body.mode));
+        return;
+      }
+
       if (method === 'POST' && pathname === '/auth/mcp') {
         const session = webAuth.getSessionInfo(req, res);
         if (!session.authenticated) {
@@ -2108,20 +2296,20 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
       // ---------------------------------------------------------------------
 
       if (pathname === '/mcp') {
-        if (!mcpToken) {
-          sendJson(res, 503, { error: 'MCP HTTP endpoint disabled: PF_MCP_TOKEN is not configured.' });
-          return;
-        }
-        if (!mcpUsable) {
+        if (!mcpUsable && options.store.listMcpKeys().length === 0) {
           sendJson(res, 503, {
-            error: `MCP HTTP endpoint disabled: PF_MCP_TOKEN must be at least ${MIN_MCP_TOKEN_CHARS} characters. Generate one with: openssl rand -hex 32`,
+            error: mcpToken
+              ? `MCP HTTP endpoint disabled: PF_MCP_TOKEN must be at least ${MIN_MCP_TOKEN_CHARS} characters. Create a key in the app under Access instead, or set a longer token.`
+              : 'MCP HTTP endpoint disabled: create a key in the app under Access.',
           });
           return;
         }
         const bearer = extractBearerToken(req);
         const now = Date.now();
         mcpFailures = mcpFailures.filter((t) => now - t < MCP_FAIL_WINDOW_MS);
-        if (!bearer || !constantTimeEqual(bearer, mcpToken)) {
+        const isEnvToken = Boolean(bearer) && mcpUsable && constantTimeEqual(bearer as string, mcpToken);
+        const keyMode = bearer && !isEnvToken ? options.store.useMcpKey(hashMcpKey(bearer), now) : null;
+        if (!isEnvToken && !keyMode) {
           mcpFailures.push(now);
           if (mcpFailures.length > MCP_FAIL_LIMIT) {
             sendJson(res, 429, { error: 'Too many failed attempts. Try again in a minute.' }, { 'Retry-After': '60' });
@@ -2131,7 +2319,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           return;
         }
         // Only a caller holding the token learns whether MCP access is switched on.
-        const mcpMode = options.store.getMcpHttpMode();
+        const mcpMode = keyMode ?? options.store.getMcpHttpMode();
         if (mcpMode === 'disabled') {
           sendJson(res, 503, { error: 'MCP HTTP endpoint is disabled in Access settings.' });
           return;

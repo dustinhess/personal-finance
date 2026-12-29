@@ -2594,7 +2594,7 @@ async function main(): Promise<void> {
 
   if (process.argv.includes('--reset-passkeys')) {
     const removed = store.clearWebAuthnCredentials();
-    console.error(`[personal-finance] Cleared ${removed} registered passkey(s). First-time setup is now re-enabled.`);
+    console.error(`[personal-finance] Cleared ${removed} registered passkey(s) and revoked all MCP keys. First-time setup is now re-enabled.`);
     return;
   }
   if (process.argv.includes('--disable-user-verification')) {

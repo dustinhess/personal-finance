@@ -485,6 +485,14 @@ export function capDashboardPayloadSize(payload: DashboardPayload, limit = DASHB
 }
 
 export type McpHttpMode = 'disabled' | 'readonly' | 'readwrite';
+export type McpKeyMode = Exclude<McpHttpMode, 'disabled'>;
+export interface McpKeySummary {
+  keyId: string;
+  label: string;
+  mode: McpKeyMode;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
 
 export class FinanceStore {
   private readonly db: DatabaseSync;
@@ -8676,10 +8684,47 @@ export class FinanceStore {
   public clearWebAuthnCredentials(): number {
     return this.runInTransaction(() => {
       this.db.exec('DELETE FROM webauthn_invites');
+      this.db.exec('DELETE FROM mcp_keys');
       const result = this.db.prepare('DELETE FROM webauthn_credentials').run();
       this.setSetting('web_session_epoch', String(Number(this.getSetting('web_session_epoch') || 0) + 1));
       return Number(result.changes);
     });
+  }
+
+  // App-generated bearer keys for /mcp. Only the SHA-256 of each key is stored.
+  public createMcpKey(key: { keyId: string; tokenHash: string; label: string; mode: McpKeyMode; createdAt: string }): void {
+    this.db
+      .prepare('INSERT INTO mcp_keys (key_id, token_hash, label, mode, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, NULL)')
+      .run(key.keyId, key.tokenHash, key.label, key.mode, key.createdAt);
+  }
+
+  public listMcpKeys(): McpKeySummary[] {
+    const rows = this.db
+      .prepare('SELECT key_id, label, mode, created_at, last_used_at FROM mcp_keys ORDER BY created_at ASC')
+      .all() as Array<{ key_id: string; label: string; mode: string; created_at: string; last_used_at: string | null }>;
+    return rows.map((row) => ({
+      keyId: row.key_id,
+      label: row.label,
+      mode: row.mode === 'readwrite' ? 'readwrite' : 'readonly',
+      createdAt: row.created_at,
+      lastUsedAt: row.last_used_at,
+    }));
+  }
+
+  /** Looks up a presented key by its hash and records the use, at most once a minute. */
+  public useMcpKey(tokenHash: string, nowMs = Date.now()): McpKeyMode | null {
+    const row = this.db.prepare('SELECT mode, last_used_at FROM mcp_keys WHERE token_hash = ?').get(tokenHash) as
+      | { mode: string; last_used_at: string | null }
+      | undefined;
+    if (!row) return null;
+    if (!row.last_used_at || nowMs - Date.parse(row.last_used_at) >= 60_000) {
+      this.db.prepare('UPDATE mcp_keys SET last_used_at = ? WHERE token_hash = ?').run(new Date(nowMs).toISOString(), tokenHash);
+    }
+    return row.mode === 'readwrite' ? 'readwrite' : 'readonly';
+  }
+
+  public deleteMcpKey(keyId: string): boolean {
+    return Number(this.db.prepare('DELETE FROM mcp_keys WHERE key_id = ?').run(keyId).changes) > 0;
   }
 
   public createWebAuthnInvite(invite: {
