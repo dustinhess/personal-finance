@@ -2,7 +2,7 @@
   "name": "personal-finance",
   "displayName": "Personal Finance",
   "description": "SimpleFIN-powered personal finance hub for Antigravity: read-only bank and investment sync via SimpleFIN with local tracking, categorization, tagging, notes, budgets, net worth, cash flow, spending, and recurring bills.",
-  "version": "2026.12.29.1",
+  "version": "2026.12.29.2",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open my Personal Finance dashboard and summarize my balances and net worth",
