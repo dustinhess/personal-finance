@@ -1142,7 +1142,7 @@ body,
   }
 
   .pf-modal {
-    max-height: 92vh;
+    max-height: min(92vh, 100%);
   }
 }
 
@@ -1243,14 +1243,15 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) calc(env(safe-area-inset-right, 0px) + 12px)
+    calc(env(safe-area-inset-bottom, 0px) + 12px) calc(env(safe-area-inset-left, 0px) + 12px);
   z-index: 1000;
 }
 
 .pf-modal {
   width: 100%;
   max-width: 560px;
-  max-height: 86vh;
+  max-height: min(86vh, 100%);
   background: var(--pf-surface);
   color: var(--pf-text);
   border: 1px solid var(--pf-border);

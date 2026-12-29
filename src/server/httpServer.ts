@@ -331,7 +331,8 @@ function buildPwaHostHtml(): string {
       .card {
         width: 100%;
         max-width: 420px;
-        max-height: 92vh;
+        /* Fill at most the visible area. 92vh is the tall Safari viewport on iPhone, which pushed the top off screen. */
+        max-height: 100%;
         overflow-y: auto;
         background: var(--card);
         border: 1px solid var(--border);
@@ -435,7 +436,12 @@ function buildPwaHostHtml(): string {
         display: none;
         align-items: center;
         justify-content: center;
-        padding: 16px;
+        /* Keep the panel clear of the notch, Dynamic Island, status bar and home indicator. */
+        padding:
+          calc(env(safe-area-inset-top, 0px) + 12px)
+          calc(env(safe-area-inset-right, 0px) + 12px)
+          calc(env(safe-area-inset-bottom, 0px) + 12px)
+          calc(env(safe-area-inset-left, 0px) + 12px);
       }
       .backdrop.visible { display: flex; }
       .list-row {
@@ -484,8 +490,16 @@ function buildPwaHostHtml(): string {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 10px;
+        /* Stays at the top of the scrolling panel so Done is always reachable. */
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        margin: 0 -22px 10px;
+        padding: 24px 22px 10px;
+        background: var(--card);
       }
+      /* No top padding on the scrolling panel, so the sticky header fully covers what scrolls under it. */
+      #account-modal .card { padding-top: 0; }
       .close-btn {
         background: transparent;
         border: 1px solid var(--border);

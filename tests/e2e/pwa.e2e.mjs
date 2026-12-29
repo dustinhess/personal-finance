@@ -315,3 +315,42 @@ for (const theme of ['light', 'dark']) {
     await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
   });
 }
+
+for (const theme of ['light', 'dark']) {
+  test(`the Access panel's Done button stays reachable on an iPhone with a Dynamic Island (${theme})`, async (t) => {
+    const origin = await startServer(t);
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    t.after(() => browser.close());
+    const context = await browser.newContext({
+      colorScheme: theme, viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2,
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    // Chrome can pretend to be a phone with a notch: the page then sees real safe-area insets.
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34, left: 0, right: 0 } });
+    await page.goto(origin);
+    await addAuthenticator(page);
+    await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
+    await page.frameLocator('#app-frame').getByRole('button', { name: 'Access' }).click();
+    await page.getByRole('heading', { name: 'Access' }).waitFor();
+    const done = page.getByRole('button', { name: 'Done' });
+    const inView = async () => {
+      const box = await done.boundingBox();
+      const height = await page.evaluate(() => window.innerHeight);
+      return box.y >= 59 && box.y + box.height <= height - 34;
+    };
+    assert.ok(await inView(), 'Done must sit below the notch when the panel opens');
+    // Scrolling the long panel must not carry Done out of reach.
+    await page.locator('#account-modal .card').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    assert.ok(await inView(), 'Done must stay reachable after scrolling the panel');
+    // The panel never grows taller than the area it can use.
+    const fits = await page.locator('#account-modal .card').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.top >= 59 && r.bottom <= window.innerHeight - 34;
+    });
+    assert.ok(fits, 'The panel must fit between the notch and the home indicator');
+    await page.screenshot({ path: join(SHOTS, `pwa-access-notch-${theme}.png`) });
+    await done.click();
+  });
+}
