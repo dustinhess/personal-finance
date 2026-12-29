@@ -22,9 +22,32 @@ podman run --detach --name personal-finance \
 curl --fail --retry 5 --retry-connrefused http://127.0.0.1:3847/healthz
 ```
 
-Open [localhost](http://localhost:3847) on the same machine and create your passkey. For phone or network access, choose your permanent HTTPS hostname **before enrollment**, set `PF_ORIGIN` to that origin and proxy it to the loopback port. Passkeys are tied to the relying party domain. See [self-hosting settings](#self-hosting-container--ios-pwa) and [AI access](#using-with-ai-tools-standalone-skill--mcp).
+Open [localhost](http://localhost:3847) on the same machine and create your passkey. For phone or network access, choose your permanent HTTPS hostname **before enrollment**, set `PF_ORIGIN` to that origin and proxy it to the loopback port. Passkeys are tied to the relying party domain. See [self-hosting settings](#self-hosting-container--mobile-pwa) and [AI & MCP setup](#ai--mcp-setup).
+
+> [!IMPORTANT]
+> **Use HTTPS with a reverse proxy (Caddy recommended) for phone or LAN/VPN access.** WebAuthn passkeys and mobile Home Screen PWA installs require HTTPS on the exact hostname configured in `PF_ORIGIN`, and passkeys are bound to that domain—so configure HTTPS *before* enrolling your first passkey.
 
 Reuse the named volume whenever you replace the container. It holds the SQLite database, passkeys, settings, logs and master key. A bind mount must be writable by the container user (UID 1000 inside the container). To update later, pull the new image and recreate or restart the container. A healthy response confirms the HTTP process is serving requests. Check the dashboard separately for connection errors and balance freshness.
+
+### HTTPS reverse proxy (Caddy)
+
+Keep the container bound to loopback (`--publish 127.0.0.1:3847:3847` with `--env PF_ORIGIN=https://finance.example.org`) and terminate TLS in [Caddy](https://caddyserver.com):
+
+```caddyfile
+finance.example.org {
+  # For a private LAN/VPN hostname without opening ports 80/443 to the internet,
+  # use a DNS-01 TLS plugin (e.g., Cloudflare/Route53) or `tls internal`.
+  tls {
+    dns cloudflare {env.CF_API_TOKEN}
+  }
+
+  reverse_proxy 127.0.0.1:3847
+}
+```
+
+- **DNS:** Point `finance.example.org` at your proxy host via local/split-horizon DNS or your VPN (e.g., Tailscale).
+- **Query strings in logs:** Avoid logging full request URLs or query strings at the proxy because one-time passkey invites use `/?enroll=<token>`.
+- **Enrollment:** Set `PF_ORIGIN` to the final HTTPS URL *before* enrolling your first owner passkey, because passkeys are bound to the domain (`PF_RP_ID`).
 
 ## Features
 
@@ -141,38 +164,38 @@ You can run Personal Finance in a container (see [Containerfile](Containerfile))
   - `PF_SESSION_DAYS` (default `90`): rolling session cookie lifetime.
   - `PF_SESSION_SECRET`: optional HMAC-SHA256 signing secret (otherwise persisted in SQLite `settings`).
   - `PF_MCP_TOKEN`: bearer token enabling stateless Streamable HTTP MCP at `/mcp`.
-- **Passkeys & sharing (Bitwarden-compatible):** On first start with zero passkeys, open `PF_ORIGIN` on your trusted LAN to go straight to the passkey setup screen and enroll the `owner` passkey (Bitwarden, platform passkeys, or a security key). Public registration locks automatically immediately afterward (atomically, so only the first enrollment succeeds). From **Access** in the header, owners can generate **one-time-use enrollment URLs** (`/?enroll=<token>`, hashed in SQLite and expiring after 1 hour, 24 hours, or 7 days) assigned either **Owner (full access)** or **Read-only** rights. Read-only passkeys can view accounts, transactions, investments, budgets, and reports, while all mutating API tools and passkey management are blocked server-side. Deleting a passkey immediately invalidates its active sessions (the last remaining owner passkey cannot be deleted). Run `node dist/server.mjs --reset-passkeys --data-dir=/data` inside the container to revoke all passkeys, sessions and outstanding invites. Restrict access first, then enroll a new owner immediately.
-- **Remote AI access:** Remote `/mcp` access is disabled by default even when `PF_MCP_TOKEN` is set; an owner can set it to **Disabled**, **Read-only**, or **Read / Write** under **Access → MCP access**. See [Using with AI Tools (Standalone Skill & MCP)](#using-with-ai-tools-standalone-skill--mcp) below to connect any AI assistant.
+- **Passkeys & sharing:** On first start with zero passkeys, open `PF_ORIGIN` on your trusted LAN to go straight to the passkey setup screen and enroll the `owner` passkey (any password manager, device passkey, or hardware security key). Public registration locks automatically immediately afterward (atomically, so only the first enrollment succeeds). From **Access** in the header, owners can generate **one-time-use enrollment URLs** (`/?enroll=<token>`, hashed in SQLite and expiring after 1 hour, 24 hours, or 7 days) assigned either **Owner (full access)** or **Read-only** rights. Read-only passkeys can view accounts, transactions, investments, budgets, and reports, while all mutating API tools and passkey management are blocked server-side. Deleting a passkey immediately invalidates its active sessions (the last remaining owner passkey cannot be deleted). Run `node dist/server.mjs --reset-passkeys --data-dir=/data` inside the container to revoke all passkeys, sessions and outstanding invites. Restrict access first, then enroll a new owner immediately.
+- **Remote AI access:** Remote `/mcp` access is disabled by default even when `PF_MCP_TOKEN` is set; an owner can set it to **Disabled**, **Read-only**, or **Read / Write** under **Access → MCP access**. See [AI & MCP Setup](#ai--mcp-setup) below to connect any AI assistant.
 
 The server checks for due syncs at startup and hourly. For a one-off check, `node dist/server.mjs --sync-if-due` exits nonzero if a due sync fails or credentials are unreadable while sync is enabled. HTTP and maintenance modes take precedence over remote client settings.
 
-### Reverse proxy with HTTPS (Caddy example)
+See [HTTPS reverse proxy (Caddy)](#https-reverse-proxy-caddy) above for the TLS reverse proxy configuration.
 
-WebAuthn passkeys and mobile Home Screen PWA installs require HTTPS on the exact hostname configured in `PF_ORIGIN` (`PF_RP_ID` defaults to that hostname). Keep the container bound to loopback (`--publish 127.0.0.1:3847:3847` with `--env PF_ORIGIN=https://finance.example.org`) and terminate TLS in a reverse proxy such as Caddy:
+## AI & MCP Setup
 
-```caddyfile
-finance.example.org {
-  # For a private LAN/VPN hostname without opening ports 80/443 to the internet,
-  # use a DNS-01 TLS plugin (e.g., Cloudflare/Route53) or `tls internal`.
-  tls {
-    dns cloudflare {env.CF_API_TOKEN}
+Connect any MCP-compatible AI assistant to your running container in three steps:
+
+1. Start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`).
+2. In the web app, open **Access** and set **Remote MCP access** to **Read-only** (queries and edit previews) or **Read / Write** (allows confirmed assistant edits; `app_*` admin, syncing, and passkey tools remain blocked).
+3. Add the server URL and bearer token to your MCP client config:
+
+```json
+{
+  "mcpServers": {
+    "personal-finance": {
+      "url": "https://finance.example.org/mcp",
+      "headers": {
+        "Authorization": "Bearer <PF_MCP_TOKEN>"
+      }
+    }
   }
-
-  reverse_proxy 127.0.0.1:3847
 }
 ```
 
-- **DNS:** Point `finance.example.org` at your proxy host via local/split-horizon DNS or your VPN (e.g., Tailscale).
-- **Query strings in logs:** Avoid logging full request URLs or query strings at the proxy because one-time passkey invites use `/?enroll=<token>`.
-- **Enrollment:** Set `PF_ORIGIN` to the final HTTPS URL *before* enrolling your first owner passkey, because passkeys are bound to the domain (`PF_RP_ID`).
+<details>
+<summary>Alternative: Standalone Skill CLI or Stdio Proxy</summary>
 
-## Using with AI Tools (Standalone Skill & MCP)
-
-Once your container is running with `PF_MCP_TOKEN` and **Remote MCP access** set to **Read-only** or **Read / Write** under **Access**, any AI tool can query your Personal Finance data over HTTPS—either through the bundled standalone skill CLI (no MCP configuration required) or by connecting directly to `/mcp`.
-
-### 1. Save your credentials (optional if using env vars)
-
-Create `~/.config/personal-finance/remote.json` with mode `0600`. Replace the placeholder using a private editor.
+Both the bundled CLI and stdio proxy accept `PF_REMOTE_URL` + `PF_MCP_TOKEN` environment variables, or a mode-`0600` `~/.config/personal-finance/remote.json` file:
 
 ```bash
 (
@@ -185,53 +208,22 @@ EOF
 )
 ```
 
-Alternatively, export `PF_REMOTE_URL` and `PF_MCP_TOKEN` in your environment. Both the standalone CLI and the stdio MCP proxy refuse to read a `remote.json` file that is group- or world-readable.
+Both refuse to read a `remote.json` that is group- or world-readable.
 
-### 2. Option A: Standalone Skill (recommended for AI assistants)
-
-The repo bundles a portable, zero-dependency skill in `skills/personal-finance/` (`SKILL.md` + `scripts/pf.mjs`, Node.js 22+). To use the web app/iOS PWA plus chat Q&A, install this skill directly:
-
-```bash
-mkdir -p ~/.agents/skills
-ln -s /path/to/personal-finance/skills/personal-finance ~/.agents/skills/personal-finance
-```
-
-(Copy or symlink into your AI tool's skill directory if it doesn't read `~/.agents/skills/`.)
-
-Verify it works from the terminal:
-
-```bash
-node ~/.agents/skills/personal-finance/scripts/pf.mjs health
-node ~/.agents/skills/personal-finance/scripts/pf.mjs tools
-node ~/.agents/skills/personal-finance/scripts/pf.mjs call get_accounts_overview '{}'
-```
-
-You can also inspect any tool's input schema (`tools --schema <name>`) or print plain text (`call <name> '<json>' --text`).
-
-### 3. Option B: Direct MCP Connection
-
-For AI clients with native MCP support:
-
-- **Streamable HTTP** (recommended when supported): point your client at `POST https://finance.example.org/mcp` with `Authorization: Bearer <PF_MCP_TOKEN>` and `Accept: application/json, text/event-stream`:
-  ```json
-  {
-    "mcpServers": {
-      "personal-finance": {
-        "url": "https://finance.example.org/mcp",
-        "headers": {
-          "Authorization": "Bearer <PF_MCP_TOKEN>"
-        }
-      }
-    }
-  }
+- **Standalone Skill CLI** (`skills/personal-finance/`, Node.js 22+, zero dependencies):
+  ```bash
+  mkdir -p ~/.agents/skills
+  ln -s /path/to/personal-finance/skills/personal-finance ~/.agents/skills/personal-finance
+  node ~/.agents/skills/personal-finance/scripts/pf.mjs health
+  node ~/.agents/skills/personal-finance/scripts/pf.mjs tools
+  node ~/.agents/skills/personal-finance/scripts/pf.mjs call get_accounts_overview '{}'
   ```
-- **Stdio proxy** (for clients that only support stdio MCP): run the bundled proxy, which reads `~/.config/personal-finance/remote.json` automatically:
+  Use `tools --schema <name>` to inspect input schemas or `call <name> '<json>' --text` for plain text.
+
+- **Stdio MCP proxy** (for clients that only support stdio):
   ```bash
   node /path/to/personal-finance/dist/server.mjs --remote-url=https://finance.example.org
   ```
 
-### Read-only Q&A vs. making changes
-
-- Both the standalone CLI (`scripts/pf.mjs`) and stateless HTTP `/mcp` support **read-only queries** (accounts, holdings, net worth, transactions, spending breakdowns, budgets, recurring bills, Safe to Pay, alerts) and **write previews** (`confirm` omitted or `false`).
-- In **Read-only** mode, confirmed edits (`confirm: true`) are refused server-side. In **Read / Write** mode, confirmed assistant edits (categorizing, tagging, notes, budgets, bill decisions, merchant rules) are applied once `previewId` + `confirm: true` match—without an in-app approval prompt. All `app_*` admin, syncing, and passkey tools remain blocked on `/mcp`.
+</details>
 

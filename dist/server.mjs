@@ -179294,7 +179294,7 @@ var WebAuthManager = class {
         id: c.credentialId,
         transports: c.transports
       })),
-      // Leave `authenticatorAttachment` unset so Bitwarden and other synced passkey
+      // Leave `authenticatorAttachment` unset so synced passkey managers, platform authenticators, and security keys
       // managers work seamlessly on both iOS AutoFill and desktop browsers.
       authenticatorSelection: {
         residentKey: "required",
@@ -180189,11 +180189,11 @@ function buildPwaHostHtml() {
           authBody.innerHTML = '';
 
           if (status.needsSetup) {
-            authSubtitle.textContent = 'First-time setup. Create the owner passkey in Bitwarden or your device to lock this server.';
+            authSubtitle.textContent = 'First-time setup. Create the owner passkey using your password manager, device, or security key to lock this server.';
             const form = document.createElement('form');
             form.innerHTML =
               '<label for="passkey-label">Passkey label</label>' +
-              '<input id="passkey-label" type="text" value="Bitwarden" maxlength="80" />' +
+              '<input id="passkey-label" type="text" value="Owner Passkey" placeholder="e.g. My Phone, Password Manager, YubiKey" maxlength="80" />' +
               '<button class="primary" type="submit">Create passkey &amp; sign in</button>';
             form.addEventListener('submit', async (ev) => {
               ev.preventDefault();

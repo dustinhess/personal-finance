@@ -103,7 +103,7 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   const okReg = await fetch(`${base}/auth/register/options`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: origin },
-    body: JSON.stringify({ label: 'Bitwarden' }),
+    body: JSON.stringify({ label: 'Primary Passkey' }),
   });
   assert.equal(okReg.status, 200);
   const regPayload = await okReg.json();
@@ -118,7 +118,7 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
     publicKey: Buffer.from('placeholder-key').toString('base64url'),
     counter: 0,
     transports: ['internal', 'hybrid'],
-    label: 'Owner Bitwarden',
+    label: 'Owner Passkey',
   });
   assert.equal(firstSaved, true);
   const secondSaved = store.saveFirstWebAuthnCredentialIfEmpty({
