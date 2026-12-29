@@ -12,23 +12,18 @@ A self-hosted personal finance dashboard for accounts, net worth, transactions, 
 
 ## Quick start
 
-You need [Podman](https://podman.io) or Docker (substitute `docker` for `podman` below) and Git. Node.js is only needed to develop or run the tests.
+You need [Podman](https://podman.io) or Docker (substitute `docker` for `podman` below). The image runs on Intel/AMD and ARM (including Apple silicon).
 
 ```bash
-git clone https://github.com/dustinhess/personal-finance.git
-cd personal-finance
-podman build --format docker --file Containerfile --tag personal-finance .
-podman volume create finance-data
-podman run --detach --name personal-finance \
+podman run --detach --name personal-finance --restart unless-stopped \
   --publish 127.0.0.1:3847:3847 \
   --volume finance-data:/data \
   --env TZ=America/Chicago \
   --env PF_ORIGIN=http://localhost:3847 \
-  personal-finance
-curl --fail --retry 5 --retry-connrefused http://127.0.0.1:3847/healthz
+  ghcr.io/dustinhess/personal-finance:latest
 ```
 
-Change `TZ` to [your time zone](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) so reports and evening transactions fall on the right day. The repository commits the built `dist/` files, so the build needs no Node.js. Keep `--format docker` so the container health check is kept.
+Change `TZ` to [your time zone](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) so reports and evening transactions fall on the right day. The `finance-data` volume is created on first use.
 
 Then:
 
@@ -39,17 +34,22 @@ Then:
 > [!IMPORTANT]
 > Passkeys are bound to the exact hostname in `PF_ORIGIN`. `http://localhost` is fine for trying it out on one machine, but for phone or network access, **choose your permanent HTTPS hostname first** and enroll your passkey there. See [Phone and network access](#phone-and-network-access-https). Changing the hostname later means resetting passkeys.
 
-Prebuilt images for tagged releases are also published by `.github/workflows/container.yml` to `ghcr.io/dustinhess/personal-finance` (`:latest` and `:<version>`), if the registry package is visible to you. Use it in place of the `podman build` step and replace the last argument of `podman run` with the image name.
+To build the image yourself instead, clone the repository (the built `dist/` is committed, so Node.js is not needed) and run:
+
+```bash
+podman build --format docker --file Containerfile --tag personal-finance .
+```
+
+Then use `personal-finance` in place of the `ghcr.io/...` image name above.
 
 ### Updating
 
-Pull or rebuild the image, then recreate the container with the same `finance-data` volume. The volume holds the database, passkeys, settings, logs and master key, so keep it when you replace the container.
+Pull the new image and recreate the container with the same `finance-data` volume. The volume holds the database, passkeys, settings, logs and master key, so keep it when you replace the container.
 
 ```bash
-git pull
-podman build --format docker --file Containerfile --tag personal-finance .
+podman pull ghcr.io/dustinhess/personal-finance:latest
 podman rm --force personal-finance
-# then repeat the `podman run` command from above
+# then repeat the `podman run` command from the quick start
 ```
 
 `/healthz` only confirms the server is responding. Check the dashboard for sync errors and balance freshness.
@@ -227,6 +227,10 @@ EOT
   ```
 
 </details>
+
+## License
+
+[MIT](LICENSE)
 
 ## Development
 
