@@ -192,6 +192,22 @@ Connect any MCP-compatible AI assistant to your running container in three steps
 }
 ```
 
+### Example workflows
+
+- **Categorize `Other` transactions by merchant** (Read / Write):
+  > "Review my transactions stuck in Other from the last 90 days, group them by merchant, and propose categories from my category list. Preview the approved changes and save merchant rules so future syncs categorize them automatically."
+
+  The assistant calls `list_uncategorized`, `list_categories`, and `categorize_merchants` (which previews changes via `previewId` before applying with `confirm: true`). For a structured batch-review workflow, see the bundled [`skills/ai-categorize/SKILL.md`](skills/ai-categorize/SKILL.md) skill.
+- **Spending, budgets & Safe to Pay Q&A** (Read-only):
+  > "Compare my spending this month to last month by category and flag anything over budget."
+  > "What is my Safe to Pay balance after upcoming bills through payday?"
+- **Subscriptions & upcoming bills** (Read-only):
+  > "List my active recurring subscriptions, any recent price increases, and what's due in the next 30 days."
+- **Tagging, notes & budget updates** (Read / Write):
+  > "Tag all transactions from my trip last week as `#vacation` and raise my monthly Groceries budget to $600."
+
+  All write tools generate a preview before applying edits.
+
 <details>
 <summary>Alternative: Standalone Skill CLI or Stdio Proxy</summary>
 
