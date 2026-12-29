@@ -8,7 +8,7 @@ The app starts with synthetic demo data. You can import statements, add manual a
 
 Use a private LAN or VPN. **Restrict access to yourself until you enroll the first owner passkey.** Anyone who can reach the initial setup page can claim ownership. Keep the service off the public internet.
 
-From a checkout with the committed `dist/` files, run the following commands with Podman or substitute `docker` for `podman` and omit `--format docker`. Prebuilt images are also published to the [GitHub Container Registry](https://github.com/dustinhess/personal-finance/pkgs/container/personal-finance) (`ghcr.io/dustinhess/personal-finance:latest`). Set `TZ` to your local time zone so evening transactions and report boundaries use your calendar.
+From a checkout with the committed `dist/` files, run the following commands with Podman (keep `--format docker` on `podman build` so the container `HEALTHCHECK` metadata is preserved). Prebuilt images are also published to the [GitHub Container Registry](https://github.com/dustinhess/personal-finance/pkgs/container/personal-finance) (`ghcr.io/dustinhess/personal-finance:latest`). Set `TZ` to your local time zone so evening transactions and report boundaries use your calendar.
 
 ```bash
 podman build --format docker --file Containerfile --tag personal-finance .
