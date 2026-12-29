@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { decryptSecret, encryptSecret, loadOrCreateMasterKey } from './crypto.js';
-import { buildDemoDataset } from './demo.js';
+import { buildDemoDataset, DEMO_DATA_VERSION } from './demo.js';
 import { computeBudgets, isMonthKey, monthBounds, type StoredBudgetRow } from './budgets.js';
 import {
   categorizeMerchant,
@@ -589,10 +589,13 @@ export class FinanceStore {
       .prepare('SELECT MAX(date) AS max_date FROM transactions WHERE is_demo = 1')
       .get() as { max_date: string | null };
 
-    // Reseed demo partition cleanly if missing, upgraded without holdings, or stale (>3 days old)
+    const isCurrentDemo = this.getSetting('demo_data_version') === DEMO_DATA_VERSION;
+
+    // Reseed demo partition cleanly if missing, outdated, upgraded without holdings, or stale (>3 days old)
     // so Demo Mode trailing cash flow and active subscriptions always stay anchored near today.
     const staleCutoff = isoDateDaysAgo(3);
     const isFreshDemo =
+      isCurrentDemo &&
       accRow.cnt > 0 &&
       holdRow.cnt > 0 &&
       Boolean(latestDemoTxn.max_date && latestDemoTxn.max_date >= staleCutoff);
@@ -722,14 +725,20 @@ export class FinanceStore {
           .prepare('SELECT COUNT(*) AS cnt FROM category_budgets WHERE is_demo = 1')
           .get() as { cnt: number }
       ).cnt;
+      // Existing installs keep their demo budgets and only gain the ones added since.
+      const budgetStmt = this.db.prepare(
+        'INSERT OR IGNORE INTO category_budgets (category, is_demo, monthly_limit, updated_at) VALUES (?, 1, ?, ?)',
+      );
       if (budgetCnt === 0) {
-        const budgetStmt = this.db.prepare(
-          'INSERT OR IGNORE INTO category_budgets (category, is_demo, monthly_limit, updated_at) VALUES (?, 1, ?, ?)',
-        );
         budgetStmt.run('Groceries', 650, now);
         budgetStmt.run('Dining', 300, now);
         budgetStmt.run('Shopping', 400, now);
       }
+      if (budgetCnt === 0 || !isCurrentDemo) {
+        budgetStmt.run('Utilities', 200, now);
+        budgetStmt.run('Subscriptions', 100, now);
+      }
+      this.setSetting('demo_data_version', DEMO_DATA_VERSION);
     });
   }
 

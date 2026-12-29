@@ -8,6 +8,9 @@
 
 import type { AccountType } from './types.js';
 
+/** Bump when the dataset changes so existing installs reseed Demo Mode. */
+export const DEMO_DATA_VERSION = '2';
+
 export interface DemoConnectionSeed {
   itemId: string;
   label: string;
@@ -350,6 +353,31 @@ export function buildDemoDataset(referenceDate: Date = new Date()): {
   // Sample investment dividends so Dividends & Distributions renders in Demo Mode.
   push('demo_acc_brokerage', daysAgo(anchor, 18), 'Vanguard VTI Dividend', 'VTI QUARTERLY DIVIDEND', 142.5, 'Income', false, 'other');
   push('demo_acc_brokerage', daysAgo(anchor, 48), 'Vanguard VXUS Dividend', 'VXUS QUARTERLY DIVIDEND', 68.4, 'Income', false, 'other');
+
+  // A second set of monthly bills, so the Bills list is long enough to scroll.
+  for (let m = 0; m < 3; m++) {
+    push('demo_acc_checking', monthDayOffset(anchor, m, 16), 'Riverside Water Utility', 'RIVERSIDE WATER AUTOPAY', -42.3, 'Utilities', false, 'online');
+    push('demo_acc_checking', monthDayOffset(anchor, m, 19), 'Harborline Insurance', 'HARBORLINE AUTO INSURANCE', -132.5, 'Insurance', false, 'other');
+    push('demo_acc_credit_cash', monthDayOffset(anchor, m, 24), 'Cedar Mobile Wireless', 'CEDAR MOBILE WIRELESS AUTOPAY', -55.0, 'Telecom', false, 'online');
+    push('demo_acc_credit_cash', monthDayOffset(anchor, m, 9), 'Amazon Prime', 'AMAZON PRIME MEMBERSHIP', -14.99, 'Subscriptions', false, 'online');
+    push('demo_acc_credit_cash', monthDayOffset(anchor, m, 23), 'Dropbox', 'DROPBOX PLUS', -11.99, 'Subscriptions', false, 'online');
+  }
+
+  // A weekly meal kit cancelled a month ago, so Inactive Bills has an example.
+  for (const weeksBack of [0, 1, 2, 3]) {
+    push('demo_acc_credit_travel', daysAgo(anchor, 33 + weeksBack * 7), 'Green Table Kitchen', 'GREEN TABLE KITCHEN MEAL KIT', -68.94, 'Dining', false, 'online');
+  }
+
+  // Other income: a roommate's utility share, side work and one-off deposits.
+  // Side work stays under $500 so it is not mistaken for a second paycheck.
+  for (let m = 0; m < 3; m++) {
+    push('demo_acc_checking', monthDayOffset(anchor, m, 7), 'Zelle from Alex Doe', 'ZELLE PAYMENT FROM ALEX DOE', 85.0, 'Transfer', false, 'online');
+  }
+  push('demo_acc_checking', daysAgo(anchor, 9), 'Maple Studio', 'MAPLE STUDIO INVOICE PAYMENT', 425.0, 'Income', false, 'other');
+  push('demo_acc_checking', daysAgo(anchor, 44), 'Maple Studio', 'MAPLE STUDIO INVOICE PAYMENT', 380.0, 'Income', false, 'other');
+  push('demo_acc_checking', daysAgo(anchor, 13), 'Venmo', 'VENMO CASHOUT', 62.5, 'Transfer', false, 'online');
+  push('demo_acc_checking', daysAgo(anchor, 26), 'Mobile Check Deposit', 'MOBILE CHECK DEPOSIT', 120.0, 'Income', false, 'other');
+  push('demo_acc_checking', daysAgo(anchor, 57), 'State Tax Refund', 'STATE TREASURY TAX REFUND', 214.0, 'Income', false, 'other');
 
   // Build ~90 days of weekly balance snapshots ending at today's current balances
   // so Demo Mode previews the Net Worth History chart right away.

@@ -158115,6 +158115,7 @@ function decryptSecret(payload, key) {
 }
 
 // src/server/demo.ts
+var DEMO_DATA_VERSION = "2";
 function formatLocalIsoDate(d) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -158357,6 +158358,24 @@ function buildDemoDataset(referenceDate = /* @__PURE__ */ new Date()) {
   }
   push("demo_acc_brokerage", daysAgo(anchor2, 18), "Vanguard VTI Dividend", "VTI QUARTERLY DIVIDEND", 142.5, "Income", false, "other");
   push("demo_acc_brokerage", daysAgo(anchor2, 48), "Vanguard VXUS Dividend", "VXUS QUARTERLY DIVIDEND", 68.4, "Income", false, "other");
+  for (let m = 0; m < 3; m++) {
+    push("demo_acc_checking", monthDayOffset(anchor2, m, 16), "Riverside Water Utility", "RIVERSIDE WATER AUTOPAY", -42.3, "Utilities", false, "online");
+    push("demo_acc_checking", monthDayOffset(anchor2, m, 19), "Harborline Insurance", "HARBORLINE AUTO INSURANCE", -132.5, "Insurance", false, "other");
+    push("demo_acc_credit_cash", monthDayOffset(anchor2, m, 24), "Cedar Mobile Wireless", "CEDAR MOBILE WIRELESS AUTOPAY", -55, "Telecom", false, "online");
+    push("demo_acc_credit_cash", monthDayOffset(anchor2, m, 9), "Amazon Prime", "AMAZON PRIME MEMBERSHIP", -14.99, "Subscriptions", false, "online");
+    push("demo_acc_credit_cash", monthDayOffset(anchor2, m, 23), "Dropbox", "DROPBOX PLUS", -11.99, "Subscriptions", false, "online");
+  }
+  for (const weeksBack of [0, 1, 2, 3]) {
+    push("demo_acc_credit_travel", daysAgo(anchor2, 33 + weeksBack * 7), "Green Table Kitchen", "GREEN TABLE KITCHEN MEAL KIT", -68.94, "Dining", false, "online");
+  }
+  for (let m = 0; m < 3; m++) {
+    push("demo_acc_checking", monthDayOffset(anchor2, m, 7), "Zelle from Alex Doe", "ZELLE PAYMENT FROM ALEX DOE", 85, "Transfer", false, "online");
+  }
+  push("demo_acc_checking", daysAgo(anchor2, 9), "Maple Studio", "MAPLE STUDIO INVOICE PAYMENT", 425, "Income", false, "other");
+  push("demo_acc_checking", daysAgo(anchor2, 44), "Maple Studio", "MAPLE STUDIO INVOICE PAYMENT", 380, "Income", false, "other");
+  push("demo_acc_checking", daysAgo(anchor2, 13), "Venmo", "VENMO CASHOUT", 62.5, "Transfer", false, "online");
+  push("demo_acc_checking", daysAgo(anchor2, 26), "Mobile Check Deposit", "MOBILE CHECK DEPOSIT", 120, "Income", false, "other");
+  push("demo_acc_checking", daysAgo(anchor2, 57), "State Tax Refund", "STATE TREASURY TAX REFUND", 214, "Income", false, "other");
   const snapshots = [];
   const offsets = [84, 70, 56, 42, 28, 14, 7, 0];
   const multipliers = {
@@ -162715,8 +162734,9 @@ var FinanceStore = class {
     const accRow = this.db.prepare("SELECT COUNT(*) AS cnt FROM accounts WHERE is_demo = 1").get();
     const snapRow = this.db.prepare("SELECT COUNT(DISTINCT snapshot_date) AS days FROM account_snapshots WHERE is_demo = 1").get();
     const latestDemoTxn = this.db.prepare("SELECT MAX(date) AS max_date FROM transactions WHERE is_demo = 1").get();
+    const isCurrentDemo = this.getSetting("demo_data_version") === DEMO_DATA_VERSION;
     const staleCutoff = isoDateDaysAgo(3);
-    const isFreshDemo = accRow.cnt > 0 && holdRow.cnt > 0 && Boolean(latestDemoTxn.max_date && latestDemoTxn.max_date >= staleCutoff);
+    const isFreshDemo = isCurrentDemo && accRow.cnt > 0 && holdRow.cnt > 0 && Boolean(latestDemoTxn.max_date && latestDemoTxn.max_date >= staleCutoff);
     if (isFreshDemo) {
       if (snapRow.days <= 1) {
         const demo2 = buildDemoDataset();
@@ -162820,14 +162840,19 @@ var FinanceStore = class {
         this.upsertTransaction({ ...txn, isDemo: true });
       }
       const budgetCnt = this.db.prepare("SELECT COUNT(*) AS cnt FROM category_budgets WHERE is_demo = 1").get().cnt;
+      const budgetStmt = this.db.prepare(
+        "INSERT OR IGNORE INTO category_budgets (category, is_demo, monthly_limit, updated_at) VALUES (?, 1, ?, ?)"
+      );
       if (budgetCnt === 0) {
-        const budgetStmt = this.db.prepare(
-          "INSERT OR IGNORE INTO category_budgets (category, is_demo, monthly_limit, updated_at) VALUES (?, 1, ?, ?)"
-        );
         budgetStmt.run("Groceries", 650, now);
         budgetStmt.run("Dining", 300, now);
         budgetStmt.run("Shopping", 400, now);
       }
+      if (budgetCnt === 0 || !isCurrentDemo) {
+        budgetStmt.run("Utilities", 200, now);
+        budgetStmt.run("Subscriptions", 100, now);
+      }
+      this.setSetting("demo_data_version", DEMO_DATA_VERSION);
     });
   }
   // -------------------------------------------------------------------------
