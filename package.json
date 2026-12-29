@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Self-hosted personal finance dashboard (container, PWA, optional MCP)",
   "scripts": {
+    "prebuild": "node scripts/check-deps.mjs",
     "build:ui": "vite build",
     "build:server": "esbuild src/server/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/server.mjs --external:node:sqlite",
     "build": "npm run build:ui && npm run build:server",
