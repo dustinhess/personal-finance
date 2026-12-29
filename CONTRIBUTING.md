@@ -1,0 +1,55 @@
+# Contributing
+
+Use synthetic data only. Never commit real names, account numbers, transactions, tokens, Access URLs or personal paths. Use placeholders like `Alex Doe` and `bridge.example.org`.
+
+## Build and test
+
+Needs Node.js 22.13 or later, Bash, tar, OpenSSL with PBKDF2 support and Google Chrome (`npx playwright install chrome` if missing).
+
+```bash
+npm ci
+npm test
+```
+
+`npm test` type checks, rebuilds `dist/`, then runs the unit, browser and end-to-end tests. Commit the rebuilt `dist/` with any `src/` change, because the container build copies it. See [AGENTS.md](AGENTS.md) for the full workflow, MCP tool limits and end-to-end test conventions. To rerun only the end-to-end tests against an existing build:
+
+```bash
+node --test tests/e2e/*.e2e.mjs
+```
+
+The tests use temporary SQLite databases, disposable keys and simulated SimpleFIN responses, and the end-to-end tests run on demo data in light and dark mode. Measure categorization accuracy separately with `node scripts/categorizer/eval.mjs`.
+
+To run the server from a checkout without a container:
+
+```bash
+PF_ORIGIN=http://localhost:3847 PF_DATA_DIR=./data node dist/server.mjs --http
+```
+
+## Releases
+
+Releases use `YYYY.MM.DD.N` calendar versioning (local date plus a 1-based daily sequence number, e.g., `2026.12.18.1`, `2026.12.18.2`, ..., `2026.12.18.12`).
+
+```bash
+# Preview the next release version, files, and git/gh commands without making changes
+npm run release -- --dry-run
+
+# Cut a release: bump version files, run npm test, commit, tag, push, and publish on GitHub
+npm run release -- --notes '<release notes in Markdown>'
+```
+
+Optional flags: `--no-push` (local commit and tag only), `--no-github` (push commit and tag without creating a GitHub release), `--skip-tests` (build and run only the MCP startup check), `--date YYYY.MM.DD`, and `--title <text>`. Without `--notes`, GitHub generates the notes.
+
+Pushing a release tag triggers `.github/workflows/container.yml`, which publishes the container image to the GitHub Container Registry.
+
+## How the numbers are calculated
+
+The regression suite compares dashboard, AI tool and CSV totals for a 10,001-transaction history. It also checks transfers, pending charges, duplicate accounts, statement imports, splits, refunds, budgets, recurring bills, Safe to Pay, investment performance and backup recovery.
+
+- The overview uses the household's last 30 days of net spending to estimate cash runway. Account and date filters apply to the Spending view. Current periods run through today. Explicit date ranges include both endpoints.
+- Dashboard and report totals cover USD accounts. The app retains non-USD records and shows a warning when it omits them. There is no exchange-rate conversion. Historical transactions and snapshots inherit their account's currency.
+- Card credits count as assets. Total debt includes all positive card balances. Utilization includes only cards with known limits.
+- Net spending can be negative when refunds exceed purchases. Annual budgets offset purchases and refunds across months before applying a zero floor. Category filters show the allocated portion of a split, and the transaction editor retains the full amount.
+- Safe to Pay uses the bank's available checking balance when supplied. Otherwise it reserves pending debits through today and shows an alternative estimate if the bank already included them. It reserves unresolved manual bills for three days after their due date. Payment matching uses the account, name, amount and date. Check uncertain matches against the bank before paying.
+- Market history estimates how today's holdings would have performed using a common opening date. A non-trading day uses the preceding close. Snapshot changes include deposits and withdrawals. Neither measure isolates your personal investment return.
+- Transfer and duplicate detection use heuristics. Review auto-excluded accounts, especially after reconnecting. The app preserves existing category overrides, including overrides created by older versions.
+- CSV exports read the filtered transaction history in batches. If the database changes during export, retry after the sync or edit finishes. Text that could be interpreted as a spreadsheet formula gets a leading apostrophe.

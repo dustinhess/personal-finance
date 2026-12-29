@@ -3,7 +3,7 @@
   "version": "2026.12.29.11",
   "private": true,
   "type": "module",
-  "description": "SimpleFIN-powered Personal Finance dashboard and MCP App",
+  "description": "Self-hosted personal finance dashboard (container, PWA, optional MCP)",
   "scripts": {
     "build:ui": "vite build",
     "build:server": "esbuild src/server/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/server.mjs --external:node:sqlite",

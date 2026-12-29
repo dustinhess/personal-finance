@@ -1,16 +1,22 @@
 # Personal Finance
 
-Self-host a personal finance dashboard for accounts, transactions, bills, budgets and investments. Run the web app in a container and install it on your phone or desktop as a PWA. Optional remote MCP access lets an assistant query your data and preview edits.
+A self-hosted personal finance dashboard for accounts, net worth, transactions, bills, budgets and investments. It runs as one container, and you use it from any browser or install it on your phone or desktop as an app (PWA). Your data stays in a SQLite file on a volume you control.
 
-The app starts with synthetic demo data. You can import statements, add manual accounts or connect [SimpleFIN Bridge](https://beta-bridge.simplefin.org) for read-only bank access. The app cannot transfer money.
+- **Try it first:** it starts with synthetic demo data, so you can look around before connecting anything.
+- **Bring your own data:** connect banks through [SimpleFIN Bridge](https://beta-bridge.simplefin.org) (read-only, about $1.50/month), import CSV/OFX/QFX/QBO/PDF statements, or add manual accounts.
+- **Optional AI access:** connect an assistant over MCP to ask questions and preview edits. This is off by default.
+- **Read-only by design:** the app cannot move money.
 
-## Container quick start
+> [!WARNING]
+> Run it on a private LAN or VPN (for example Tailscale). Do not expose it to the public internet. Whoever first reaches the setup page can claim ownership, so keep access restricted to yourself until you have created your passkey.
 
-Use a private LAN or VPN. **Restrict access to yourself until you enroll the first owner passkey.** Anyone who can reach the initial setup page can claim ownership. Keep the service off the public internet.
+## Quick start
 
-From a checkout with the committed `dist/` files, run the following commands with Podman (keep `--format docker` on `podman build` so the container `HEALTHCHECK` metadata is preserved). Prebuilt images are also published to the [GitHub Container Registry](https://github.com/dustinhess/personal-finance/pkgs/container/personal-finance) (`ghcr.io/dustinhess/personal-finance:latest`). Set `TZ` to your local time zone so evening transactions and report boundaries use your calendar.
+You need [Podman](https://podman.io) or Docker (substitute `docker` for `podman` below) and Git. Node.js is only needed to develop or run the tests.
 
 ```bash
+git clone https://github.com/dustinhess/personal-finance.git
+cd personal-finance
 podman build --format docker --file Containerfile --tag personal-finance .
 podman volume create finance-data
 podman run --detach --name personal-finance \
@@ -22,16 +28,49 @@ podman run --detach --name personal-finance \
 curl --fail --retry 5 --retry-connrefused http://127.0.0.1:3847/healthz
 ```
 
-Open [localhost](http://localhost:3847) on the same machine and create your passkey. For phone or network access, choose your permanent HTTPS hostname **before enrollment**, set `PF_ORIGIN` to that origin and proxy it to the loopback port. Passkeys are tied to the relying party domain. See [self-hosting settings](#self-hosting-container--mobile-pwa) and [AI & MCP setup](#ai--mcp-setup).
+Change `TZ` to [your time zone](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) so reports and evening transactions fall on the right day. The repository commits the built `dist/` files, so the build needs no Node.js. Keep `--format docker` so the container health check is kept.
+
+Then:
+
+1. Open <http://localhost:3847> on the same machine and create your **owner passkey** (a password manager, device passkey or hardware key all work). Public sign-up locks as soon as the first passkey exists.
+2. Look around the demo data.
+3. When you are ready for your own data, use **Connect SimpleFIN** in the header or import statements (see [Using your own data](#using-your-own-data)).
 
 > [!IMPORTANT]
-> **Use HTTPS with a reverse proxy (Caddy recommended) for phone or LAN/VPN access.** WebAuthn passkeys and mobile Home Screen PWA installs require HTTPS on the exact hostname configured in `PF_ORIGIN`, and passkeys are bound to that domain—so configure HTTPS *before* enrolling your first passkey.
+> Passkeys are bound to the exact hostname in `PF_ORIGIN`. `http://localhost` is fine for trying it out on one machine, but for phone or network access, **choose your permanent HTTPS hostname first** and enroll your passkey there. See [Phone and network access](#phone-and-network-access-https). Changing the hostname later means resetting passkeys.
 
-Reuse the named volume whenever you replace the container. It holds the SQLite database, passkeys, settings, logs and master key. A bind mount must be writable by the container user (UID 1000 inside the container). To update later, pull the new image and recreate or restart the container. A healthy response confirms the HTTP process is serving requests. Check the dashboard separately for connection errors and balance freshness.
+Prebuilt images for tagged releases are also published by `.github/workflows/container.yml` to `ghcr.io/dustinhess/personal-finance` (`:latest` and `:<version>`), if the registry package is visible to you. Use it in place of the `podman build` step and replace the last argument of `podman run` with the image name.
 
-### HTTPS reverse proxy (Caddy)
+### Updating
 
-Keep the container bound to loopback (`--publish 127.0.0.1:3847:3847` with `--env PF_ORIGIN=https://finance.example.org`) and terminate TLS in [Caddy](https://caddyserver.com):
+Pull or rebuild the image, then recreate the container with the same `finance-data` volume. The volume holds the database, passkeys, settings, logs and master key, so keep it when you replace the container.
+
+```bash
+git pull
+podman build --format docker --file Containerfile --tag personal-finance .
+podman rm --force personal-finance
+# then repeat the `podman run` command from above
+```
+
+`/healthz` only confirms the server is responding. Check the dashboard for sync errors and balance freshness.
+
+## Using your own data
+
+### Connect banks with SimpleFIN Bridge
+
+1. Sign up at [SimpleFIN Bridge](https://beta-bridge.simplefin.org) and link your banks, cards and investment accounts.
+2. In SimpleFIN Bridge, open **Apps → New Connection**, create a connection for **Personal Finance** and copy the one-time **Setup Token**.
+3. In the app, click **Connect SimpleFIN** in the header, paste the token and choose **Claim Token & Sync Accounts**. Switching from demo to live data keeps the two separate.
+
+The app then syncs daily or weekly (configurable under **Manage Accounts**). The SimpleFIN access URL is encrypted at rest with a master key stored in the data volume.
+
+### Import statements or add manual accounts
+
+You can skip SimpleFIN entirely. Import `.csv`, `.ofx`, `.qfx`, `.qbo` or text-based `.pdf` statements (scanned PDFs are rejected) and see a preview of new versus existing rows before anything is saved. Manual accounts cover assets that no bank feed reaches.
+
+## Phone and network access (HTTPS)
+
+Phones need HTTPS for passkeys and for installing the Home Screen app. Keep the container bound to loopback, set `PF_ORIGIN` to the final HTTPS URL (for example `https://finance.example.org`) and terminate TLS in a reverse proxy such as [Caddy](https://caddyserver.com):
 
 ```caddyfile
 finance.example.org {
@@ -45,9 +84,54 @@ finance.example.org {
 }
 ```
 
-- **DNS:** Point `finance.example.org` at your proxy host via local/split-horizon DNS or your VPN (e.g., Tailscale).
-- **Query strings in logs:** Avoid logging full request URLs or query strings at the proxy because one-time passkey invites use `/?enroll=<token>`.
-- **Enrollment:** Set `PF_ORIGIN` to the final HTTPS URL *before* enrolling your first owner passkey, because passkeys are bound to the domain (`PF_RP_ID`).
+- **DNS:** point the hostname at the proxy host with local DNS or your VPN.
+- **Logs:** do not log full URLs or query strings at the proxy, because one-time passkey invites look like `/?enroll=<token>`.
+- **Install the app:** open the HTTPS address in Safari or Chrome and choose **Add to Home Screen** or **Install**.
+- **Passkey domain:** `PF_RP_ID` defaults to the `PF_ORIGIN` hostname. Set it only if you know you need a parent domain.
+
+## Settings
+
+Set these with `--env` on `podman run`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TZ` | container UTC | Time zone for reports and bank timestamps. |
+| `PF_ORIGIN` | none | The URL you use in the browser. Required for passkeys. |
+| `PF_RP_ID` | `PF_ORIGIN` hostname | WebAuthn relying party ID. |
+| `PF_DATA_DIR` | `/data` | Directory holding `finance.db` and `.master.key`. |
+| `PF_HTTP_HOST` / `PF_HTTP_PORT` | `0.0.0.0` / `3847` | Listen address inside the container. |
+| `PF_SESSION_DAYS` | `90` | Rolling session lifetime. |
+| `PF_SESSION_SECRET` | generated | Optional session signing secret. Otherwise one is stored in SQLite. |
+| `PF_MCP_TOKEN` | unset | Bearer token that makes the optional `/mcp` endpoint available. |
+
+A bind mount instead of a named volume must be writable by the container user (UID 1000).
+
+### Passkeys and sharing
+
+Under **Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. Deleting a passkey ends its sessions, and the last owner passkey cannot be deleted.
+
+If you lose every passkey, revoke them all and enroll a new owner right away:
+
+```bash
+podman exec personal-finance node dist/server.mjs --reset-passkeys --data-dir=/data
+```
+
+## Backup and restore
+
+Back up the data volume regularly. It holds everything. The scripts run on the host against the data directory, so find the volume's host path first (`podman volume inspect finance-data`). Both honor `--data-dir`, then `PF_DATA_DIR`, then `./data`. They need Bash, tar and OpenSSL.
+
+```bash
+./backup.sh --data-dir /path/to/finance-data
+```
+
+Stop the container before restoring, and make sure the container user (UID 1000) can read the restored files. A restore also rolls back passkeys, invitations and settings. It keeps a `.pre-restore-*.bak` copy of any existing `finance.db`.
+
+```bash
+./restore.sh ~/Backups/personal-finance/personal-finance-backup-YYYYMMDD-HHMMSS.tar.gz \
+  --data-dir /path/to/finance-data --keyfile
+```
+
+The archive is **not encrypted**. Anyone who has it can read your financial records. The passphrase protects only the exported master key. Store backups somewhere private. Run either script with `--help` for `--out`, `--keyfile` and `--passphrase-file`.
 
 ## Features
 
@@ -77,107 +161,20 @@ finance.example.org {
 - **Optional Manual & Statement Import Fallback**: Track off-platform assets or import `.csv` / `.ofx` / `.qfx` / `.qbo` / text-based `.pdf` statements (including summary-only retirement statements, which update the balance and list the funds invested in) anytime. Every import shows a preview (new vs. already-present rows, statement balance) before anything is saved. PDFs are read locally; scanned or image-only PDFs are rejected.
 - **Instant Demo Mode**: Sample bank accounts, brokerage holdings, historical snapshots, and 90 days of transactions isolated from your live data.
 
-## Connecting SimpleFIN Bridge
+## Security and privacy
 
-1. Sign up at [SimpleFIN Bridge](https://beta-bridge.simplefin.org) (~$1.50/month) and link your banks, credit cards, and investment accounts.
-2. In SimpleFIN Bridge, go to **Apps → New Connection**, create a connection for **Personal Finance**, and copy the one-time **Setup Token**.
-3. Open the web app as an owner, click **Connect SimpleFIN** in the top-right header, paste the Setup Token, and click **Claim Token & Sync Accounts**.
+- **Read-only:** SimpleFIN Bridge and this app cannot transfer money or modify bank accounts.
+- **Storage:** the SimpleFIN access URL is encrypted with AES-256-GCM using `/data/.master.key`. The SQLite records are readable by anyone with file access, so protect the whole data volume and every backup.
+- **AI access:** leave `PF_MCP_TOKEN` unset and `/mcp` does not exist. Even with the token set, it stays disabled until an owner picks **Read-only** or **Read / Write** under **Access → MCP access**. Treat the token as access to your financial records.
+- **Your own data stays yours:** share only synthetic examples in issues and pull requests. Keep statements, exports, backups, debug logs, enrollment links and screenshots of live data out of Git, and keep query strings out of reverse proxy logs.
 
-## Security & Privacy
+## AI assistants (optional)
 
-- **Strictly Read-Only**: SimpleFIN Bridge and this app cannot transfer money or modify bank accounts.
-- **Storage** — The app encrypts the SimpleFIN Access URL with AES-256-GCM using `/data/.master.key`. Financial records in SQLite are readable by anyone with file access. Protect the entire data volume and backups.
-- **AI access** — Leave `PF_MCP_TOKEN` unset to keep the HTTP MCP endpoint unconfigured. Even when set, `/mcp` stays **disabled by default** until an owner chooses **Read-only** or **Read / Write** under **Access → MCP access**. Treat an enabled bearer token as access to your financial records. In **Read-only** mode, remote clients can read data and preview edits; in **Read / Write** mode, they can apply confirmed assistant edits (`previewId` + `confirm: true`) without an in-app prompt, while `app_*` admin/sync/passkey tools remain blocked.
-- **Privacy** — Share only synthetic examples in issues and pull requests. Keep statements, exports, backups, debug logs, enrollment links, screenshots of live data and credentials out of Git. Avoid logging URL query strings at the reverse proxy because invitation URLs contain one-time tokens.
-
-## Financial accuracy checks
-
-Run `npm test` (type checks, builds `dist/`, then runs the unit, browser and end-to-end tests; needs Chrome) from the project directory with Node.js 22.13 or later, Bash, tar and OpenSSL with PBKDF2 support. The tests use temporary SQLite databases, disposable keys and simulated SimpleFIN responses. The backup test restores into a temporary directory. The end-to-end tests in `tests/e2e/` drive the real server and dashboard on demo data in light and dark mode. Run `node scripts/categorizer/eval.mjs` separately to measure categorization accuracy.
-
-The regression suite compares dashboard, AI tool and CSV totals for a 10,001-transaction history. It also checks transfers, pending charges, duplicate accounts, statement imports, splits, refunds, budgets, recurring bills, Safe to Pay, investment performance and backup recovery.
-
-- The overview uses the household's last 30 days of net spending to estimate cash runway. Account and date filters apply to the Spending view. Current periods run through today. Explicit date ranges include both endpoints.
-- Dashboard and report totals cover USD accounts. The app retains non-USD records and shows a warning when it omits them. There is no exchange-rate conversion. Historical transactions and snapshots inherit their account's currency.
-- Card credits count as assets. Total debt includes all positive card balances. Utilization includes only cards with known limits.
-- Net spending can be negative when refunds exceed purchases. Annual budgets offset purchases and refunds across months before applying a zero floor. Category filters show the allocated portion of a split, and the transaction editor retains the full amount.
-- Safe to Pay uses the bank's available checking balance when supplied. Otherwise it reserves pending debits through today and shows an alternative estimate if the bank already included them. It reserves unresolved manual bills for three days after their due date. Payment matching uses the account, name, amount and date. Check uncertain matches against the bank before paying.
-- Market history estimates how today's holdings would have performed using a common opening date. A non-trading day uses the preceding close. Snapshot changes include deposits and withdrawals. Neither measure isolates your personal investment return.
-- Transfer and duplicate detection use heuristics. Review auto-excluded accounts, especially after reconnecting. The app preserves existing category overrides, including overrides created by older versions.
-- CSV exports read the filtered transaction history in batches. If the database changes during export, retry after the sync or edit finishes. Text that could be interpreted as a spreadsheet formula gets a leading apostrophe.
-
-## Rebuilding Locally
-
-```bash
-npm ci
-npm test
-```
-
-## Releases
-
-Releases use `YYYY.MM.DD.N` calendar versioning (local date plus a 1-based daily sequence number, e.g., `2026.12.18.1`, `2026.12.18.2`, ..., `2026.12.18.12`).
-
-```bash
-# Preview the next release version, files, and git/gh commands without making changes
-npm run release -- --dry-run
-
-# Cut a release: bump version files, run npm test, commit, tag, push, and publish on GitHub
-npm run release -- --notes '<release notes in Markdown>'
-```
-
-Optional flags: `--no-push` (local commit and tag only), `--no-github` (push commit and tag without creating a GitHub release), `--skip-tests` (build and run only the MCP startup check), `--date YYYY.MM.DD`, and `--title <text>`. Without `--notes`, GitHub generates the notes.
-
-
-## Backup & Restore
-
-Run the scripts from a checkout on a host with access to the data directory. Both honor `--data-dir`, then `PF_DATA_DIR`, then `PERSONAL_FINANCE_DATA_DIR`, then `./data`. For a container, point them at the **host path** of the mounted data directory, stop the container before restoring, use `--keyfile`, and verify the container user (UID 1000) can read the restored files. A database restore also rolls back passkeys, invitations and session settings.
-
-Store backups in a private location. The `.tar.gz` archive is unencrypted, so anyone with access to it can read the financial records in `finance.db` without the backup passphrase. The passphrase protects only the exported master key, which is used to decrypt SimpleFIN credentials.
-
-Run the following command to back up `finance.db` and include an encrypted copy of `.master.key` when present:
-
-```bash
-./backup.sh --data-dir /path/to/finance-data
-```
-
-To restore from an archive (creates a `.pre-restore-*.bak` safety copy of any existing `finance.db` first):
-
-```bash
-./restore.sh ~/Backups/personal-finance/personal-finance-backup-YYYYMMDD-HHMMSS.tar.gz \
-  --data-dir /path/to/finance-data --keyfile
-```
-
-Run `./backup.sh --help` or `./restore.sh --help` for `--data-dir`, `--out`, `--keyfile`, and `--passphrase-file` options.
-
-## Self-Hosting (Container & Mobile PWA)
-
-> **Network scope:** Self-hosted HTTP/PWA mode is **intended to run on an internal trusted LAN or private VPN (such as Tailscale)** behind HTTPS—do not expose it directly to the public internet.
-
-You can run Personal Finance in a container (see [Containerfile](Containerfile)) to use the dashboard as an iOS, Android, or desktop Home Screen PWA.
-
-- **Image builds:** Tag releases pushed to GitHub build and publish to the [GitHub Container Registry](https://github.com/dustinhess/personal-finance/pkgs/container/personal-finance) (`ghcr.io/dustinhess/personal-finance:latest` and `:<version>`) via `.github/workflows/container.yml`.
-- **Environment variables:**
-  - `TZ` sets the server calendar for reports and bank timestamps.
-  - `PF_DATA_DIR` (default `/data`): directory holding `finance.db` and `.master.key`.
-  - `PF_HTTP_HOST` / `PF_HTTP_PORT` (default `0.0.0.0:3847` in container).
-  - `PF_ORIGIN`: HTTPS origin on your trusted LAN/VPN (e.g. `https://finance.example.org`).
-  - `PF_RP_ID`: WebAuthn Relying Party ID (defaults to `PF_ORIGIN` hostname).
-  - `PF_SESSION_DAYS` (default `90`): rolling session cookie lifetime.
-  - `PF_SESSION_SECRET`: optional HMAC-SHA256 signing secret (otherwise persisted in SQLite `settings`).
-  - `PF_MCP_TOKEN`: bearer token enabling stateless Streamable HTTP MCP at `/mcp`.
-- **Passkeys & sharing:** On first start with zero passkeys, open `PF_ORIGIN` on your trusted LAN to go straight to the passkey setup screen and enroll the `owner` passkey (any password manager, device passkey, or hardware security key). Public registration locks automatically immediately afterward (atomically, so only the first enrollment succeeds). From **Access** in the header, owners can generate **one-time-use enrollment URLs** (`/?enroll=<token>`, hashed in SQLite and expiring after 1 hour, 24 hours, or 7 days) assigned either **Owner (full access)** or **Read-only** rights. Read-only passkeys can view accounts, transactions, investments, budgets, and reports, while all mutating API tools and passkey management are blocked server-side. Deleting a passkey immediately invalidates its active sessions (the last remaining owner passkey cannot be deleted). Run `node dist/server.mjs --reset-passkeys --data-dir=/data` inside the container to revoke all passkeys, sessions and outstanding invites. Restrict access first, then enroll a new owner immediately.
-- **Remote AI access:** Remote `/mcp` access is disabled by default even when `PF_MCP_TOKEN` is set; an owner can set it to **Disabled**, **Read-only**, or **Read / Write** under **Access → MCP access**. See [AI & MCP Setup](#ai--mcp-setup) below to connect any AI assistant.
-
-The server checks for due syncs at startup and hourly. For a one-off check, `node dist/server.mjs --sync-if-due` exits nonzero if a due sync fails or credentials are unreadable while sync is enabled. HTTP and maintenance modes take precedence over remote client settings.
-
-See [HTTPS reverse proxy (Caddy)](#https-reverse-proxy-caddy) above for the TLS reverse proxy configuration.
-
-## AI & MCP Setup
-
-Connect any MCP-compatible AI assistant to your running container in three steps:
+Any MCP-compatible assistant can query your running server. Everything here is optional.
 
 1. Start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`).
-2. In the web app, open **Access** and set **Remote MCP access** to **Read-only** (queries and edit previews) or **Read / Write** (allows confirmed assistant edits; `app_*` admin, syncing, and passkey tools remain blocked).
-3. Add the server URL and bearer token to your MCP client config:
+2. In the web app, open **Access** and set **Remote MCP access** to **Read-only** (queries and edit previews) or **Read / Write** (also allows confirmed edits). Admin, sync and passkey tools stay blocked either way.
+3. Add the server to your MCP client:
 
 ```json
 {
@@ -192,54 +189,45 @@ Connect any MCP-compatible AI assistant to your running container in three steps
 }
 ```
 
-### Example workflows
+Edits are always previewed first (`previewId`) and applied only with `confirm: true`.
 
-- **Categorize `Other` transactions by merchant** (Read / Write):
-  > "Review my transactions stuck in Other from the last 90 days, group them by merchant, and propose categories from my category list. Preview the approved changes and save merchant rules so future syncs categorize them automatically."
+### Example prompts
 
-  The assistant calls `list_uncategorized`, `list_categories`, and `categorize_merchants` (which previews changes via `previewId` before applying with `confirm: true`). For a structured batch-review workflow, see the bundled [`skills/ai-categorize/SKILL.md`](skills/ai-categorize/SKILL.md) skill.
-- **Spending, budgets & Safe to Pay Q&A** (Read-only):
-  > "Compare my spending this month to last month by category and flag anything over budget."
-  > "What is my Safe to Pay balance after upcoming bills through payday?"
-- **Subscriptions & upcoming bills** (Read-only):
-  > "List my active recurring subscriptions, any recent price increases, and what's due in the next 30 days."
-- **Tagging, notes & budget updates** (Read / Write):
-  > "Tag all transactions from my trip last week as `#vacation` and raise my monthly Groceries budget to $600."
-
-  All write tools generate a preview before applying edits.
+- **Categorize `Other` transactions** (Read / Write): "Review my transactions stuck in Other from the last 90 days, group them by merchant, propose categories, preview the changes and save merchant rules." The bundled [`skills/ai-categorize/SKILL.md`](skills/ai-categorize/SKILL.md) skill describes the batch-review flow.
+- **Spending and budgets** (Read-only): "Compare my spending this month to last month by category and flag anything over budget." or "What is my Safe to Pay balance through payday?"
+- **Bills** (Read-only): "List my active subscriptions, any recent price increases and what is due in the next 30 days."
+- **Tags and budgets** (Read / Write): "Tag last week's trip transactions `#vacation` and raise my Groceries budget to $600."
 
 <details>
-<summary>Alternative: Standalone Skill CLI or Stdio Proxy</summary>
+<summary>Alternatives: command-line skill or stdio proxy</summary>
 
-Both the bundled CLI and stdio proxy accept `PF_REMOTE_URL` + `PF_MCP_TOKEN` environment variables, or a mode-`0600` `~/.config/personal-finance/remote.json` file:
+Both accept `PF_REMOTE_URL` plus `PF_MCP_TOKEN`, or a mode-`0600` `~/.config/personal-finance/remote.json` (they refuse group- or world-readable files):
 
 ```bash
 (
 umask 077
 mkdir -p ~/.config/personal-finance
 set -C
-cat <<'EOF' > ~/.config/personal-finance/remote.json
+cat <<'EOT' > ~/.config/personal-finance/remote.json
 { "url": "https://finance.example.org", "token": "<PF_MCP_TOKEN>" }
-EOF
+EOT
 )
 ```
 
-Both refuse to read a `remote.json` that is group- or world-readable.
-
-- **Standalone Skill CLI** (`skills/personal-finance/`, Node.js 22+, zero dependencies):
+- **CLI skill** ([`skills/personal-finance`](skills/personal-finance/SKILL.md), Node.js 22+, no dependencies):
   ```bash
-  mkdir -p ~/.agents/skills
-  ln -s /path/to/personal-finance/skills/personal-finance ~/.agents/skills/personal-finance
-  node ~/.agents/skills/personal-finance/scripts/pf.mjs health
-  node ~/.agents/skills/personal-finance/scripts/pf.mjs tools
-  node ~/.agents/skills/personal-finance/scripts/pf.mjs call get_accounts_overview '{}'
+  node skills/personal-finance/scripts/pf.mjs health
+  node skills/personal-finance/scripts/pf.mjs tools
+  node skills/personal-finance/scripts/pf.mjs call get_accounts_overview '{}'
   ```
-  Use `tools --schema <name>` to inspect input schemas or `call <name> '<json>' --text` for plain text.
-
-- **Stdio MCP proxy** (for clients that only support stdio):
+  Use `tools --schema <name>` for input schemas and `call <name> '<json>' --text` for plain text. To install it as an agent skill, symlink the folder into `~/.agents/skills/`.
+- **Stdio proxy** for clients that only speak stdio (needs a checkout with `dist/`, Node.js 22+):
   ```bash
-  node /path/to/personal-finance/dist/server.mjs --remote-url=https://finance.example.org
+  node dist/server.mjs --remote-url=https://finance.example.org
   ```
 
 </details>
 
+## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for building, testing and releasing, and for how the financial calculations behave.
