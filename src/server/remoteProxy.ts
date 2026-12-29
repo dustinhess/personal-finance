@@ -1,0 +1,210 @@
+/**
+ * Transparent stdio-to-HTTP MCP proxy for connecting Antigravity (or any stdio
+ * MCP client) to a remote containerized Personal Finance server over `/mcp`.
+ *
+ * Reads newline-delimited JSON-RPC messages from stdin, forwards them to
+ * `<remoteUrl>/mcp` with a Bearer token, and writes JSON-RPC responses back to
+ * stdout (handling both `application/json` and SSE `text/event-stream` replies).
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export interface RemoteConfig {
+  url: string;
+  token: string;
+}
+
+export function defaultRemoteConfigPath(): string {
+  return path.join(os.homedir(), '.config', 'personal-finance', 'remote.json');
+}
+
+/**
+ * Loads remote configuration from CLI flag / env vars, falling back to
+ * `~/.config/personal-finance/remote.json` (which must not be group/world
+ * readable on POSIX).
+ */
+export function loadRemoteConfig(cliUrl?: string): RemoteConfig {
+  let url = (cliUrl ?? process.env.PF_REMOTE_URL ?? '').trim();
+  let token = (process.env.PF_MCP_TOKEN ?? '').trim();
+
+  if (!url || !token) {
+    const configPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultRemoteConfigPath();
+    if (fs.existsSync(configPath)) {
+      if (process.platform !== 'win32') {
+        const mode = fs.statSync(configPath).mode & 0o777;
+        if ((mode & 0o077) !== 0) {
+          throw new Error(
+            `Remote config at ${configPath} is too permissive (mode ${mode.toString(8)}). Run: chmod 600 ${configPath}`,
+          );
+        }
+      }
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
+        url?: unknown;
+        token?: unknown;
+      };
+      if (!url && typeof parsed.url === 'string') url = parsed.url.trim();
+      if (!token && typeof parsed.token === 'string') token = parsed.token.trim();
+    }
+  }
+
+  if (!url) {
+    throw new Error('Remote URL is required (--remote-url=... or PF_REMOTE_URL).');
+  }
+  if (!token) {
+    throw new Error('Remote MCP bearer token is required (PF_MCP_TOKEN or remote.json token).');
+  }
+
+  const normalizedUrl = url.replace(/\/+$/, '');
+  const mcpUrl = normalizedUrl.endsWith('/mcp') ? normalizedUrl : `${normalizedUrl}/mcp`;
+  return { url: mcpUrl, token };
+}
+
+/** Extracts JSON-RPC messages from either a JSON body or an SSE event stream. */
+export function extractJsonRpcMessages(contentType: string, bodyText: string): string[] {
+  const trimmed = bodyText.trim();
+  if (!trimmed) return [];
+
+  if (contentType.toLowerCase().includes('text/event-stream')) {
+    const messages: string[] = [];
+    let dataLines: string[] = [];
+    const flush = () => {
+      if (dataLines.length === 0) return;
+      const payload = dataLines.join('\n').trim();
+      dataLines = [];
+      if (payload) messages.push(payload);
+    };
+    for (const rawLine of bodyText.split(/\r?\n/)) {
+      if (rawLine === '') {
+        flush();
+      } else if (rawLine.startsWith('data:')) {
+        dataLines.push(rawLine.slice(5).trimStart());
+      }
+    }
+    flush();
+    return messages;
+  }
+
+  return [trimmed];
+}
+
+function makeRpcError(id: unknown, message: string): string {
+  return JSON.stringify({
+    jsonrpc: '2.0',
+    id: id ?? null,
+    error: {
+      code: -32000,
+      message,
+    },
+  });
+}
+
+/**
+ * Forwards a single raw JSON-RPC line to the remote `/mcp` endpoint and
+ * returns any JSON-RPC response lines to emit on stdout.
+ */
+export async function forwardJsonRpcLine(
+  line: string,
+  config: RemoteConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string[]> {
+  let parsed: { id?: unknown; method?: unknown } | undefined;
+  try {
+    parsed = JSON.parse(line) as { id?: unknown; method?: unknown };
+  } catch {
+    return [makeRpcError(null, 'Invalid JSON-RPC request received by remote proxy.')];
+  }
+
+  const hasId = parsed !== null && typeof parsed === 'object' && 'id' in parsed && parsed.id !== undefined;
+
+  let res: Response;
+  try {
+    res = await fetchImpl(config.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: line,
+    });
+  } catch (err) {
+    if (!hasId) return [];
+    const detail = (err as Error).message || 'Network error';
+    return [makeRpcError(parsed.id, `Failed to reach remote Personal Finance server: ${detail}`)];
+  }
+
+  if (res.status === 202 || res.status === 204) {
+    return [];
+  }
+
+  const contentType = res.headers.get('content-type') ?? '';
+  const bodyText = await res.text();
+
+  if (!res.ok) {
+    if (!hasId) return [];
+    const preview = bodyText.trim().slice(0, 300);
+    return [
+      makeRpcError(
+        parsed.id,
+        `Remote Personal Finance server returned HTTP ${res.status}${preview ? `: ${preview}` : ''}`,
+      ),
+    ];
+  }
+
+  return extractJsonRpcMessages(contentType, bodyText);
+}
+
+/** Starts the stdio-to-HTTP MCP proxy loop until stdin closes. */
+export async function runRemoteProxy(cliUrl?: string): Promise<void> {
+  const config = loadRemoteConfig(cliUrl);
+
+  // Never let incidental console.log corrupt stdout JSON-RPC framing.
+  console.log = (...args: unknown[]) => console.error(...args);
+
+  let buffer = '';
+  const pending = new Set<Promise<void>>();
+
+  const emitLine = (msg: string) => {
+    process.stdout.write(`${msg.replace(/\r?\n/g, '')}\n`);
+  };
+
+  const handleLine = (line: string) => {
+    const task = (async () => {
+      const responses = await forwardJsonRpcLine(line, config);
+      for (const response of responses) {
+        emitLine(response);
+      }
+    })();
+    pending.add(task);
+    void task.finally(() => pending.delete(task));
+  };
+
+  await new Promise<void>((resolve) => {
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk: string) => {
+      buffer += chunk;
+      let idx = buffer.indexOf('\n');
+      while (idx !== -1) {
+        const line = buffer.slice(0, idx).replace(/\r$/, '');
+        buffer = buffer.slice(idx + 1);
+        if (line.trim().length > 0) {
+          handleLine(line);
+        }
+        idx = buffer.indexOf('\n');
+      }
+    });
+    process.stdin.on('end', () => {
+      if (buffer.trim().length > 0) {
+        handleLine(buffer.trim());
+        buffer = '';
+      }
+      resolve();
+    });
+  });
+
+  if (pending.size > 0) {
+    await Promise.allSettled([...pending]);
+  }
+}

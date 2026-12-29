@@ -980,7 +980,40 @@ body,
 
 @media (max-width: 640px) {
   .pf-shell {
-    padding: 12px 12px 24px;
+    max-width: 100%;
+    overflow-x: hidden;
+    padding: calc(env(safe-area-inset-top, 0px) + 12px)
+      calc(env(safe-area-inset-right, 0px) + 12px)
+      calc(env(safe-area-inset-bottom, 0px) + 24px)
+      calc(env(safe-area-inset-left, 0px) + 12px);
+  }
+
+  .pf-tabs {
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+  }
+
+  .pf-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .pf-tab {
+    min-height: 42px;
+    padding: 8px 12px;
+    flex-shrink: 0;
+    scroll-snap-align: start;
+  }
+
+  .pf-btn {
+    min-height: 40px;
+  }
+
+  .pf-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .pf-card {

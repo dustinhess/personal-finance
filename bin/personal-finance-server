@@ -36,6 +36,27 @@ if [[ ! -f "$SERVER_ENTRY" ]]; then
   exit 1
 fi
 
+# When configured with ~/.config/personal-finance/remote.json (mode 0600),
+# transparently proxy stdio MCP calls to the remote containerized server.
+REMOTE_CONFIG="${PF_REMOTE_CONFIG:-${HOME:-}/.config/personal-finance/remote.json}"
+if [[ "${PF_LOCAL_ONLY:-}" != "1" && -n "${HOME:-}" && -f "$REMOTE_CONFIG" ]]; then
+  REMOTE_URL="$(node -e '
+    const fs = require("node:fs");
+    const p = process.argv[1];
+    const mode = fs.statSync(p).mode & 0o777;
+    if ((mode & 0o077) !== 0) {
+      console.error("[personal-finance] Refusing to read " + p + " (mode " + mode.toString(8) + "). Run chmod 600.");
+      process.exit(1);
+    }
+    const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
+    if (typeof cfg.url === "string" && cfg.url.trim()) process.stdout.write(cfg.url.trim());
+  ' "$REMOTE_CONFIG")"
+  if [[ -n "$REMOTE_URL" ]]; then
+    export PF_REMOTE_CONFIG="$REMOTE_CONFIG"
+    set -- "$@" "--remote-url=$REMOTE_URL"
+  fi
+fi
+
 if [[ "${PERSONAL_FINANCE_NO_SUPERVISOR:-}" == "1" ]]; then
   exec node "$SERVER_ENTRY" "$@"
 fi

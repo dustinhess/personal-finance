@@ -1,0 +1,13 @@
+.git
+.github
+node_modules
+tests
+scripts
+skills
+data
+src
+bin
+*.bak
+*.log
+*.md
+.DS_Store

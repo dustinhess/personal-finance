@@ -1,0 +1,24 @@
+FROM node:22-slim
+
+WORKDIR /app
+
+# Copy only the self-contained build artifacts, PWA icons, and package metadata.
+COPY dist/server.mjs dist/app.html ./dist/
+COPY assets/ ./assets/
+COPY package.json ./
+
+ENV NODE_ENV=production \
+    PF_DATA_DIR=/data \
+    PF_HTTP_HOST=0.0.0.0 \
+    PF_HTTP_PORT=3847
+
+RUN mkdir -p /data && chown node:node /data
+
+USER node
+
+EXPOSE 3847
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PF_HTTP_PORT || 3847) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "dist/server.mjs", "--http"]

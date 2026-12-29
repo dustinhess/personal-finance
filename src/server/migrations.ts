@@ -362,6 +362,21 @@ export const MIGRATIONS: Migration[] = [
     name: 'dividend reinvestment pairing',
     up: db => db.exec('ALTER TABLE transactions ADD COLUMN drip_role TEXT;'),
   },
+  {
+    version: 4,
+    name: 'webauthn passkeys',
+    up: db => db.exec(`
+      CREATE TABLE IF NOT EXISTS webauthn_credentials (
+        credential_id TEXT PRIMARY KEY,
+        public_key TEXT NOT NULL,
+        counter INTEGER NOT NULL DEFAULT 0,
+        transports TEXT,
+        label TEXT NOT NULL DEFAULT 'Passkey',
+        created_at TEXT NOT NULL,
+        last_used_at TEXT
+      );
+    `),
+  },
 ];
 
 const userVersion = (db: DatabaseSync): number =>

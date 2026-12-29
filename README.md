@@ -97,3 +97,25 @@ To restore from an archive (creates a `.pre-restore-*.bak` safety copy of any ex
 ```
 
 Run `./backup.sh --help` or `./restore.sh --help` for `--data-dir`, `--out`, `--keyfile`, and `--passphrase-file` options.
+
+## Self-Hosting (Container & iOS PWA)
+
+You can run Personal Finance in a container (see [Containerfile](Containerfile)) to use the dashboard as an iOS/desktop Home Screen PWA while sharing the same SQLite database with Antigravity over HTTPS.
+
+- **Image builds:** Tag releases pushed to GitHub build and publish `ghcr.io/<owner>/<repo>:latest` and `:<version>` via `.github/workflows/container.yml`.
+- **Environment variables:**
+  - `PF_DATA_DIR` (default `/data`): directory holding `finance.db` and `.master.key`.
+  - `PF_HTTP_HOST` / `PF_HTTP_PORT` (default `0.0.0.0:3847` in container).
+  - `PF_ORIGIN`: public HTTPS origin (e.g. `https://finance.example.org`).
+  - `PF_RP_ID`: WebAuthn Relying Party ID (defaults to `PF_ORIGIN` hostname).
+  - `PF_SESSION_DAYS` (default `90`): rolling session cookie lifetime.
+  - `PF_SESSION_SECRET`: optional HMAC-SHA256 signing secret (otherwise persisted in SQLite `settings`).
+  - `PF_BOOTSTRAP_TOKEN`: optional one-time setup token for registering the first passkey (otherwise generated and logged once on startup).
+  - `PF_MCP_TOKEN`: bearer token enabling stateless Streamable HTTP MCP at `/mcp`.
+- **Passkeys (Bitwarden-compatible):** On first start with zero passkeys, open `PF_ORIGIN`, enter the one-time setup token, and save a passkey (Bitwarden, iCloud Keychain, or a security key). Public registration locks automatically after the first enrollment. Run `node dist/server.mjs --reset-passkeys --data-dir=/data` if you ever need to clear passkeys and re-enable setup.
+- **Connecting Antigravity to the container:** Create `~/.config/personal-finance/remote.json` with mode `0600`:
+  ```json
+  { "url": "https://finance.example.org", "token": "<PF_MCP_TOKEN>" }
+  ```
+  The launcher (`bin/personal-finance-server`) automatically proxies stdio MCP calls to `/mcp` when that file is present (set `PF_LOCAL_ONLY=1` to bypass).
+

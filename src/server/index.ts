@@ -53,6 +53,8 @@ import {
   installToolCallLogging,
 } from './debugLog.js';
 import { DEBUG_LOGGING_SETTING, registerDebugLogTools } from './debugLogTools.js';
+import { startHttpServer } from './httpServer.js';
+import { runRemoteProxy } from './remoteProxy.js';
 
 // ---------------------------------------------------------------------------
 // Paths, Formatting & Trajectory Size Guards
@@ -78,10 +80,28 @@ function resolveDataDir(): string {
       if (val && !val.startsWith('-')) return val;
     }
   }
+  if (process.env.PF_DATA_DIR?.trim()) {
+    return process.env.PF_DATA_DIR.trim();
+  }
   if (process.env.PERSONAL_FINANCE_DATA_DIR?.trim()) {
     return process.env.PERSONAL_FINANCE_DATA_DIR.trim();
   }
   return path.resolve(__dirname, '../data');
+}
+
+function resolveRemoteUrl(): string | undefined {
+  for (let i = 2; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg.startsWith('--remote-url=')) {
+      const val = arg.slice('--remote-url='.length).trim();
+      if (val) return val;
+    } else if (arg === '--remote-url' && i + 1 < process.argv.length) {
+      const val = process.argv[i + 1].trim();
+      if (val && !val.startsWith('-')) return val;
+    }
+  }
+  const envUrl = process.env.PF_REMOTE_URL?.trim();
+  return envUrl || undefined;
 }
 
 function resolveAppHtmlPath(): string {
@@ -170,12 +190,23 @@ const OPTIONAL_ISO_DATE = z
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected date in YYYY-MM-DD format')
   .optional();
 
-const store = new FinanceStore(resolveDataDir());
+let store!: FinanceStore;
+let debugLog!: DebugLog;
 
-// Redacted debug log (System Alerts > Debug & Logs). Errors always; verbose calls when enabled.
-const debugLog = new DebugLog(store.dataDir, store.getSetting(DEBUG_LOGGING_SETTING) === 'true');
-installConsoleCapture(debugLog);
-installFetchLogging(debugLog);
+/**
+ * Lazily opens the local SQLite database and installs redacted debug logging.
+ * Deferred until local modes run so `--remote-url` proxy mode never touches
+ * local SQLite or macOS Keychain.
+ */
+function ensureLocalStore(): FinanceStore {
+  if (!store) {
+    store = new FinanceStore(resolveDataDir());
+    debugLog = new DebugLog(store.dataDir, store.getSetting(DEBUG_LOGGING_SETTING) === 'true');
+    installConsoleCapture(debugLog);
+    installFetchLogging(debugLog);
+  }
+  return store;
+}
 
 // Symbols Yahoo has no history for, so each view of the Investments tab doesn't wait on them again.
 const HISTORY_RETRY_MS = 15 * 60_000;
@@ -209,7 +240,9 @@ async function ensureInvestmentHistoryFresh(
   }
 }
 
-const server = new McpServer(
+export function createMcpServer(): McpServer {
+  ensureLocalStore();
+  const server = new McpServer(
   {
     name: 'personal-finance',
     version: APP_VERSION,
@@ -2223,6 +2256,9 @@ server.registerTool(
 );
 
 
+  return server;
+}
+
 // ---------------------------------------------------------------------------
 // Auto-Sync Scheduler & Process Boot
 // ---------------------------------------------------------------------------
@@ -2521,6 +2557,19 @@ async function runHistoricalBackfill(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  const remoteUrl = resolveRemoteUrl();
+  if (remoteUrl) {
+    await runRemoteProxy(remoteUrl);
+    return;
+  }
+
+  ensureLocalStore();
+
+  if (process.argv.includes('--reset-passkeys')) {
+    const removed = store.clearWebAuthnCredentials();
+    console.error(`[personal-finance] Cleared ${removed} registered passkey(s). First-time setup is now re-enabled.`);
+    return;
+  }
   if (process.argv.includes('--backfill')) {
     await runHistoricalBackfill();
     return;
@@ -2530,8 +2579,32 @@ async function main(): Promise<void> {
     return;
   }
 
+  const httpMode = process.argv.includes('--http') || Boolean(process.env.PF_HTTP_PORT?.trim());
+  if (httpMode) {
+    const started = await startHttpServer({
+      store,
+      createMcpServer,
+      appHtmlPath: resolveAppHtmlPath(),
+    });
+    console.error(`[personal-finance] HTTP/PWA server listening on http://${started.host}:${started.port} (origin: ${started.origin})`);
+
+    // Check once on server startup and every hour while running.
+    void runAutoSyncIfDue(false);
+    setInterval(() => {
+      void runAutoSyncIfDue(false);
+    }, AUTO_SYNC_CHECK_INTERVAL_MS).unref();
+
+    const shutdown = () => {
+      void started.close().finally(() => process.exit(0));
+    };
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
+    return;
+  }
+
   // Reserve stdout for MCP messages, including while concurrent PDF readers are active.
   console.log = (...args: unknown[]) => console.error(...args);
+  const server = createMcpServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);
 

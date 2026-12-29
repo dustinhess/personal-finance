@@ -8412,6 +8412,154 @@ export class FinanceStore {
       simplefin: this.getSimpleFinStatus(),
     };
   }
+
+  // -------------------------------------------------------------------------
+  // WebAuthn Passkeys
+  // -------------------------------------------------------------------------
+
+  public listWebAuthnCredentials(): Array<{
+    credentialId: string;
+    publicKey: string;
+    counter: number;
+    transports: string[];
+    label: string;
+    createdAt: string;
+    lastUsedAt: string | null;
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT credential_id, public_key, counter, transports, label, created_at, last_used_at
+         FROM webauthn_credentials
+         ORDER BY created_at ASC`,
+      )
+      .all() as Array<{
+      credential_id: string;
+      public_key: string;
+      counter: number;
+      transports: string | null;
+      label: string;
+      created_at: string;
+      last_used_at: string | null;
+    }>;
+    return rows.map((row) => {
+      let transports: string[] = [];
+      if (row.transports) {
+        try {
+          const parsed = JSON.parse(row.transports);
+          if (Array.isArray(parsed)) {
+            transports = parsed.filter((t): t is string => typeof t === 'string');
+          }
+        } catch {
+          transports = [];
+        }
+      }
+      return {
+        credentialId: row.credential_id,
+        publicKey: row.public_key,
+        counter: Number(row.counter) || 0,
+        transports,
+        label: row.label,
+        createdAt: row.created_at,
+        lastUsedAt: row.last_used_at,
+      };
+    });
+  }
+
+  public getWebAuthnCredential(credentialId: string): {
+    credentialId: string;
+    publicKey: string;
+    counter: number;
+    transports: string[];
+    label: string;
+    createdAt: string;
+    lastUsedAt: string | null;
+  } | null {
+    const row = this.db
+      .prepare(
+        `SELECT credential_id, public_key, counter, transports, label, created_at, last_used_at
+         FROM webauthn_credentials
+         WHERE credential_id = ?`,
+      )
+      .get(credentialId) as
+      | {
+          credential_id: string;
+          public_key: string;
+          counter: number;
+          transports: string | null;
+          label: string;
+          created_at: string;
+          last_used_at: string | null;
+        }
+      | undefined;
+    if (!row) return null;
+    let transports: string[] = [];
+    if (row.transports) {
+      try {
+        const parsed = JSON.parse(row.transports);
+        if (Array.isArray(parsed)) {
+          transports = parsed.filter((t): t is string => typeof t === 'string');
+        }
+      } catch {
+        transports = [];
+      }
+    }
+    return {
+      credentialId: row.credential_id,
+      publicKey: row.public_key,
+      counter: Number(row.counter) || 0,
+      transports,
+      label: row.label,
+      createdAt: row.created_at,
+      lastUsedAt: row.last_used_at,
+    };
+  }
+
+  public saveWebAuthnCredential(cred: {
+    credentialId: string;
+    publicKey: string;
+    counter: number;
+    transports: string[];
+    label: string;
+  }): void {
+    const safeLabel = cred.label.trim().slice(0, 80) || 'Passkey';
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO webauthn_credentials (credential_id, public_key, counter, transports, label, created_at, last_used_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+      )
+      .run(
+        cred.credentialId,
+        cred.publicKey,
+        Math.max(0, Math.trunc(cred.counter)),
+        JSON.stringify(cred.transports),
+        safeLabel,
+        now,
+      );
+  }
+
+  public updateWebAuthnCounter(credentialId: string, counter: number): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE webauthn_credentials
+         SET counter = ?, last_used_at = ?
+         WHERE credential_id = ?`,
+      )
+      .run(Math.max(0, Math.trunc(counter)), now, credentialId);
+  }
+
+  public deleteWebAuthnCredential(credentialId: string): boolean {
+    const result = this.db
+      .prepare('DELETE FROM webauthn_credentials WHERE credential_id = ?')
+      .run(credentialId);
+    return Number(result.changes) > 0;
+  }
+
+  public clearWebAuthnCredentials(): number {
+    const result = this.db.prepare('DELETE FROM webauthn_credentials').run();
+    return Number(result.changes);
+  }
 }
 
 // ---------------------------------------------------------------------------
