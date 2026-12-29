@@ -151,14 +151,14 @@ body,
 }
 
 .pf-btn-util-primary {
-  background: var(--pf-accent);
-  color: #ffffff;
+  background: var(--pf-primary-bg);
+  color: var(--pf-primary-fg);
   border-color: transparent;
 }
 
 .pf-btn-util-primary:hover {
-  background: var(--pf-accent-hover, #059669);
-  color: #ffffff;
+  background: var(--pf-primary-bg-hover);
+  color: var(--pf-primary-fg);
   border-color: transparent;
 }
 
@@ -2284,4 +2284,201 @@ body,
   font-size: 12px;
   color: var(--pf-text-subtle);
   white-space: nowrap;
+}
+
+/* -------------------------------------------------------------------------
+ * Phones: stacked table rows, finger-sized targets
+ * ------------------------------------------------------------------------- */
+.pf-confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 4px 0;
+  font-size: 12px;
+}
+
+.pf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--pf-text-muted);
+}
+
+.pf-inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--pf-text-muted);
+}
+
+.pf-txn-filters {
+  display: contents;
+}
+
+.pf-filters-toggle {
+  display: none;
+}
+
+.pf-check-hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (max-width: 640px) {
+  .pf-table-wrap:has(> .pf-stack) {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .pf-table.pf-stack,
+  .pf-stack tbody {
+    display: block;
+  }
+
+  .pf-stack thead {
+    display: none;
+  }
+
+  /* Sortable tables keep their headers as a wrapping row of sort buttons. */
+  .pf-stack.pf-stack-sort thead {
+    display: block;
+  }
+
+  .pf-stack.pf-stack-sort thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 14px;
+    padding: 4px 0 8px;
+  }
+
+  .pf-table.pf-stack thead th {
+    position: static;
+    width: auto !important;
+    padding: 6px 0;
+    border: none;
+    box-shadow: none;
+  }
+
+  .pf-stack .pf-sort-btn {
+    min-height: 32px;
+    margin: 0;
+  }
+
+  .pf-stack tbody tr {
+    display: block;
+    border: 1px solid var(--pf-border);
+    border-radius: var(--pf-radius-sm);
+    padding: 8px 10px;
+    margin-bottom: 8px;
+  }
+
+  .pf-table.pf-stack tbody td {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    padding: 3px 0 !important;
+    border: none;
+    text-align: right !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+
+  .pf-stack tbody td:first-child,
+  .pf-stack tbody td[colspan] {
+    display: block;
+    text-align: left !important;
+  }
+
+  .pf-stack tbody td[data-label]:not([data-label='']):not(:first-child)::before {
+    content: attr(data-label);
+    margin-right: auto;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--pf-text-subtle);
+    text-align: left;
+  }
+
+  /* Transactions: checkbox, then merchant and amount on the first line. */
+  .pf-stack.pf-txn tbody tr {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-areas:
+      'check merchant amount'
+      'check date category'
+      'check account account';
+    column-gap: 8px;
+    padding-left: 0;
+  }
+
+  .pf-table.pf-txn tbody td {
+    display: block;
+    text-align: left !important;
+  }
+
+  .pf-table.pf-txn tbody td::before {
+    display: none;
+  }
+
+  .pf-txn td:nth-child(1) { grid-area: check; }
+  .pf-txn td:nth-child(2) { grid-area: date; }
+  .pf-txn td:nth-child(3) { grid-area: merchant; }
+  .pf-txn td:nth-child(4) { grid-area: account; }
+  .pf-table.pf-txn tbody td:nth-child(5) { grid-area: category; justify-self: end; }
+  .pf-table.pf-txn tbody td:nth-child(6) { grid-area: amount; text-align: right !important; }
+
+  .pf-check-hit {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .pf-check-hit input {
+    width: 20px;
+    height: 20px;
+  }
+
+  .pf-budget-btn {
+    min-width: 40px;
+  }
+
+  /* Below 16px, iOS Safari zooms the page when a field is focused. */
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
+    max-width: 100%;
+  }
+
+  .pf-filters-toggle {
+    display: inline-flex;
+  }
+
+  .pf-txn-filters {
+    display: none;
+  }
+
+  .pf-txn-filters.open {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .pf-txn-filters select,
+  .pf-toolbar select {
+    min-width: 0;
+    max-width: 100%;
+  }
 }

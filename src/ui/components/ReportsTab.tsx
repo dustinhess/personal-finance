@@ -383,7 +383,7 @@ const YearView: React.FC<{ report: YearEndReport }> = ({ report: r }) => {
           <p>No tagged transactions for {r.year}.</p>
         ) : (
           <div className="pf-table-wrap">
-            <table className="pf-table">
+            <table className="pf-table pf-stack">
               <thead>
                 <tr>
                   <th>Tag</th>
@@ -437,7 +437,7 @@ const YearView: React.FC<{ report: YearEndReport }> = ({ report: r }) => {
           <h3 className="pf-card-title">Month by month</h3>
         </div>
         <div className="pf-table-wrap">
-          <table className="pf-table">
+          <table className="pf-table pf-stack">
             <thead>
               <tr>
                 <th>Month</th>

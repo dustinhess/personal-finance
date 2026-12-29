@@ -169403,9 +169403,12 @@ async function claimSimpleFinSetupToken(setupToken) {
   }
   const compact = trimmed.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
   if (!compact || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) {
-    throw new Error("Invalid SimpleFIN Setup Token (expected base64 text from SimpleFIN Bridge).");
+    throw new Error("That doesn't look like a SimpleFIN setup token. Copy the whole token from SimpleFIN Bridge and paste it again.");
   }
   const claimUrl = Buffer.from(compact, "base64").toString("utf8").trim();
+  if (!URL.canParse(claimUrl)) {
+    throw new Error("That setup token didn't work. Copy a new one from SimpleFIN Bridge and paste the whole token.");
+  }
   const parsedClaim = validateSimpleFinUrl(claimUrl, {
     requireCredentials: false,
     label: "Setup Token claim URL"
@@ -179889,7 +179892,7 @@ function buildPwaHostHtml() {
         border: 1px solid var(--border);
         background: var(--bg);
         color: var(--text);
-        font-size: 15px;
+        font-size: 16px;
       }
       .grid-2 {
         display: grid;
@@ -180041,7 +180044,7 @@ function buildPwaHostHtml() {
       }
       .invite-box.visible { display: block; }
       .invite-box input {
-        font-size: 12.5px;
+        font-size: 16px;
         min-height: 36px;
       }
       .invite-actions {
@@ -180602,7 +180605,7 @@ function buildPwaHostHtml() {
               del.className = 'mini-btn';
               del.type = 'button';
               del.textContent = 'Remove';
-              del.addEventListener('click', async () => {
+              confirmTap(del, 'Tap again to remove', async () => {
                 setMsg(modalError, '');
                 try {
                   await apiJson('/auth/passkeys/' + encodeURIComponent(pk.credentialId), { method: 'DELETE' });
@@ -180616,6 +180619,23 @@ function buildPwaHostHtml() {
             }
             passkeyList.appendChild(row);
           }
+        }
+
+        // Destructive buttons act on the second tap; the first one only asks.
+        function confirmTap(button, question, action) {
+          const label = button.textContent;
+          let timer = null;
+          button.addEventListener('click', () => {
+            if (timer) {
+              clearTimeout(timer);
+              timer = null;
+              button.textContent = label;
+              action();
+              return;
+            }
+            button.textContent = question;
+            timer = setTimeout(() => { timer = null; button.textContent = label; }, 5000);
+          });
         }
 
         function renderInviteList(invites) {
@@ -180642,7 +180662,7 @@ function buildPwaHostHtml() {
             rev.className = 'mini-btn';
             rev.type = 'button';
             rev.textContent = 'Revoke';
-            rev.addEventListener('click', async () => {
+            confirmTap(rev, 'Tap again to revoke', async () => {
               setMsg(modalError, '');
               try {
                 await apiJson('/auth/invites/' + encodeURIComponent(inv.inviteId), { method: 'DELETE' });
@@ -180837,7 +180857,13 @@ function buildPwaHostHtml() {
             event.source.postMessage({
               jsonrpc: '2.0',
               id: msg.id,
-              error: { code: -32000, message: err.message || 'Tool call failed' },
+              error: {
+                code: -32000,
+                // fetch or JSON parsing failed: the server never gave a usable answer.
+                message: err instanceof TypeError || err instanceof SyntaxError
+                  ? "Can't reach the server. Check your connection and try again."
+                  : err.message || 'Tool call failed',
+              },
             }, location.origin);
           }
         });
@@ -180937,7 +180963,7 @@ function buildPwaHostHtml() {
           await refresh();
         }
         logoutBtn.addEventListener('click', () => doLogout(false));
-        logoutAllBtn.addEventListener('click', () => doLogout(true));
+        confirmTap(logoutAllBtn, 'Tap again to sign out everywhere', () => doLogout(true));
         roLogoutBtn.addEventListener('click', () => doLogout(false));
 
         mcpModeSelect.addEventListener('change', async () => {

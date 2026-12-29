@@ -1270,7 +1270,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
               })()}
 
               <div className="pf-table-wrap">
-                <table className="pf-table">
+                <table className="pf-table pf-stack">
                   <thead>
                     <tr>
                       <th>Month</th>
@@ -1666,6 +1666,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
               className="pf-input"
               style={{ width: 160, padding: '4px 8px', fontSize: 12 }}
               placeholder="Filter ticker or name..."
+              aria-label="Filter holdings by ticker or name"
               value={holdingSearch}
               onChange={(e) => setHoldingSearch(e.target.value)}
             />
@@ -1760,7 +1761,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
           </div>
         ) : (
           <div className="pf-table-wrap">
-            <table className="pf-table">
+            <table className="pf-table pf-stack pf-stack-sort">
               <thead>
                 <tr>
                   <th onClick={() => toggleSort('symbol')} style={{ cursor: 'pointer' }}>

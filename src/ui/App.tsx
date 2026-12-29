@@ -693,11 +693,29 @@ export const AppView: React.FC = () => {
   const [combineIncludeFuture, setCombineIncludeFuture] = useState<boolean>(true);
   const [combineUpdateCats, setCombineUpdateCats] = useState<boolean>(true);
   const [busy, setBusy] = useState(false);
+  const tabsRef = useRef<HTMLElement | null>(null);
+  const [showTxnFilters, setShowTxnFilters] = useState(false);
   const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ kind: 'info' | 'warn' | 'error'; text: string } | null>(
     null,
   );
   const [bannerFading, setBannerFading] = useState(false);
+
+  const loaded = !!data;
+  useEffect(() => {
+    const nav = tabsRef.current;
+    const tab = nav?.querySelector<HTMLElement>('.pf-tab.active');
+    if (!nav || !tab) return;
+    const box = nav.getBoundingClientRect();
+    const r = tab.getBoundingClientRect();
+    if (r.left < box.left || r.right > box.right) {
+      nav.scrollLeft += r.left - box.left - (box.width - r.width) / 2;
+    }
+  }, [activeTab, loaded]);
+
+  useEffect(() => {
+    setBanner((current) => (current?.kind === 'error' ? null : current));
+  }, [activeTab, data?.mode]);
 
   useEffect(() => {
     setBannerFading(false);
@@ -821,7 +839,9 @@ export const AppView: React.FC = () => {
     async (name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
       const app = appRef.current;
       if (!app) throw new Error('MCP App bridge is not connected yet.');
-      const res = await app.callServerTool({ name, arguments: args });
+      const res = await app.callServerTool({ name, arguments: args }).catch((err: unknown) => {
+        throw new Error((err instanceof Error ? err.message : String(err)).replace(/^MCP error -?\d+: /, ''));
+      });
       if (res.isError) {
         const errText =
           res.content
@@ -853,10 +873,12 @@ export const AppView: React.FC = () => {
         if (reqId === dashboardReqIdRef.current && payload && payload.summary) {
           setData(payload);
         }
+        return true;
       } catch (err) {
         if (reqId === dashboardReqIdRef.current) {
           notify('error', (err as Error).message || 'Could not load dashboard');
         }
+        return false;
       } finally {
         if (reqId === dashboardReqIdRef.current) {
           setBusy(false);
@@ -1442,8 +1464,7 @@ export const AppView: React.FC = () => {
   const handleSync = async () => {
     if (!data) return;
     if (data.mode === 'demo') {
-      await fetchDashboard(periodDaysRef.current);
-      notify('info', 'Refreshed Demo Mode dashboard.');
+      if (await fetchDashboard(periodDaysRef.current)) notify('info', 'Refreshed Demo Mode dashboard.');
       return;
     }
     if (!data.simplefin.connected) {
@@ -2109,6 +2130,12 @@ export const AppView: React.FC = () => {
   }
 
   const { summary, cashFlow, householdCashFlow } = data;
+  const activeFilterCount = [
+    txnAccountId !== 'all', txnCategory !== 'all', txnTag !== 'all', txnPendingOnly,
+    txnStartDate, txnEndDate, txnMinAmount, txnMaxAmount,
+  ].filter(Boolean).length;
+  // A new live setup has nothing to show: offer the next step instead of pages of $0.00.
+  const noAccounts = data.mode === 'live' && (data.allAccounts ?? data.accounts).length === 0;
   const runwayMonths = householdRunway(data);
   const spendingScope = {
     accountId: data.spendingAccountId ?? undefined,
@@ -2211,8 +2238,8 @@ export const AppView: React.FC = () => {
                 >
                   {data.mode === 'demo' ? 'Demo Mode' : 'SimpleFIN Live'}
                 </span>
-                <span className="pf-badge pf-badge-neutral">
-                  <Lock size={10} /> Read-Only
+                <span className="pf-badge pf-badge-neutral" title="Bank connections are read-only: this app cannot move money.">
+                  <Lock size={10} /> Can&rsquo;t move money
                 </span>
                 {isViewOnly && (
                   <span className="pf-badge pf-badge-indigo">
@@ -2293,7 +2320,7 @@ export const AppView: React.FC = () => {
       )}
 
       {/* Draggable Tabs */}
-      <nav className="pf-tabs" aria-label="Finance Sections">
+      <nav className="pf-tabs" ref={tabsRef} aria-label="Finance Sections">
         {tabOrder.map((tabId) => {
           const unreadAlerts = (data.alerts ?? []).filter((a) => a.status === 'unread');
           const hasCriticalUnread = unreadAlerts.some((a) => a.severity === 'danger');
@@ -2417,7 +2444,23 @@ export const AppView: React.FC = () => {
       {/* =================================================================== */}
       {/* TAB 1: ACCOUNTS & BALANCES OVERVIEW                                 */}
       {/* =================================================================== */}
-      {activeTab === 'overview' && (
+      {noAccounts && activeTab !== 'alerts' && (
+        <div className="pf-card pf-empty">
+          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>No accounts yet</h2>
+          <p style={{ margin: '0 0 12px' }}>
+            {isViewOnly
+              ? 'An owner needs to connect a bank or import a file.'
+              : 'Connect a bank through SimpleFIN, or import a statement file.'}
+          </p>
+          {!isViewOnly && (
+            <button type="button" className="pf-btn pf-btn-primary" onClick={() => setActiveTab('connections')}>
+              Connect a bank or import a file
+            </button>
+          )}
+        </div>
+      )}
+
+      {!noAccounts && activeTab === 'overview' && (
         <div>
           <section className="pf-hero">
             <div className="pf-hero-top">
@@ -2884,7 +2927,7 @@ export const AppView: React.FC = () => {
       {/* =================================================================== */}
       {/* TAB 2: INVESTMENTS & HOLDINGS (E.G., VANGUARD)                      */}
       {/* =================================================================== */}
-      {activeTab === 'investments' && (
+      {!noAccounts && activeTab === 'investments' && (
         <InvestmentsTab
           data={data}
           canMessage={canMessage}
@@ -2922,7 +2965,7 @@ export const AppView: React.FC = () => {
       {/* =================================================================== */}
       {/* TAB 3: TRANSACTIONS LEDGER                                          */}
       {/* =================================================================== */}
-      {activeTab === 'transactions' && (
+      {!noAccounts && activeTab === 'transactions' && (
         <div className="pf-card">
           <div className="pf-toolbar">
             <div style={{ position: 'relative', flex: '1 1 200px' }}>
@@ -2949,8 +2992,18 @@ export const AppView: React.FC = () => {
               />
             </div>
 
+            <button
+              type="button"
+              className="pf-btn pf-btn-sm pf-filters-toggle"
+              aria-expanded={showTxnFilters}
+              onClick={() => setShowTxnFilters((v) => !v)}
+            >
+              <SlidersHorizontal size={12} /> Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            </button>
+            <div className={`pf-txn-filters${showTxnFilters ? ' open' : ''}`}>
             <select
               className="pf-select"
+              aria-label="Account"
               value={txnAccountId}
               onChange={(e) => {
                 setTxnAccountId(e.target.value);
@@ -2981,6 +3034,7 @@ export const AppView: React.FC = () => {
 
             <select
               className="pf-select"
+              aria-label="Category"
               value={txnCategory}
               onChange={(e) => {
                 setTxnCategory(e.target.value);
@@ -2998,6 +3052,7 @@ export const AppView: React.FC = () => {
             {(data.availableTags?.length ?? 0) > 0 && (
               <select
                 className="pf-select"
+                aria-label="Tag"
                 value={txnTag}
                 onChange={(e) => {
                   setTxnTag(e.target.value);
@@ -3025,6 +3080,8 @@ export const AppView: React.FC = () => {
               Pending
             </label>
 
+            <label className="pf-inline-field">
+            From
             <input
               className="pf-input"
               type="date"
@@ -3036,6 +3093,9 @@ export const AppView: React.FC = () => {
                 setTxnPage(1);
               }}
             />
+            </label>
+            <label className="pf-inline-field">
+            To
             <input
               className="pf-input"
               type="date"
@@ -3047,10 +3107,12 @@ export const AppView: React.FC = () => {
                 setTxnPage(1);
               }}
             />
+            </label>
             <input
               className="pf-input"
               type="number"
               placeholder="Min $"
+              aria-label="Minimum amount"
               style={{ width: 80, fontSize: 12 }}
               value={txnMinAmount}
               onChange={(e) => {
@@ -3062,6 +3124,7 @@ export const AppView: React.FC = () => {
               className="pf-input"
               type="number"
               placeholder="Max $"
+              aria-label="Maximum amount"
               style={{ width: 80, fontSize: 12 }}
               value={txnMaxAmount}
               onChange={(e) => {
@@ -3069,6 +3132,7 @@ export const AppView: React.FC = () => {
                 setTxnPage(1);
               }}
             />
+            </div>
             {txnIdsFilter && (
               <button
                 type="button"
@@ -3576,10 +3640,11 @@ export const AppView: React.FC = () => {
           ) : (
             <>
               <div className="pf-table-wrap">
-                <table className="pf-table">
+                <table className="pf-table pf-stack pf-stack-sort pf-txn">
                   <thead>
                     <tr>
                       <th style={{ width: 28 }}>
+                        <label className="pf-check-hit">
                         <input
                           type="checkbox"
                           title="Select all on page"
@@ -3597,6 +3662,7 @@ export const AppView: React.FC = () => {
                             setSelectedTxns(next);
                           }}
                         />
+                        </label>
                       </th>
                       {(
                         [
@@ -3672,6 +3738,7 @@ export const AppView: React.FC = () => {
                         title="Click to inspect transaction details"
                       >
                         <td onClick={(e) => e.stopPropagation()}>
+                          <label className="pf-check-hit">
                           <input
                             type="checkbox"
                             aria-label={`Select ${t.merchantName || t.name} on ${t.date}`}
@@ -3683,6 +3750,7 @@ export const AppView: React.FC = () => {
                               setSelectedTxns(next);
                             }}
                           />
+                          </label>
                         </td>
                         <td style={{ whiteSpace: 'nowrap', color: 'var(--pf-text-muted)' }}>
                           {t.date}
@@ -3810,7 +3878,7 @@ export const AppView: React.FC = () => {
       {/* =================================================================== */}
       {/* TAB 4: SPENDING                                                   */}
       {/* =================================================================== */}
-      {activeTab === 'spending' && (
+      {!noAccounts && activeTab === 'spending' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* One period + account control drives the breakdown, KPIs and merchants below. */}
           <div className="pf-card pf-spending-period-bar">
@@ -4248,7 +4316,7 @@ export const AppView: React.FC = () => {
       {/* =================================================================== */}
       {/* TAB 5: BILLS & RECURRING CHARGES                                    */}
       {/* =================================================================== */}
-      {activeTab === 'subscriptions' && (
+      {!noAccounts && activeTab === 'subscriptions' && (
         <SubscriptionsTab
           data={data}
           busy={busy}
@@ -4274,7 +4342,7 @@ export const AppView: React.FC = () => {
         />
       )}
 
-      {activeTab === 'income' && data.otherIncome && (
+      {!noAccounts && activeTab === 'income' && data.otherIncome && (
         <IncomeTab
           key={data.mode}
           initialData={data.otherIncome}
@@ -4291,7 +4359,7 @@ export const AppView: React.FC = () => {
         />
       )}
 
-      {activeTab === 'reports' && (
+      {!noAccounts && activeTab === 'reports' && (
         <ReportsTab mode={data.mode} asOf={data.asOf} callServerTool={callServerTool} notify={notify} />
       )}
 

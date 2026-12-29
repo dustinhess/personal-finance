@@ -761,7 +761,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
 
     return (
     <div className="pf-table-wrap">
-      <table className="pf-table">
+      <table className="pf-table pf-stack pf-stack-sort">
         <thead>
           <tr>
             {sortHeader('merchant', 'Product / Vendor')}
@@ -1646,28 +1646,39 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
             })()}
 
             {showManualForm && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8, marginTop: 10, padding: 10, borderRadius: 8, background: 'var(--pf-surface-alt, rgba(128,128,128,0.08))' }}>
-                <input
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', alignItems: 'end', gap: 8, marginTop: 10, padding: 10, borderRadius: 8, background: 'var(--pf-surface-alt, rgba(128,128,128,0.08))' }}>
+                <label className="pf-field">
+                  <span>Name</span>
+                  <input
                   className="pf-input"
                   placeholder="Bill name (e.g. Car Insurance)"
                   value={manualName}
                   onChange={(e) => setManualName(e.target.value)}
                 />
-                <CategoryCombobox
+                </label>
+                <div className="pf-field">
+                  <span>Category</span>
+                  <CategoryCombobox
                   value={manualCategory}
                   onChange={setManualCategory}
                   options={categoryOptions}
                   managedCategories={data.managedCategories}
                   placeholder="Category..."
                 />
-                <select className="pf-input" value={manualCadence} onChange={(e) => setManualCadence(e.target.value as RecurringCadence)}>
+                </div>
+                <label className="pf-field">
+                  <span>How often</span>
+                  <select className="pf-input" value={manualCadence} onChange={(e) => setManualCadence(e.target.value as RecurringCadence)}>
                   <option value="weekly">Weekly</option>
                   <option value="biweekly">Biweekly</option>
                   <option value="semimonthly">Twice a month</option>
                   <option value="monthly">Monthly</option>
                   <option value="annual">Annual</option>
                 </select>
-                <input
+                </label>
+                <label className="pf-field">
+                  <span>Amount ($)</span>
+                  <input
                   className="pf-input"
                   type="number"
                   step="0.01"
@@ -1675,13 +1686,19 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                   value={manualAmount}
                   onChange={(e) => setManualAmount(e.target.value)}
                 />
-                <input
+                </label>
+                <label className="pf-field">
+                  <span>Next due date</span>
+                  <input
                   className="pf-input"
                   type="date"
                   value={manualDueDate}
                   onChange={(e) => setManualDueDate(e.target.value)}
                 />
-                <select
+                </label>
+                <label className="pf-field">
+                  <span>Paid from</span>
+                  <select
                   className="pf-input"
                   value={manualAccountName}
                   onChange={(e) => setManualAccountName(e.target.value)}
@@ -1693,12 +1710,16 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                   ))}
                   <option value="Manual">Manual</option>
                 </select>
-                <input
+                </label>
+                <label className="pf-field">
+                  <span>Note (optional)</span>
+                  <input
                   className="pf-input"
                   placeholder="Note (optional)"
                   value={manualNote}
                   onChange={(e) => setManualNote(e.target.value)}
                 />
+                </label>
                 <button
                   className="pf-btn pf-btn-sm pf-btn-primary"
                   disabled={working}
@@ -1838,10 +1859,11 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
               className="pf-input"
               style={{ width: 150, padding: '4px 8px', fontSize: 12 }}
               placeholder="Search bills..."
+              aria-label="Search bills"
               value={billSearch}
               onChange={(e) => setBillSearch(e.target.value)}
             />
-            <select
+            <select aria-label="Filter by category"
               className="pf-select"
               style={{ width: 'auto', fontSize: 12 }}
               value={billCategoryFilter}
@@ -1854,7 +1876,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                 </option>
               ))}
             </select>
-            <select
+            <select aria-label="Filter by frequency"
               className="pf-select"
               style={{ width: 'auto', fontSize: 12 }}
               value={billCadenceFilter}
@@ -1951,7 +1973,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
           {!suggestedCollapsed && (
             <div id="pf-suggested-bills-body">
           <div className="pf-table-wrap">
-            <table className="pf-table">
+            <table className="pf-table pf-stack">
               <thead>
                 <tr>
                   <th>Product / Vendor</th>
@@ -2162,7 +2184,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                   <div className="pf-kpi-sub">None</div>
                 ) : (
                   <div className="pf-table-wrap">
-                    <table className="pf-table">
+                    <table className="pf-table pf-stack">
                       <thead>
                         <tr>
                           <th>Merchant</th>
@@ -2276,7 +2298,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
           </div>
         ) : (
           <div className="pf-table-wrap">
-            <table className="pf-table">
+            <table className="pf-table pf-stack pf-stack-sort">
               <thead>
                 <tr>
                   {(

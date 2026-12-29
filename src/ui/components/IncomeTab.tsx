@@ -836,7 +836,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
           <div className="pf-empty">No other income inflows recorded in this window.</div>
         ) : (
           <div className="pf-table-wrap">
-            <table className="pf-table">
+            <table className="pf-table pf-stack">
               <thead>
                 <tr>
                   <th>Date</th>
