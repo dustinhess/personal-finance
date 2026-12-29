@@ -715,7 +715,7 @@ export const AppView: React.FC = () => {
 
   useEffect(() => {
     setBanner((current) => (current?.kind === 'error' ? null : current));
-  }, [activeTab, data?.mode]);
+  }, [activeTab, accountsOpen, data?.mode]);
 
   useEffect(() => {
     setBannerFading(false);
@@ -3086,7 +3086,7 @@ export const AppView: React.FC = () => {
               className="pf-input"
               type="date"
               title="From date"
-              style={{ width: 130, fontSize: 12 }}
+              style={{ width: 150, fontSize: 12 }}
               value={txnStartDate}
               onChange={(e) => {
                 setTxnStartDate(e.target.value);
@@ -3100,7 +3100,7 @@ export const AppView: React.FC = () => {
               className="pf-input"
               type="date"
               title="To date"
-              style={{ width: 130, fontSize: 12 }}
+              style={{ width: 150, fontSize: 12 }}
               value={txnEndDate}
               onChange={(e) => {
                 setTxnEndDate(e.target.value);
@@ -3108,7 +3108,9 @@ export const AppView: React.FC = () => {
               }}
             />
             </label>
-            <input
+            <label className="pf-inline-field">
+              Min
+              <input
               className="pf-input"
               type="number"
               placeholder="Min $"
@@ -3120,7 +3122,10 @@ export const AppView: React.FC = () => {
                 setTxnPage(1);
               }}
             />
-            <input
+            </label>
+            <label className="pf-inline-field">
+              Max
+              <input
               className="pf-input"
               type="number"
               placeholder="Max $"
@@ -3132,6 +3137,7 @@ export const AppView: React.FC = () => {
                 setTxnPage(1);
               }}
             />
+            </label>
             </div>
             {txnIdsFilter && (
               <button
@@ -4259,7 +4265,9 @@ export const AppView: React.FC = () => {
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: 8,
+                            flexWrap: 'wrap',
+                            columnGap: 8,
+                            rowGap: 2,
                             minWidth: 0,
                           }}
                         >
@@ -4274,13 +4282,7 @@ export const AppView: React.FC = () => {
                           >
                             #{idx + 1}
                           </span>
-                          <strong
-                            style={{
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                            }}
-                          >
+                          <strong style={{ overflowWrap: 'anywhere' }}>
                             {m.merchantName}
                           </strong>
                           <span className="pf-badge pf-badge-neutral">{m.category}</span>
@@ -4368,8 +4370,8 @@ export const AppView: React.FC = () => {
           title={data.simplefin.connected ? 'Manage Accounts' : 'Connect SimpleFIN'}
           dirtyRef={accountsDirtyRef}
           onClose={() => setAccountsOpen(false)}
+          notice={notificationBanner}
         >
-          {notificationBanner}
           <ConnectionsTab
             data={data}
             busy={busy}

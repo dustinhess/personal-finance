@@ -449,6 +449,28 @@ body,
   align-items: center;
 }
 
+.pf-wrap {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pf-combine-row {
+  display: grid;
+  grid-template-columns: 22px 86px 1fr 120px 80px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--pf-border);
+  cursor: pointer;
+}
+
+.pf-combine-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pf-hike-banner {
   display: flex;
   flex-wrap: wrap;
@@ -2480,5 +2502,38 @@ body,
   .pf-toolbar select {
     min-width: 0;
     max-width: 100%;
+  }
+
+  input[type='checkbox'] {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+
+  .pf-combine-list {
+    max-height: none !important;
+  }
+
+  .pf-combine-row {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    grid-template-areas:
+      'check name amount'
+      'check date category';
+    row-gap: 2px;
+  }
+
+  .pf-combine-row > input { grid-area: check; }
+  .pf-combine-row > span:nth-child(2) { grid-area: date; }
+  .pf-combine-row > span:nth-child(3) { grid-area: name; white-space: normal; font-weight: 600; }
+  .pf-combine-row > span:nth-child(4) { grid-area: category; justify-self: end; }
+  .pf-combine-row > span:nth-child(5) { grid-area: amount; }
+
+  .pf-split-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 110px);
+  }
+
+  .pf-split-row > * {
+    min-width: 0;
+    width: 100%;
   }
 }

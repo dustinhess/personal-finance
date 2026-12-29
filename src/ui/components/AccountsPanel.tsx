@@ -10,10 +10,12 @@ interface AccountsPanelProps {
   /** True while a form holds typed input that closing would throw away. */
   dirtyRef: React.RefObject<boolean>;
   onClose: () => void;
+  /** Result messages; kept in the pinned header so they show wherever the panel is scrolled. */
+  notice?: React.ReactNode;
   children: React.ReactNode;
 }
 
-export const AccountsPanel: React.FC<AccountsPanelProps> = ({ title, dirtyRef, onClose, children }) => {
+export const AccountsPanel: React.FC<AccountsPanelProps> = ({ title, dirtyRef, onClose, notice, children }) => {
   // Asked inside the panel: sandboxed MCP hosts block window.confirm().
   const [confirming, setConfirming] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -61,6 +63,7 @@ export const AccountsPanel: React.FC<AccountsPanelProps> = ({ title, dirtyRef, o
               Done
             </button>
           </div>
+          {notice}
           {confirming && (
             <div className="pf-banner pf-banner-warn" role="alert">
               <div>You have unsaved changes. Close and discard them?</div>

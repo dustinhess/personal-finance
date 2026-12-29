@@ -1425,6 +1425,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                     />
                   </div>
                   <div
+                    className="pf-combine-list"
                     style={{
                       maxHeight: 180,
                       overflowY: 'auto',
@@ -1444,16 +1445,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                         return (
                           <label
                             key={t.transactionId}
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: '22px 86px 1fr 120px 80px',
-                              alignItems: 'center',
-                              gap: 8,
-                              padding: '5px 8px',
-                              fontSize: 12,
-                              borderBottom: '1px solid var(--pf-border)',
-                              cursor: 'pointer',
-                            }}
+                            className="pf-combine-row"
                           >
                             <input
                               type="checkbox"
@@ -2221,7 +2213,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
       {/* Decision History & Saved Rules */}
       <div className="pf-card">
         <div
-          className="pf-card-header"
+          className="pf-card-header pf-wrap"
           style={{ marginBottom: decisionHistoryCollapsed ? 0 : undefined }}
         >
           <h3 className="pf-card-title">
@@ -2244,7 +2236,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
               <History size={15} /> Decision History &amp; Saved Rules
             </button>
           </h3>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span className="pf-badge pf-badge-neutral">{decisions.length} saved</span>
             {decisions.length > 0 && !confirmingResetAll && (
               <button

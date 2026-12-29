@@ -210,6 +210,8 @@ export function BudgetsCard(props: BudgetsCardProps) {
             {form.editing ? (
               <strong style={{ fontSize: 13 }}>{form.category}</strong>
             ) : (
+              <div className="pf-field">
+              <span>Category</span>
               <CategoryCombobox
                 value={form.category}
                 onChange={(v) => setForm((f) => (f ? { ...f, category: v } : f))}
@@ -217,6 +219,7 @@ export function BudgetsCard(props: BudgetsCardProps) {
                 managedCategories={props.managedCategories}
                 placeholder="Budget category..."
               />
+              </div>
             )}
           </div>
           <label className="pf-inline-field">

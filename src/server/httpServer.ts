@@ -1155,6 +1155,8 @@ function buildPwaHostHtml(): string {
               setMsg(modalError, '');
               try {
                 await apiJson('/auth/invites/' + encodeURIComponent(inv.inviteId), { method: 'DELETE' });
+                // The link shown above may be the one just revoked.
+                inviteResult.classList.remove('visible');
                 await refresh();
                 renderAccountModal();
               } catch (err) {
