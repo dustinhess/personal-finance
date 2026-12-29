@@ -2536,4 +2536,22 @@ body,
     min-width: 0;
     width: 100%;
   }
+
+  .pf-split-row > button {
+    width: auto;
+    justify-self: end;
+    grid-column: 2;
+  }
+
+  /* From/To and Min/Max sit in two even columns. */
+  .pf-txn-filters .pf-inline-field {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+  }
+
+  .pf-txn-filters .pf-inline-field input {
+    flex: 1;
+    width: 0 !important;
+    min-width: 0;
+  }
 }
