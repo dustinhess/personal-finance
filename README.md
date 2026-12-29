@@ -42,7 +42,7 @@ Then:
 1. Open <http://localhost:3847> on the same machine and create your **owner passkey** (a password manager, device passkey or hardware key all work). Public sign-up locks as soon as the first passkey exists.
 2. Look around the demo data.
 3. When you are ready for your own data, choose **Add Accounts** in the header to import statements, add accounts by hand or connect SimpleFIN (see [Using your own data](#using-your-own-data)).
-4. To connect an AI assistant, now or later, create a key under **Access** (see [AI assistants](#ai-assistants-optional)). Nothing needs to be set at install time.
+4. To connect an AI assistant, now or later, create a key under **Manage Access** (see [AI assistants](#ai-assistants-optional)). Nothing needs to be set at install time.
 
 > [!IMPORTANT]
 > Passkeys are bound to the exact hostname in `PF_ORIGIN`. `http://localhost` is fine for trying it out on one machine, but for phone or network access, **choose your permanent HTTPS hostname first** and enroll your passkey there. See [Phone and network access](#phone-and-network-access-https). Changing the hostname later means resetting passkeys.
@@ -184,18 +184,11 @@ A bind mount instead of a named volume must be writable by the container user (U
 
 ### Passkeys and sharing
 
-Under **Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. Deleting a passkey ends its sessions, and the last owner passkey cannot be deleted.
+Under **Manage Access → People Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. Deleting a passkey ends its sessions, and the last owner passkey cannot be deleted.
 
-**Sign-in security (optional, both off by default).** Under **Access → Sign-in security** an owner can turn on two things. Both ask your passkey to verify you, and the server accepts them only if the passkey reports that it did. Whether you actually see Face ID, Touch ID, a fingerprint or face unlock, Windows Hello or a PIN depends on where the passkey is saved: the app cannot force that prompt. A passkey saved in a password manager such as Bitwarden may be approved without one while the manager is unlocked.
+**Lock when idle (optional, off by default).** Under **Manage Access → Sign-in security** an owner can have the app lock after 5, 15 or 30 minutes without use. A lock screen then covers it and asks for your passkey again, including when you come back to the app (or reopen the tab) after that long. Unlocking keeps what you were doing. The server enforces the lock, so calling the API directly gets nothing while locked. Only real use (taps, typing, scrolling) postpones the lock, not background refreshes, and `/mcp` clients are not affected. It applies to read-only passkeys too.
 
-- **Require passkey verification to sign in.** A sign-in is accepted only if the passkey reports that it verified you. It matters for passkeys that can otherwise sign in without verifying, such as a security key without a PIN.
-- **Lock when idle** (after 5, 15 or 30 minutes). After that long without use, the app is covered by a lock screen and asks for your passkey again, including when you come back to the app (or reopen the tab) after that long. Unlocking keeps what you were doing. The server enforces the lock, so calling the API directly gets nothing while locked. Only real use (taps, typing, scrolling) postpones the lock, not background refreshes, and `/mcp` clients are not affected. It applies to read-only passkeys too.
-
-Switching either on first asks you to confirm with the passkey you are signed in with, so you cannot lock yourself out by enabling it. If **Require passkey verification** is on, a passkey that cannot do this (for example a security key without a PIN) will no longer sign in until you remove it and add one that can. The passkey list shows when each passkey was last used and whether the passkey reported that it verified you. If you are ever locked out, turn both off from the host:
-
-```bash
-podman exec personal-finance node dist/server.mjs --disable-user-verification --data-dir=/data
-```
+Turning it on first asks you to confirm with the passkey you are signed in with, and the server accepts that only if the passkey reports that it verified you. Whether you actually see Face ID, Touch ID, a fingerprint or face unlock, Windows Hello or a PIN depends on where the passkey is saved: the app cannot force that prompt. A passkey saved in a password manager such as Bitwarden may be approved without one while the manager is unlocked. The passkey list shows when each passkey was last used and whether it reported that it verified you. If a passkey cannot unlock the app, sign out from the lock screen, sign in again and turn the lock off.
 
 Signing out revokes that session on the server, so a copied session cookie stops working too. **Sign out all devices** revokes every session.
 
@@ -208,15 +201,9 @@ podman exec personal-finance node dist/server.mjs --reset-passkeys --data-dir=/d
 ```
 
 - **Removes:** every registered passkey, every pending enrollment link, every MCP key created in the app and every signed-in session on every device.
-- **Keeps:** all your financial data, SimpleFIN connection, budgets, the container token's MCP setting and the sign-in security options.
+- **Keeps:** all your financial data, SimpleFIN connection, budgets, the container token's MCP setting and the idle lock setting.
 - **No restart needed.** The running server notices straight away.
 - **Then:** the server is back in its first-run state, so the next person to open it can create the owner passkey. Open it yourself right away (on a trusted network or `http://localhost:3847`) and create the new owner passkey before anyone else can.
-
-If you can still sign in but a passkey will not sign in because **Require passkey verification** is on, turn the sign-in security options off from the host instead (this keeps your passkeys):
-
-```bash
-podman exec personal-finance node dist/server.mjs --disable-user-verification --data-dir=/data
-```
 
 ## Backup and restore
 
@@ -279,7 +266,7 @@ The archive is **not encrypted**. Anyone who has it can read your financial reco
 
 - **Read-only:** SimpleFIN Bridge and this app cannot transfer money or modify bank accounts.
 - **Storage:** the SimpleFIN access URL is encrypted with AES-256-GCM using `/data/.master.key`. The SQLite records are readable by anyone with file access, so protect the whole data volume and every backup.
-- **AI access:** `/mcp` is off until an owner creates a key under **Access → AI tools** (or you set `PF_MCP_TOKEN`). Each key is shown once, stored only as a hash, is **Read-only** or **Read / Write**, and stops working as soon as you revoke it. After 20 wrong guesses in a minute, further wrong tokens get `429 Too Many Requests` until the minute passes (a correct one keeps working). Treat a key as access to your financial records. Restoring an older backup also restores the keys it held, so check the list afterward.
+- **AI access:** `/mcp` is off until an owner creates a key under **Manage Access → Tool Access** (or you set `PF_MCP_TOKEN`). Each key is shown once, stored only as a hash, is **Read-only** or **Read / Write**, and stops working as soon as you revoke it. After 20 wrong guesses in a minute, further wrong tokens get `429 Too Many Requests` until the minute passes (a correct one keeps working). Treat a key as access to your financial records. Restoring an older backup also restores the keys it held, so check the list afterward.
 - **Your own data stays yours:** share only synthetic examples in issues and pull requests. Keep statements, exports, backups, debug logs, enrollment links and screenshots of live data out of Git, and keep query strings out of reverse proxy logs.
 
 ## AI assistants (optional)
@@ -288,7 +275,7 @@ Any MCP-compatible assistant can query your running server. Everything here is o
 
 You do not need to set anything up at install time. Create a key in the app whenever you want to connect an assistant:
 
-1. In the web app, sign in as an owner and open **Access → AI tools: MCP keys**.
+1. In the web app, sign in as an owner and open **Manage Access → Tool Access**.
 2. Name the key, choose **Read-only** (queries and edit previews) or **Read / Write** (also allows confirmed edits), and select **Create key**. Admin, sync and passkey tools stay blocked either way.
 3. Copy the key or the ready-made client settings. The key is shown only once; if you lose it, revoke it and create another.
 4. Add the server to your MCP client:
@@ -308,7 +295,7 @@ You do not need to set anything up at install time. Create a key in the app when
 
 The same list shows when each key was last used, and **Revoke** cuts it off at once.
 
-**Alternative: a token in the container settings.** If you would rather manage it there, start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`; shorter than 32 characters is ignored). It is listed under **Access** as **Container token**, with its access level and when it was last used. You must set it to **Read-only** or **Read / Write** because it starts disabled. To remove it, delete the setting and restart.
+**Alternative: a token in the container settings.** If you would rather manage it there, start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`; shorter than 32 characters is ignored). It is listed under **Manage Access** as **Container token**, with its access level and when it was last used. You must set it to **Read-only** or **Read / Write** because it starts disabled. To remove it, delete the setting and restart.
 
 Edits are always previewed first (`previewId`) and applied only with `confirm: true`.
 

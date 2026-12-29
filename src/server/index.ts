@@ -93,7 +93,7 @@ function resolveDataDir(): string {
 function resolveRemoteUrl(): string | undefined {
   // A shell configured for the CLI can also start the server or run maintenance.
   if (process.env.PF_LOCAL_ONLY === '1' || process.env.PF_HTTP_PORT?.trim() ||
-      ['--http', '--backfill', '--sync-if-due', '--reset-passkeys', '--disable-user-verification'].some(flag => process.argv.includes(flag))) {
+      ['--http', '--backfill', '--sync-if-due', '--reset-passkeys'].some(flag => process.argv.includes(flag))) {
     return undefined;
   }
   for (let i = 2; i < process.argv.length; i++) {
@@ -2595,12 +2595,6 @@ async function main(): Promise<void> {
   if (process.argv.includes('--reset-passkeys')) {
     const removed = store.clearWebAuthnCredentials();
     console.error(`[personal-finance] Cleared ${removed} registered passkey(s) and revoked all MCP keys. First-time setup is now re-enabled.`);
-    return;
-  }
-  if (process.argv.includes('--disable-user-verification')) {
-    store.setSetting('require_user_verification', 'false');
-    store.setSetting('idle_lock_minutes', '0');
-    console.error('[personal-finance] Passkey verification is no longer required to sign in, and the idle lock is off.');
     return;
   }
   if (process.argv.includes('--backfill')) {

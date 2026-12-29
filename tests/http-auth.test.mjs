@@ -647,43 +647,22 @@ test('/mcp refuses short tokens, answers bad tokens before revealing mode, and t
   assert.equal((await rpc(good.base, token)).status, 200, 'the real token keeps working while guesses are throttled');
 });
 
-test('requiring fingerprint, face or PIN is off by default and only turns on after a passing check', async (t) => {
+test('sign-in never demands verification, even with the setting an older version saved', async (t) => {
   const { store, started, base, origin } = await startAuthServer(t);
   const auth = started.webAuth;
-  assert.equal(auth.getRequireUserVerification(), false);
-  const reg0 = await auth.beginRegistration({});
-  assert.equal(reg0.options.authenticatorSelection.userVerification, 'preferred');
+  store.setSetting('require_user_verification', 'true');
+  assert.equal((await auth.beginRegistration({})).options.authenticatorSelection.userVerification, 'preferred');
   assert.equal((await auth.beginAuthentication()).options.userVerification, 'preferred');
 
   const cookie = `pf_session=${auth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' })}`;
-  const call = (path, body, extra = {}) =>
-    fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie, ...extra }, body: JSON.stringify(body ?? {}) });
-
-  // Not signed in, or read-only: refused.
-  assert.equal((await call('/auth/uv/options', {}, { Cookie: '' })).status, 401);
+  const call = (path, extra = {}) =>
+    fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie, ...extra }, body: '{}' });
+  // The idle lock's switch stays owner-only.
+  assert.equal((await call('/auth/uv/options', { Cookie: '' })).status, 401);
   store.saveWebAuthnCredential({ credentialId: 'viewer', label: 'Viewer', counter: 0, publicKey: 'test', transports: [], role: 'readonly' });
   const viewer = `pf_session=${auth.signSessionCookie(Date.now(), { credentialId: 'viewer', role: 'readonly' })}`;
-  assert.equal((await call('/auth/uv/options', {}, { Cookie: viewer })).status, 403);
-  assert.equal((await call('/auth/uv/disable', {}, { Cookie: viewer })).status, 403);
-
-  // A response that does not prove the check leaves the setting off.
-  const opts = await (await call('/auth/uv/options')).json();
-  assert.equal(opts.options.userVerification, 'required');
-  assert.deepEqual(opts.options.allowCredentials.map((c) => c.id), ['owner']);
-  const failed = await call('/auth/uv/verify', { challengeId: opts.challengeId, response: { id: 'owner', rawId: 'owner', type: 'public-key', response: {}, clientExtensionResults: {} } });
-  assert.equal(failed.status, 400);
-  assert.equal(auth.getRequireUserVerification(), false);
-  // The test challenge can never be replayed as a normal sign-in.
-  assert.equal((await auth.finishAuthentication(opts.challengeId, { id: 'owner' })).ok, false);
-
-  // Once on, sign-in and registration both ask for it, and an owner can always turn it off.
-  store.setSetting('require_user_verification', 'true');
-  assert.equal((await auth.beginAuthentication()).options.userVerification, 'required');
-  assert.equal((await auth.beginRegistration({})).options.authenticatorSelection.userVerification, 'required');
-  const status = await (await fetch(`${base}/auth/status`, { headers: { Cookie: cookie } })).json();
-  assert.equal(status.requireUserVerification, true);
-  assert.equal((await call('/auth/uv/disable')).status, 200);
-  assert.equal(auth.getRequireUserVerification(), false);
+  assert.equal((await call('/auth/uv/options', { Cookie: viewer })).status, 403);
+  assert.equal((await call('/auth/uv/disable', { Cookie: viewer })).status, 403);
 });
 
 test('the idle lock is off by default and the server enforces it once on', async (t) => {
@@ -744,7 +723,7 @@ test('the idle lock is off by default and the server enforces it once on', async
   const lockedStatus = await (await fetch(`${base}/auth/status`, { headers: { Cookie: owner.cookie } })).json();
   assert.equal(lockedStatus.locked, true);
   assert.equal(lockedStatus.authenticated, true);
-  for (const key of ['passkeys', 'invites', 'mcpMode', 'mcpConfigured', 'requireUserVerification']) {
+  for (const key of ['passkeys', 'invites', 'mcpMode', 'mcpConfigured']) {
     assert.equal(key in lockedStatus, false, `${key} must stay hidden while locked`);
   }
   assert.equal((await fetch(`${base}/app`, { headers: { Cookie: owner.cookie } })).status, 200);
@@ -890,7 +869,7 @@ test('MCP keys work alongside PF_MCP_TOKEN, each with its own access', async (t)
   assert.equal((await status()).mcpTokenLastUsedAt, null);
   assert.equal((await rpc(rw.key)).status, 200);
   assert.equal((await rpc(ro.key)).status, 200);
-  // The switch in Access governs only the container token.
+  // The switch in Manage Access governs only the container token.
   assert.equal((await rpc(token)).status, 503);
   store.setMcpHttpMode('readonly');
   assert.equal((await rpc(token)).status, 200);

@@ -20,7 +20,7 @@
  * - POST /auth/login/options       Begin passkey sign-in
  * - POST /auth/login/verify        Finish passkey sign-in and set session cookie
  * - POST /auth/logout              Sign out and revoke this session (`all: true` owner only)
- * - POST /auth/uv/options|verify|disable  Owner-only settings: require passkey verification at sign-in, lock when idle
+ * - POST /auth/uv/options|verify|disable  Owner-only settings: lock when idle
  * - POST /auth/activity            Heartbeat for real use (taps, keys), which postpones the idle lock
  * - POST /auth/unlock/options|verify  Unlock an idle-locked session with its verified passkey
  * - DELETE /auth/passkeys/:id      Remove a passkey (owner only; refuses removing last owner)
@@ -557,7 +557,6 @@ function buildPwaHostHtml(): string {
       }
       @media (max-width: 759px) {
         .list-row { padding: 11px 0; }
-        .mcp-box .two-up { row-gap: 8px; }
         .mini-btn { min-height: 36px; padding: 4px 12px; }
         .close-btn { min-height: 38px; padding: 0 14px; }
         .section-sep { margin-top: 24px; }
@@ -574,6 +573,7 @@ function buildPwaHostHtml(): string {
         padding: 0 10px;
         cursor: pointer;
       }
+      .group-title { margin: 22px 0 6px; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
       .section-sep {
         margin: 18px 0 6px;
         font-size: 11px;
@@ -666,7 +666,7 @@ function buildPwaHostHtml(): string {
       <section class="card">
         <div class="row-header">
           <div class="title-row">
-            <h1 id="account-title">Access</h1>
+            <h1 id="account-title">Manage Access</h1>
             <button id="close-modal" class="close-btn" type="button">Done</button>
           </div>
           <div id="modal-notice" class="notice" role="status"></div>
@@ -678,11 +678,6 @@ function buildPwaHostHtml(): string {
           <div class="mcp-box">
             <div class="two-up">
             <div>
-            <div id="uv-title" style="font-size:13px;font-weight:500">Require passkey verification to sign in</div>
-            <div id="uv-status-text" class="toggle-sub">Off.</div>
-            <button id="uv-toggle-btn" class="secondary" type="button">Turn on</button>
-            </div>
-            <div>
             <label for="idle-lock-select">Lock when idle</label>
             <select id="idle-lock-select" aria-label="Lock when idle">
               <option value="0">Off</option>
@@ -690,18 +685,20 @@ function buildPwaHostHtml(): string {
               <option value="15">After 15 minutes</option>
               <option value="30">After 30 minutes</option>
             </select>
+            </div>
+            <div>
             <div id="idle-status-text" class="toggle-sub">Off.</div>
-            </div>
-            </div>
             <details>
               <summary>About passkey prompts</summary>
-              <p>Whether you see a fingerprint, face or PIN prompt depends on where the passkey is saved. Turning either setting on asks you to confirm once, to prove this passkey can do it. You can always turn them off here.</p>
+              <p>Whether you see a fingerprint, face or PIN prompt depends on where the passkey is saved. Turning the lock on asks you to confirm once, to prove this passkey can unlock it. You can always turn it off here.</p>
             </details>
+            </div>
+            </div>
           </div>
 
           <div class="two-up">
           <div>
-          <div class="section-sep">People: passkeys</div>
+          <h2 class="group-title">People Access</h2>
           <div id="passkey-list"></div>
 
           <div class="section-sep">Share one-time enrollment link</div>
@@ -741,7 +738,7 @@ function buildPwaHostHtml(): string {
           </div>
 
           <div>
-          <div class="section-sep">AI tools: MCP keys</div>
+          <h2 class="group-title">Tool Access</h2>
           <div id="mcp-env-box" class="env-key" style="display:none">
             <div class="item-title"><span>Container token (PF_MCP_TOKEN)</span><span id="mcp-env-badge" class="role-badge"></span></div>
             <div id="mcp-env-meta" class="item-meta"></div>
@@ -839,8 +836,6 @@ function buildPwaHostHtml(): string {
         const mcpKeyConfig = document.getElementById('mcp-key-config');
         const copyMcpKeyBtn = document.getElementById('copy-mcp-key-btn');
         const copyMcpConfigBtn = document.getElementById('copy-mcp-config-btn');
-        const uvStatusText = document.getElementById('uv-status-text');
-        const uvToggleBtn = document.getElementById('uv-toggle-btn');
         const idleLockSelect = document.getElementById('idle-lock-select');
         const idleStatusText = document.getElementById('idle-status-text');
         const lockView = document.getElementById('lock-view');
@@ -1422,12 +1417,7 @@ function buildPwaHostHtml(): string {
           }
         }
 
-        function renderUvState() {
-          const on = Boolean(currentStatus && currentStatus.requireUserVerification);
-          uvStatusText.textContent = on
-            ? 'On: a sign-in is accepted only if the passkey reports that it verified you. A passkey that cannot will not sign in, so remove it and add one that can.'
-            : 'Off: passkeys sign in with whatever they normally ask for. Turn on to require that the passkey reports it verified you.';
-          uvToggleBtn.textContent = on ? 'Turn off' : 'Turn on';
+        function renderIdleState() {
           const minutes = Number((currentStatus && currentStatus.idleLockMinutes) || 0);
           idleLockSelect.value = String(minutes);
           idleStatusText.textContent = minutes
@@ -1435,20 +1425,17 @@ function buildPwaHostHtml(): string {
             : 'Off. Choose a time to ask for your passkey again after the app has been idle.';
         }
 
-        /** Runs the passkey verification for a setting and reports what happened. */
-        async function changeSignInSecurity(target, turningOn, minutes, doneMessage) {
+        /** Turns the idle lock on (after the passkey proves it can unlock) or off, and reports what happened. */
+        async function changeIdleLock(minutes, doneMessage) {
           setMsg(modalError, '');
           setMsg(modalNotice, '');
-          if (target === 'signin') busy(uvToggleBtn, 'Checking…');
-          else uvToggleBtn.disabled = true;
           idleLockSelect.disabled = true;
-          let result = '';
           try {
-            if (turningOn) {
+            if (minutes > 0) {
               // The server only switches this on after this passkey reports that it verified the user.
               const { challengeId, options } = await apiJson('/auth/uv/options', {
                 method: 'POST',
-                body: JSON.stringify({ target, minutes }),
+                body: JSON.stringify({ minutes }),
               });
               let cred;
               try {
@@ -1461,35 +1448,31 @@ function buildPwaHostHtml(): string {
                 method: 'POST',
                 body: JSON.stringify({ challengeId, response: serializeCredential(cred) }),
               });
-              currentStatus = { ...currentStatus, requireUserVerification: res.requireUserVerification, idleLockMinutes: res.idleLockMinutes };
+              currentStatus = { ...currentStatus, idleLockMinutes: res.idleLockMinutes };
             } else {
-              const res = await apiJson('/auth/uv/disable', { method: 'POST', body: JSON.stringify({ target }) });
-              currentStatus = { ...currentStatus, requireUserVerification: res.requireUserVerification, idleLockMinutes: res.idleLockMinutes };
+              const res = await apiJson('/auth/uv/disable', { method: 'POST', body: '{}' });
+              currentStatus = { ...currentStatus, idleLockMinutes: res.idleLockMinutes };
             }
             await refresh();
             renderAccountModal();
             setMsg(modalNotice, doneMessage);
-            if (target === 'signin') result = 'Saved ✓';
           } catch (err) {
             setMsg(modalError, err.message || 'Could not change this setting.');
-            renderUvState();
+            renderIdleState();
           } finally {
-            // The label follows the setting, so restore from the current state, not the old label.
-            uvToggleBtn.label = currentStatus.requireUserVerification ? 'Turn off' : 'Turn on';
-            settle(uvToggleBtn, result);
             idleLockSelect.disabled = false;
           }
         }
 
         function renderAccountModal() {
           const isOwner = currentStatus && currentStatus.role === 'owner';
-          accountTitle.textContent = isOwner ? 'Access' : 'Account';
+          accountTitle.textContent = isOwner ? 'Manage Access' : 'Account';
           accountModal.firstElementChild.classList.toggle('narrow', !isOwner);
           ownerPanel.style.display = isOwner ? '' : 'none';
           readonlyPanel.style.display = isOwner ? 'none' : '';
           if (isOwner) {
             renderMcpState();
-            renderUvState();
+            renderIdleState();
             renderPasskeyList(currentStatus.passkeys);
             renderInviteList(currentStatus.invites);
             renderMcpKeyList(currentStatus.mcpKeys);
@@ -1830,21 +1813,9 @@ function buildPwaHostHtml(): string {
         new MutationObserver(() => { if (!accountModal.classList.contains('visible')) clearMcpKeyResult(); })
           .observe(accountModal, { attributes: true, attributeFilter: ['class'] });
 
-        uvToggleBtn.addEventListener('click', () => {
-          const turningOn = !(currentStatus && currentStatus.requireUserVerification);
-          changeSignInSecurity(
-            'signin',
-            turningOn,
-            undefined,
-            turningOn ? 'Passkey verification is now required to sign in.' : 'Passkey verification is no longer required to sign in.',
-          );
-        });
-
         idleLockSelect.addEventListener('change', () => {
           const minutes = Number(idleLockSelect.value);
-          changeSignInSecurity(
-            'idle',
-            minutes > 0,
+          changeIdleLock(
             minutes,
             minutes > 0 ? 'The app will lock after ' + minutes + ' minutes without use.' : 'The idle lock is off.',
           );
@@ -2176,8 +2147,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         return;
       }
 
-      // Optional sign-in security settings (owner only, off by default): require passkey verification
-      // at sign-in, and lock the session after it has been idle.
+      // Optional idle lock (owner only, off by default): lock the session after it has been idle.
       if (method === 'POST' && pathname.startsWith('/auth/uv/')) {
         const session = webAuth.getSessionInfo(req, res);
         if (!session.authenticated) {
@@ -2193,14 +2163,12 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           return;
         }
         const body = await readJsonBody<{
-          target?: string;
           minutes?: unknown;
           challengeId?: string;
           response?: AuthenticationResponseJSON;
         }>(req, MAX_AUTH_BODY_BYTES);
-        const target = body.target === 'idle' ? 'idle' : 'signin';
         if (pathname === '/auth/uv/options') {
-          const started = await webAuth.beginStepUp({ credentialId: session.credentialId, sid: session.sid }, target, body.minutes);
+          const started = await webAuth.beginStepUp({ credentialId: session.credentialId, sid: session.sid }, 'idle', body.minutes);
           if (!started) {
             sendJson(res, 404, { error: 'Passkey not found.' });
             return;
@@ -2228,17 +2196,14 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           }
           sendJson(res, 200, {
             ok: true,
-            requireUserVerification: webAuth.getRequireUserVerification(),
             idleLockMinutes: webAuth.getIdleLockMinutes(),
           });
           return;
         }
         if (pathname === '/auth/uv/disable') {
-          if (target === 'idle') webAuth.disableIdleLock();
-          else webAuth.disableUserVerification();
+          webAuth.disableIdleLock();
           sendJson(res, 200, {
             ok: true,
-            requireUserVerification: webAuth.getRequireUserVerification(),
             idleLockMinutes: webAuth.getIdleLockMinutes(),
           });
           return;
@@ -2439,8 +2404,8 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         if (!mcpUsable && options.store.listMcpKeys().length === 0) {
           sendJson(res, 503, {
             error: mcpToken
-              ? `MCP HTTP endpoint disabled: PF_MCP_TOKEN must be at least ${MIN_MCP_TOKEN_CHARS} characters. Create a key in the app under Access instead, or set a longer token.`
-              : 'MCP HTTP endpoint disabled: create a key in the app under Access.',
+              ? `MCP HTTP endpoint disabled: PF_MCP_TOKEN must be at least ${MIN_MCP_TOKEN_CHARS} characters. Create a key in the app under Manage Access instead, or set a longer token.`
+              : 'MCP HTTP endpoint disabled: create a key in the app under Manage Access.',
           });
           return;
         }
@@ -2461,10 +2426,10 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         // Only a caller holding the token learns whether MCP access is switched on.
         const mcpMode = keyMode ?? options.store.getMcpHttpMode();
         if (mcpMode === 'disabled') {
-          sendJson(res, 503, { error: 'MCP HTTP endpoint is disabled in Access settings.' });
+          sendJson(res, 503, { error: 'MCP HTTP endpoint is disabled in Manage Access settings.' });
           return;
         }
-        // Shown in Access, so an owner can tell whether anything still uses the container token.
+        // Shown in Manage Access, so an owner can tell whether anything still uses the container token.
         if (isEnvToken && now - Date.parse(options.store.getSetting(ENV_TOKEN_USED_SETTING) || '1970-01-01') >= 60_000) {
           options.store.setSetting(ENV_TOKEN_USED_SETTING, new Date(now).toISOString());
         }

@@ -56,7 +56,7 @@ function loadConfig(cliUrl) {
   }
   if (!token) {
     throw new Error(
-      'Remote MCP bearer token is required. Create a key in the app under Access, then set PF_MCP_TOKEN or add "token" to ~/.config/personal-finance/remote.json.',
+      'Remote MCP bearer token is required. Create a key in the app under Manage Access, then set PF_MCP_TOKEN or add "token" to ~/.config/personal-finance/remote.json.',
     );
   }
 

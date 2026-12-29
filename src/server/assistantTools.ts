@@ -226,7 +226,7 @@ export function registerAssistantTools(
     if (!args.confirm) return run(args);
     if (deps.previewOnly) {
       return textResult(
-        'Remote MCP is in read-only mode (previews only). Switch to Read / Write in Access settings or make changes in the web app.',
+        'Remote MCP is in read-only mode (previews only). Switch to Read / Write in Manage Access settings or make changes in the web app.',
         { ok: false, applied: false },
       );
     }

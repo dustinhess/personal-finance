@@ -2229,7 +2229,7 @@ export const AppView: React.FC = () => {
               onClick={() => window.parent.postMessage({ type: 'pf:open-passkeys' }, '*')}
             >
               <KeyRound size={12} />
-              {isViewOnly ? 'Account' : 'Access'}
+              {isViewOnly ? 'Account' : 'Manage Access'}
             </button>
           )}
         </div>

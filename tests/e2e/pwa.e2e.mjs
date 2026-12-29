@@ -143,7 +143,7 @@ for (const theme of ['light', 'dark']) {
       'https://github.com/dustinhess/personal-finance/releases',
     );
     assert.match((await versionLink.textContent()) ?? '', /^v\d{4}\.\d{2}\.\d{2}\.\d+$/);
-    const accessBtn = frame.getByRole('button', { name: 'Access' });
+    const accessBtn = frame.getByRole('button', { name: 'Manage Access' });
     await accessBtn.waitFor();
 
     const overflow = await frame.locator('body').evaluate((el) => el.scrollWidth - el.clientWidth);
@@ -163,7 +163,7 @@ for (const theme of ['light', 'dark']) {
     assert.equal(disabledMcp.status, 503);
 
     await accessBtn.click();
-    await page.getByRole('heading', { name: 'Access' }).waitFor();
+    await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
     const mcpSelect = page.getByLabel('Remote MCP access');
     await mcpSelect.waitFor();
     assert.equal(await mcpSelect.inputValue(), 'disabled');
@@ -255,7 +255,7 @@ for (const theme of ['light', 'dark']) {
 
     // Switching to Read / Write allows confirmed assistant edits while app_* stays blocked.
     await accessBtn.click();
-    await page.getByRole('heading', { name: 'Access' }).waitFor();
+    await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
     await mcpSelect.selectOption('readwrite');
     await page.getByText('Remote MCP access set to Read / Write.').waitFor();
     await page.getByRole('button', { name: 'Done' }).click();
@@ -265,31 +265,9 @@ for (const theme of ['light', 'dark']) {
     const appliedRw = await rpc('tools/call', { name: 'set_budget', arguments: { ...budget, previewId, confirm: true } });
     assert.equal(appliedRw.result.structuredContent.applied, true);
 
-    // Optional "require fingerprint, face or PIN": off by default, on only after this passkey proves it can.
-    await accessBtn.click();
-    await page.getByRole('heading', { name: 'Access' }).waitFor();
-    await page.getByText('Require passkey verification').waitFor();
-    await page.getByText(/^Off: passkeys sign in with whatever/).waitFor();
-    await page.getByRole('button', { name: 'Turn on' }).click();
-    await page.getByText('Passkey verification is now required to sign in.').waitFor();
-    await page.getByText(/^On: a sign-in is accepted only if the passkey reports/).waitFor();
-    const modalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    assert.ok(modalOverflow <= 2, `Expected no horizontal overflow in the Access screen, got ${modalOverflow}px`);
-    await page.screenshot({ path: join(SHOTS, `pwa-uv-on-${theme}.png`) });
-    await page.getByRole('button', { name: 'Done' }).click();
-    // Signing in again still works because this device confirms the check.
-    await frame.getByRole('button', { name: 'Access' }).click();
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-    await page.getByRole('button', { name: 'Sign in with passkey' }).click();
-    await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
-    await accessBtn.click();
-    await page.getByRole('button', { name: 'Turn off' }).click();
-    await page.getByText('Passkey verification is no longer required to sign in.').waitFor();
-    await page.getByRole('button', { name: 'Done' }).click();
-
     // Switching back to Disabled turns /mcp off again.
     await accessBtn.click();
-    await page.getByRole('heading', { name: 'Access' }).waitFor();
+    await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
     await mcpSelect.selectOption('disabled');
     await page.getByText('Remote MCP access disabled.').waitFor();
     await page.getByRole('button', { name: 'Done' }).click();
@@ -309,25 +287,20 @@ for (const theme of ['light', 'dark']) {
 }
 
 for (const theme of ['light', 'dark']) {
-  test(`a passkey that cannot confirm fingerprint, face or PIN cannot switch the requirement on (${theme})`, async (t) => {
-    const { origin } = await startServer(t);
+  test(`a passkey that cannot verify signs in despite a setting saved by an older version (${theme})`, async (t) => {
+    const { origin, dataDir } = await startServer(t);
     const browser = await chromium.launch({ channel: 'chrome', headless: true });
     t.after(() => browser.close());
-    const context = await browser.newContext({ colorScheme: theme, viewport: { width: 1280, height: 900 } });
-    const page = await context.newPage();
+    const page = await (await browser.newContext({ colorScheme: theme, viewport: { width: 1280, height: 900 } })).newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(origin);
+    const db = new DatabaseSync(join(dataDir, 'finance.db'));
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('require_user_verification', 'true', '2026-01-01')").run();
+    db.close();
     await addAuthenticator(page, { canVerifyUser: false });
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
     const frame = page.frameLocator('#app-frame');
-    await frame.getByRole('button', { name: 'Access' }).click();
-    await page.getByRole('button', { name: 'Turn on' }).click();
-    await page.getByText(/did not (report verifying|verify) you.*so the setting was left off/).waitFor();
-    await page.getByText(/^Off: passkeys sign in with whatever/).waitFor();
-    await page.screenshot({ path: join(SHOTS, `pwa-uv-refused-${theme}.png`) });
-    // Still signed in and still able to sign in again: nothing was locked.
-    await page.getByRole('button', { name: 'Done' }).click();
-    await frame.getByRole('button', { name: 'Access' }).click();
+    await frame.getByRole('button', { name: 'Manage Access' }).click();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await page.getByRole('button', { name: 'Sign in with passkey' }).click();
     await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
@@ -350,8 +323,8 @@ for (const theme of ['light', 'dark']) {
     await page.goto(origin);
     await addAuthenticator(page);
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
-    await page.frameLocator('#app-frame').getByRole('button', { name: 'Access' }).click();
-    await page.getByRole('heading', { name: 'Access' }).waitFor();
+    await page.frameLocator('#app-frame').getByRole('button', { name: 'Manage Access' }).click();
+    await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
     const columnTops = () => page.locator('#owner-panel > .two-up > div').evaluateAll(
       (cols) => cols.map((c) => Math.round(c.getBoundingClientRect().top)));
     for (const [width, sideBySide] of [[1280, true], [768, true], [700, false], [393, false]]) {
@@ -439,7 +412,7 @@ for (const theme of ['light', 'dark']) {
       assert.equal((await page.evaluate(() => fetch('/api/tool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'get_accounts_overview' }) }).then((r) => r.status))), 200);
 
       // Turn it on (the passkey proves it can confirm fingerprint, face or PIN), then pick a place in the dashboard.
-      await frame.getByRole('button', { name: 'Access' }).click();
+      await frame.getByRole('button', { name: 'Manage Access' }).click();
       await page.getByLabel('Lock when idle').selectOption('5');
       await page.getByText('The app will lock after 5 minutes without use.').waitFor();
       await page.getByRole('button', { name: 'Done' }).click();
@@ -476,7 +449,7 @@ for (const theme of ['light', 'dark']) {
       assert.equal((await page.evaluate(() => fetch('/api/tool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'get_accounts_overview' }) }).then((r) => r.status))), 200);
 
       // A device that cannot confirm the check is refused, with a clear reason.
-      await frame.getByRole('button', { name: 'Access' }).click();
+      await frame.getByRole('button', { name: 'Manage Access' }).click();
       await page.getByText(/passkey reported it verified you/).waitFor();
       await page.screenshot({ path: join(SHOTS, `pwa-passkey-history-${device.name}-${theme}.png`) });
       await page.getByLabel('Lock when idle').selectOption('0');
@@ -494,7 +467,7 @@ for (const theme of ['light', 'dark']) {
     await page.goto(origin);
     await addAuthenticator(page, { canVerifyUser: false });
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
-    await page.frameLocator('#app-frame').getByRole('button', { name: 'Access' }).click();
+    await page.frameLocator('#app-frame').getByRole('button', { name: 'Manage Access' }).click();
     await page.getByLabel('Lock when idle').selectOption('5');
     await page.getByText(/did not (report verifying|verify) you.*so the setting was left off/).waitFor();
     assert.equal(await page.getByLabel('Lock when idle').inputValue(), '0');
