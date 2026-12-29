@@ -1277,7 +1277,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
               <h3 className="pf-card-title">
                 <button
                   type="button"
-                  className="pf-card-title"
+                  className="pf-card-title pf-card-toggle"
                   style={{
                     background: 'none',
                     border: 'none',
@@ -1372,15 +1372,6 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                   }
                 >
                   <Plus size={12} /> Add Manual Bill
-                </button>
-                <button
-                  type="button"
-                  className="pf-btn pf-btn-sm"
-                  aria-expanded={!upcomingCollapsed}
-                  aria-controls="pf-upcoming-bills-body"
-                  onClick={() => setUpcomingCollapsed((v) => !v)}
-                >
-                  {upcomingCollapsed ? 'Expand' : 'Collapse'}
                 </button>
               </div>
             </div>
@@ -1829,7 +1820,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -1888,15 +1879,6 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
               {isFiltered ? `${visibleActive.length} shown · ` : ''}~{fmtMoney(visibleMonthly)}/mo · ~
               {fmtMoney(visibleMonthly * 12)}/yr
             </span>
-            <button
-              type="button"
-              className="pf-btn pf-btn-sm"
-              aria-expanded={!recurringCollapsed}
-              aria-controls="pf-recurring-bills-body"
-              onClick={() => setRecurringCollapsed((v) => !v)}
-            >
-              {recurringCollapsed ? 'Expand' : 'Collapse'}
-            </button>
           </div>
         </div>
 
@@ -1930,7 +1912,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
             <h3 className="pf-card-title">
               <button
                 type="button"
-                className="pf-card-title"
+                className="pf-card-title pf-card-toggle"
                 style={{
                   background: 'none',
                   border: 'none',
@@ -1951,15 +1933,6 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
               <span className="pf-badge pf-badge-neutral">
                 {(data.suggestedBills ?? []).length} to review
               </span>
-              <button
-                type="button"
-                className="pf-btn pf-btn-sm"
-                aria-expanded={!suggestedCollapsed}
-                aria-controls="pf-suggested-bills-body"
-                onClick={() => setSuggestedCollapsed((v) => !v)}
-              >
-                {suggestedCollapsed ? 'Expand' : 'Collapse'}
-              </button>
             </div>
           </div>
           {!suggestedCollapsed && (
@@ -2048,7 +2021,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -2072,15 +2045,6 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                 : inactiveBills.length}{' '}
               inactive · No recent charge
             </span>
-            <button
-              type="button"
-              className="pf-btn pf-btn-sm"
-              aria-expanded={!inactiveCollapsed}
-              aria-controls="pf-inactive-bills-body"
-              onClick={() => setInactiveCollapsed((v) => !v)}
-            >
-              {inactiveCollapsed ? 'Expand' : 'Collapse'}
-            </button>
           </div>
         </div>
 
@@ -2113,7 +2077,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -2149,15 +2113,6 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              className="pf-btn pf-btn-sm"
-              aria-expanded={!subChangesCollapsed}
-              aria-controls="pf-sub-changes-body"
-              onClick={() => setSubChangesCollapsed((v) => !v)}
-            >
-              {subChangesCollapsed ? 'Expand' : 'Collapse'}
-            </button>
           </div>
         </div>
 
@@ -2219,7 +2174,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -2269,15 +2224,6 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                 </button>
               </>
             )}
-            <button
-              type="button"
-              className="pf-btn pf-btn-sm"
-              aria-expanded={!decisionHistoryCollapsed}
-              aria-controls="pf-decision-history-body"
-              onClick={() => setDecisionHistoryCollapsed((v) => !v)}
-            >
-              {decisionHistoryCollapsed ? 'Expand' : 'Collapse'}
-            </button>
           </div>
         </div>
 

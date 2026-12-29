@@ -74,7 +74,7 @@ for (const theme of ['light', 'dark']) {
     await t.test('adding a manual account switches to live data', async () => {
       await app.getByRole('button', { name: 'Connect SimpleFIN', exact: true }).first().click();
       const form = ui.card('Optional Fallback');
-      await form.getByRole('button', { name: 'Show', exact: true }).click();
+      await form.locator('.pf-card-toggle').click();
       await form.getByPlaceholder('e.g., Bank of America', { exact: true }).fill('Scratch Bank');
       await form.getByPlaceholder('e.g., Primary Checking').fill('E2E Checking');
       await form.getByPlaceholder('2500.00').fill('1234.56');
@@ -94,7 +94,7 @@ for (const theme of ['light', 'dark']) {
       await ui.tab('Accounts & Balances');
       await app.getByRole('button', { name: 'Connect SimpleFIN', exact: true }).first().click();
       const form = ui.card('Optional Fallback');
-      await form.getByRole('button', { name: 'Show', exact: true }).click();
+      await form.locator('.pf-card-toggle').click();
       assert.equal(await form.getByLabel('Manual account credit limit').count(), 0);
       await form.getByPlaceholder('e.g., Bank of America', { exact: true }).fill('Scratch Bank');
       await form.getByPlaceholder('e.g., Primary Checking').fill('E2E Card');

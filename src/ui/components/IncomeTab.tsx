@@ -344,7 +344,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -370,15 +370,6 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                   : ''}
               </span>
             )}
-            <button
-              type="button"
-              className="pf-btn pf-btn-sm"
-              aria-expanded={!payPeriodCollapsed}
-              aria-controls="pf-income-pay-period-body"
-              onClick={() => setPayPeriodCollapsed((v) => !v)}
-            >
-              {payPeriodCollapsed ? 'Expand' : 'Collapse'}
-            </button>
           </div>
         </div>
         {!payPeriodCollapsed && (
@@ -504,7 +495,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -525,15 +516,6 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
             <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
               Click any value to view matching transactions
             </span>
-            <button
-              type="button"
-              className="pf-btn pf-btn-sm"
-              aria-expanded={!monthlyBreakdownCollapsed}
-              aria-controls="pf-income-monthly-body"
-              onClick={() => setMonthlyBreakdownCollapsed((v) => !v)}
-            >
-              {monthlyBreakdownCollapsed ? 'Expand' : 'Collapse'}
-            </button>
           </div>
         </div>
 
@@ -630,7 +612,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
             <h3 className="pf-card-title">
               <button
                 type="button"
-                className="pf-card-title"
+                className="pf-card-title pf-card-toggle"
                 style={{
                   background: 'none',
                   border: 'none',
@@ -651,15 +633,6 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
               <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
                 Excl. paystubs &amp; internal transfers
               </span>
-              <button
-                type="button"
-                className="pf-btn pf-btn-sm"
-                aria-expanded={!sourcesCollapsed}
-                aria-controls="pf-income-sources-body"
-                onClick={() => setSourcesCollapsed((v) => !v)}
-              >
-                {sourcesCollapsed ? 'Expand' : 'Collapse'}
-              </button>
             </div>
           </div>
           {!sourcesCollapsed && (
@@ -723,7 +696,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
             <h3 className="pf-card-title">
               <button
                 type="button"
-                className="pf-card-title"
+                className="pf-card-title pf-card-toggle"
                 style={{
                   background: 'none',
                   border: 'none',
@@ -744,15 +717,6 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
               <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
                 {summary.excludedPaystubCount} deposit{summary.excludedPaystubCount === 1 ? '' : 's'}
               </span>
-              <button
-                type="button"
-                className="pf-btn pf-btn-sm"
-                aria-expanded={!paystubsCollapsed}
-                aria-controls="pf-income-paystubs-body"
-                onClick={() => setPaystubsCollapsed((v) => !v)}
-              >
-                {paystubsCollapsed ? 'Expand' : 'Collapse'}
-              </button>
             </div>
           </div>
           {!paystubsCollapsed && (
@@ -798,7 +762,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -819,15 +783,6 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
             <span style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
               Showing {summary.recentInflows.length} of {summary.transactionCount}
             </span>
-            <button
-              type="button"
-              className="pf-btn pf-btn-sm"
-              aria-expanded={!recentInflowsCollapsed}
-              aria-controls="pf-income-recent-body"
-              onClick={() => setRecentInflowsCollapsed((v) => !v)}
-            >
-              {recentInflowsCollapsed ? 'Expand' : 'Collapse'}
-            </button>
           </div>
         </div>
         {!recentInflowsCollapsed && (

@@ -186,10 +186,10 @@ for (const theme of ['light', 'dark']) {
       const headingBtn = card.getByRole('heading', { name: heading }).getByRole('button');
       assert.equal(await headingBtn.getAttribute('aria-expanded'), 'true');
       await card.locator(body).waitFor({ state: 'visible' });
-      await card.getByRole('button', { name: 'Collapse', exact: true }).click();
+      await headingBtn.click();
       await card.locator(body).waitFor({ state: 'hidden' });
       assert.equal(await headingBtn.getAttribute('aria-expanded'), 'false');
-      await card.getByRole('button', { name: 'Expand', exact: true }).click();
+      await headingBtn.click();
       await card.locator(body).waitFor({ state: 'visible' });
       assert.equal(await headingBtn.getAttribute('aria-expanded'), 'true');
     }

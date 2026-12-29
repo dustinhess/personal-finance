@@ -99,12 +99,12 @@ test('Income tab in the bundled dashboard', async t => {
     ]) {
       const card = f.locator('.pf-card').filter({ has: f.locator('h3').filter({ hasText: heading }) }).first();
       const body = card.locator(bodyId);
-      const collapseBtn = card.getByRole('button', { name: 'Collapse', exact: true });
+      const collapseBtn = card.locator('.pf-card-toggle');
       assert.ok(await body.isVisible());
       assert.equal(await collapseBtn.getAttribute('aria-expanded'), 'true');
       await collapseBtn.click();
       assert.equal(await body.count(), 0);
-      const expandBtn = card.getByRole('button', { name: 'Expand', exact: true });
+      const expandBtn = card.locator('.pf-card-toggle');
       assert.equal(await expandBtn.getAttribute('aria-expanded'), 'false');
       await expandBtn.click();
       assert.ok(await body.isVisible());

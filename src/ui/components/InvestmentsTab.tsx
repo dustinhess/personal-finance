@@ -638,7 +638,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
             <h3 className="pf-card-title">
               <button
                 type="button"
-                className="pf-card-title"
+                className="pf-card-title pf-card-toggle"
                 style={{
                   background: 'none',
                   border: 'none',
@@ -703,15 +703,6 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                   vs. S&amp;P 500 (SPY)
                 </button>
               )}
-              <button
-                type="button"
-                className="pf-btn pf-btn-sm"
-                aria-expanded={!performanceCollapsed}
-                aria-controls="pf-inv-performance-body"
-                onClick={() => setPerformanceCollapsed((v) => !v)}
-              >
-                {performanceCollapsed ? 'Expand' : 'Collapse'}
-              </button>
             </div>
           </div>
 
@@ -1014,7 +1005,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
             <h3 className="pf-card-title">
               <button
                 type="button"
-                className="pf-card-title"
+                className="pf-card-title pf-card-toggle"
                 style={{
                   background: 'none',
                   border: 'none',
@@ -1049,15 +1040,6 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                className="pf-btn pf-btn-sm"
-                aria-expanded={!savingsCollapsed}
-                aria-controls="pf-inv-savings-body"
-                onClick={() => setSavingsCollapsed((v) => !v)}
-              >
-                {savingsCollapsed ? 'Expand' : 'Collapse'}
-              </button>
             </div>
           </div>
 
@@ -1453,7 +1435,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                   <h3 className="pf-card-title">
                     <button
                       type="button"
-                      className="pf-card-title"
+                      className="pf-card-title pf-card-toggle"
                       style={{
                         background: 'none',
                         border: 'none',
@@ -1487,15 +1469,6 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                         By Account Type
                       </button>
                     </div>
-                    <button
-                      type="button"
-                      className="pf-btn pf-btn-sm"
-                      aria-expanded={!allocationCollapsed}
-                      aria-controls="pf-inv-allocation-body"
-                      onClick={() => setAllocationCollapsed((v) => !v)}
-                    >
-                      {allocationCollapsed ? 'Expand' : 'Collapse'}
-                    </button>
                   </div>
                 </div>
                 {!allocationCollapsed && (
@@ -1569,7 +1542,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                 <h3 className="pf-card-title">
                   <button
                     type="button"
-                    className="pf-card-title"
+                    className="pf-card-title pf-card-toggle"
                     style={{
                       background: 'none',
                       border: 'none',
@@ -1586,15 +1559,6 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                     Dividends &amp; Distributions ({performance.periodLabel})
                   </button>
                 </h3>
-                <button
-                  type="button"
-                  className="pf-btn pf-btn-sm"
-                  aria-expanded={!dividendsCollapsed}
-                  aria-controls="pf-inv-dividends-body"
-                  onClick={() => setDividendsCollapsed((v) => !v)}
-                >
-                  {dividendsCollapsed ? 'Expand' : 'Collapse'}
-                </button>
               </div>
               {!dividendsCollapsed && (
                 <div id="pf-inv-dividends-body">
@@ -1644,7 +1608,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -1738,15 +1702,6 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                 <MessageSquare size={12} /> Analyze Allocation
               </button>
             )}
-            <button
-              type="button"
-              className="pf-btn pf-btn-sm"
-              aria-expanded={!positionsCollapsed}
-              aria-controls="pf-inv-positions-body"
-              onClick={() => setPositionsCollapsed((v) => !v)}
-            >
-              {positionsCollapsed ? 'Expand' : 'Collapse'}
-            </button>
           </div>
         </div>
 

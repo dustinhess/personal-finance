@@ -790,7 +790,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -811,15 +811,6 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
             <span className={`pf-badge ${data.mode === 'demo' ? 'pf-badge-demo' : 'pf-badge-live'}`}>
               {data.mode === 'demo' ? 'Demo Mode (Sample Data)' : 'SimpleFIN / Live Accounts'}
             </span>
-            <button
-              type="button"
-              className="pf-btn pf-btn-sm"
-              aria-expanded={!dataSourceCollapsed}
-              aria-controls="pf-data-source-body"
-              onClick={() => setDataSourceCollapsed((v) => !v)}
-            >
-              {dataSourceCollapsed ? 'Expand' : 'Collapse'}
-            </button>
           </div>
         </div>
         {!dataSourceCollapsed && (
@@ -857,7 +848,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -890,15 +881,6 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
             >
               <ExternalLink size={12} /> Open SimpleFIN Bridge
             </a>
-            <button
-              type="button"
-              className="pf-btn pf-btn-sm"
-              aria-expanded={!setupCollapsed}
-              aria-controls="pf-simplefin-setup-body"
-              onClick={() => setSetupCollapsed((v) => !v)}
-            >
-              {setupCollapsed ? 'Expand' : 'Collapse'}
-            </button>
           </div>
         </div>
 
@@ -1013,7 +995,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -1038,15 +1020,6 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                   Last synced {fmtIsoDateTime(data.simplefin.lastSyncedAt)}
                 </span>
               )}
-            <button
-              type="button"
-              className="pf-btn pf-btn-sm"
-              aria-expanded={!connectionsCollapsed}
-              aria-controls="pf-active-connections-body"
-              onClick={() => setConnectionsCollapsed((v) => !v)}
-            >
-              {connectionsCollapsed ? 'Expand' : 'Collapse'}
-            </button>
           </div>
         </div>
 
@@ -1229,7 +1202,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
             <h3 className="pf-card-title">
               <button
                 type="button"
-                className="pf-card-title"
+                className="pf-card-title pf-card-toggle"
                 style={{
                   background: 'none',
                   border: 'none',
@@ -1252,15 +1225,6 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                   ? 'Sync in progress — controls will unlock shortly'
                   : 'Auto-checks for shared/duplicate accounts across logins'}
               </span>
-              <button
-                type="button"
-                className="pf-btn pf-btn-sm"
-                aria-expanded={!accountCategoriesCollapsed}
-                aria-controls="pf-account-categories-body"
-                onClick={() => setAccountCategoriesCollapsed((v) => !v)}
-              >
-                {accountCategoriesCollapsed ? 'Expand' : 'Collapse'}
-              </button>
             </div>
           </div>
 
@@ -1658,7 +1622,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
           <h3 className="pf-card-title">
             <button
               type="button"
-              className="pf-card-title"
+              className="pf-card-title pf-card-toggle"
               style={{
                 background: 'none',
                 border: 'none',
@@ -1675,15 +1639,6 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
               <FileSpreadsheet size={15} /> Optional Fallback: Manual Accounts &amp; CSV / OFX / PDF Import
             </button>
           </h3>
-          <button
-            type="button"
-            className="pf-btn pf-btn-sm"
-            aria-expanded={showManualFallback}
-            aria-controls="pf-manual-fallback-body"
-            onClick={() => setShowManualFallback((v) => !v)}
-          >
-            {showManualFallback ? 'Hide' : 'Show'}
-          </button>
         </div>
 
         {showManualFallback && (

@@ -15,8 +15,7 @@
 import { canDeleteCategory } from '../categories.js';
 import { APP_VERSION } from '../version.js';
 
-const CONTAINER_REGISTRY_URL =
-  'https://github.com/dustinhess/personal-finance/pkgs/container/personal-finance';
+const RELEASE_NOTES_URL = 'https://github.com/dustinhess/personal-finance/releases';
 import { householdRunway, needsDashboardRefresh, netWorthPoints } from './financialViews.js';
 import { csvCell } from '../csv.js';
 import { downloadCsv, localDateStamp, transactionCsv } from './transactionCsv.js';
@@ -825,6 +824,34 @@ export const AppView: React.FC = () => {
       setTabOrder(normalizeTabOrder(data.tabOrder));
     }
   }, [data?.tabOrder]);
+
+  // Browser Back moves between tabs and closes pop-ins. Only the sign-in shell (PWA) does this;
+  // an MCP host's history is not ours to change.
+  const accountsCloseRef = useRef<(() => void) | null>(null);
+  const overlayOpen = accountsOpen || !!detailTarget;
+  const loadedTab = data ? activeTab : null;
+  useEffect(() => {
+    if (!canManagePasskeys || !loadedTab) return;
+    window.parent.postMessage({ type: 'pf:view', tab: loadedTab, overlay: overlayOpen }, '*');
+  }, [canManagePasskeys, loadedTab, overlayOpen]);
+  useEffect(() => {
+    if (!canManagePasskeys) return;
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== window.parent) return;
+      if (e.data?.type === 'pf:show-tab' && DEFAULT_TAB_ORDER.includes(e.data.tab)) {
+        setMainTab(e.data.tab);
+      } else if (e.data?.type === 'pf:close-overlay') {
+        setDetailTarget(null);
+        accountsCloseRef.current?.();
+        // Unsaved input keeps the panel open: report it again so Back still has something to close.
+        setTimeout(() => {
+          if (accountsDirtyRef.current) window.parent.postMessage({ type: 'pf:view', tab: loadedTab, overlay: true }, '*');
+        }, 0);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [canManagePasskeys, loadedTab, setMainTab]);
 
   // Close any open detail modal when switching between Demo and Live partitions.
   useEffect(() => {
@@ -2220,13 +2247,13 @@ export const AppView: React.FC = () => {
                 <h1>Personal Finance</h1>
                 <a
                   className="pf-version-link"
-                  href={CONTAINER_REGISTRY_URL}
+                  href={RELEASE_NOTES_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  title={`Version ${APP_VERSION} — view container registry`}
+                  title={`Version ${APP_VERSION} — see what’s new`}
                   onClick={(e) => {
                     e.preventDefault();
-                    void openExternalLink(CONTAINER_REGISTRY_URL);
+                    void openExternalLink(RELEASE_NOTES_URL);
                   }}
                 >
                   v{APP_VERSION}
@@ -2302,8 +2329,8 @@ export const AppView: React.FC = () => {
             of transactions are shown.
             {!isViewOnly && (
               <>
-                {' '}To connect your own accounts, click <strong>Connect SimpleFIN</strong> below
-                and paste your SimpleFIN Bridge Setup Token.
+                {' '}To use your own accounts, choose <strong>Connect SimpleFIN</strong>. You can
+                connect a bank there or import a statement file.
               </>
             )}
           </div>
@@ -4371,6 +4398,7 @@ export const AppView: React.FC = () => {
           dirtyRef={accountsDirtyRef}
           onClose={() => setAccountsOpen(false)}
           notice={notificationBanner}
+          closeRef={accountsCloseRef}
         >
           <ConnectionsTab
             data={data}

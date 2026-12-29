@@ -140,7 +140,7 @@ for (const theme of ['light', 'dark']) {
     await versionLink.waitFor();
     assert.equal(
       await versionLink.getAttribute('href'),
-      'https://github.com/dustinhess/personal-finance/pkgs/container/personal-finance',
+      'https://github.com/dustinhess/personal-finance/releases',
     );
     assert.match((await versionLink.textContent()) ?? '', /^v\d{4}\.\d{2}\.\d{2}\.\d+$/);
     const accessBtn = frame.getByRole('button', { name: 'Access' });

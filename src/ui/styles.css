@@ -2346,6 +2346,15 @@ body,
   display: none;
 }
 
+/* Collapsible panel titles: a comfortable target for a finger. */
+.pf-card-toggle {
+  min-height: 40px;
+  margin-left: -6px;
+  padding: 0 6px !important;
+  border-radius: var(--pf-radius-sm);
+  text-align: left;
+}
+
 .pf-check-hit {
   display: inline-flex;
   align-items: center;

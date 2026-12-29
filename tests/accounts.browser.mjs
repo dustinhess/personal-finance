@@ -104,13 +104,13 @@ test('accounts and investments in the bundled dashboard', async t => {
       ['Active Connections', '#pf-active-connections-body'],
     ]) {
       const card=section(heading);
-      const toggle=button('Expand',card);
+      const toggle=card.locator('.pf-card-toggle');
       assert.ok(await toggle.isVisible());
       assert.equal(await toggle.getAttribute('aria-expanded'),'false');
       assert.equal(await card.locator(bodyId).count(),0);
       await toggle.click();
       assert.ok(await card.locator(bodyId).isVisible());
-      const collapseBtn=button('Collapse',card);
+      const collapseBtn=card.locator('.pf-card-toggle');
       assert.equal(await collapseBtn.getAttribute('aria-expanded'),'true');
       await collapseBtn.click();
       assert.equal(await card.locator(bodyId).count(),0);
@@ -118,7 +118,7 @@ test('accounts and investments in the bundled dashboard', async t => {
 
     const categoriesCard=section('Account Categories');
     const categoriesBody=categoriesCard.locator('#pf-account-categories-body');
-    const categoriesCollapse=button('Collapse',categoriesCard);
+    const categoriesCollapse=categoriesCard.locator('.pf-card-toggle');
     assert.ok(await categoriesBody.isVisible());
     assert.equal(await categoriesCollapse.getAttribute('aria-expanded'),'true');
     await categoriesCollapse.click();
@@ -134,10 +134,10 @@ test('accounts and investments in the bundled dashboard', async t => {
     await fallbackHeadingBtn.click();
     assert.ok(await fallbackBody.isVisible());
     assert.equal(await fallbackHeadingBtn.getAttribute('aria-expanded'),'true');
-    await button('Hide',fallbackCard).click();
+    await fallbackCard.locator('.pf-card-toggle').click();
     assert.equal(await fallbackBody.count(),0);
   });
-  await button('Show',section('Optional Fallback')).click();
+  await section('Optional Fallback').locator('.pf-card-toggle').click();
   await t.test('failed credit limit changes restore the saved amount',async()=>{
     const limit=f.getByPlaceholder('e.g. 15000');
     await limit.fill('2800');
@@ -293,12 +293,12 @@ test('accounts and investments in the bundled dashboard', async t => {
     ]) {
       const card=section(heading);
       const body=card.locator(bodyId);
-      const collapseBtn=button('Collapse',card);
+      const collapseBtn=card.locator('.pf-card-toggle');
       assert.ok(await body.isVisible());
       assert.equal(await collapseBtn.getAttribute('aria-expanded'),'true');
       await collapseBtn.click();
       assert.equal(await body.count(),0);
-      const expandBtn=button('Expand',card);
+      const expandBtn=card.locator('.pf-card-toggle');
       assert.equal(await expandBtn.getAttribute('aria-expanded'),'false');
       await expandBtn.click();
       assert.ok(await body.isVisible());
@@ -412,13 +412,13 @@ test('SimpleFIN Bridge Setup auto-collapses after connecting', async t => {
     [connectionsCard, '#pf-active-connections-body'],
   ]) {
     assert.ok(await card.locator(bodyId).isVisible());
-    assert.equal(await button('Collapse', card).getAttribute('aria-expanded'), 'true');
+    assert.equal(await card.locator('.pf-card-toggle').getAttribute('aria-expanded'), 'true');
   }
 
   // Manual collapse and re-expand before connecting
-  await button('Collapse', setupCard).click();
+  await setupCard.locator('.pf-card-toggle').click();
   assert.equal(await setupCard.locator('#pf-simplefin-setup-body').count(), 0);
-  await button('Expand', setupCard).click();
+  await setupCard.locator('.pf-card-toggle').click();
   assert.ok(await tokenInput.isVisible());
 
   // Submitting a setup token auto-collapses all three panels
@@ -430,7 +430,7 @@ test('SimpleFIN Bridge Setup auto-collapses after connecting', async t => {
     [setupCard, '#pf-simplefin-setup-body'],
     [connectionsCard, '#pf-active-connections-body'],
   ]) {
-    assert.equal(await button('Expand', card).getAttribute('aria-expanded'), 'false');
+    assert.equal(await card.locator('.pf-card-toggle').getAttribute('aria-expanded'), 'false');
     assert.equal(await card.locator(bodyId).count(), 0);
   }
   assert.deepEqual(errors, []);

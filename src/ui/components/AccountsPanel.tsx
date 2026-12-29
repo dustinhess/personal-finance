@@ -12,14 +12,20 @@ interface AccountsPanelProps {
   onClose: () => void;
   /** Result messages; kept in the pinned header so they show wherever the panel is scrolled. */
   notice?: React.ReactNode;
+  /** Lets the Back button ask to close, with the same discard question as Done. */
+  closeRef?: React.RefObject<(() => void) | null>;
   children: React.ReactNode;
 }
 
-export const AccountsPanel: React.FC<AccountsPanelProps> = ({ title, dirtyRef, onClose, notice, children }) => {
+export const AccountsPanel: React.FC<AccountsPanelProps> = ({ title, dirtyRef, onClose, notice, closeRef, children }) => {
   // Asked inside the panel: sandboxed MCP hosts block window.confirm().
   const [confirming, setConfirming] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const requestClose = () => (dirtyRef.current ? setConfirming(true) : onClose());
+
+  useEffect(() => {
+    if (closeRef) closeRef.current = requestClose;
+  });
 
   // Lock the page behind (keeping its scroll position), move focus in and restore it on close.
   useEffect(() => {

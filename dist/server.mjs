@@ -180368,7 +180368,7 @@ function buildPwaHostHtml() {
           if (!frameLoaded || loadedRole !== status.role) {
             frameLoaded = true;
             loadedRole = status.role || 'owner';
-            appFrame.src = '/app';
+            appFrame.contentWindow.location.replace('/app');
           }
           applyLock(status);
         }
@@ -180797,7 +180797,9 @@ function buildPwaHostHtml() {
               inviteList.replaceChildren();
               frameLoaded = false;
               loadedRole = null;
-              appFrame.src = 'about:blank';
+              appView = { tab: null, overlay: false };
+              historyView = null;
+              appFrame.contentWindow.location.replace('about:blank');
               showAuth(currentStatus);
             }
           } catch (err) {
@@ -180813,12 +180815,66 @@ function buildPwaHostHtml() {
           accountModal.classList.add('visible');
         }
 
+        // ---- Browser Back: one history entry per tab change, and one while a pop-in is open.
+        let appView = { tab: null, overlay: false };
+        let historyView = null;
+        let ignorePop = false;
+
+        function syncHistory() {
+          if (!appView.tab) return;
+          const next = { tab: appView.tab, overlay: appView.overlay || accountModal.classList.contains('visible') };
+          const current = historyView;
+          if (current && current.tab === next.tab && current.overlay === next.overlay) return;
+          historyView = next;
+          if (!current) {
+            history.replaceState(next, '');
+          } else if (next.overlay && !current.overlay) {
+            if (next.tab !== current.tab) history.pushState({ tab: next.tab, overlay: false }, '');
+            history.pushState(next, '');
+          } else if (current.overlay && !next.overlay && next.tab === current.tab) {
+            // Closed by its own button: take its entry off again.
+            ignorePop = true;
+            history.back();
+          } else if (current.overlay) {
+            history.replaceState(next, '');
+          } else {
+            history.pushState(next, '');
+          }
+        }
+
+        window.addEventListener('popstate', (event) => {
+          if (ignorePop) { ignorePop = false; return; }
+          // Signed out or locked: let Back do what the browser does.
+          if (!historyView || !frameLoaded || lockView.classList.contains('visible')) return;
+          const state = event.state;
+          const tell = (message) => appFrame.contentWindow.postMessage(message, location.origin);
+          if (historyView.overlay) {
+            historyView = { tab: (state && state.tab) || historyView.tab, overlay: false };
+            appView = { tab: appView.tab, overlay: false };
+            if (accountModal.classList.contains('visible')) accountModal.classList.remove('visible');
+            else tell({ type: 'pf:close-overlay' });
+          } else if (state && state.tab) {
+            historyView = { tab: state.tab, overlay: false };
+            appView = { tab: state.tab, overlay: false };
+            // A forward step onto a closed pop-in's entry only shows its tab.
+            if (state.overlay) history.replaceState(historyView, '');
+            tell({ type: 'pf:show-tab', tab: state.tab });
+          }
+        });
+
+        new MutationObserver(syncHistory).observe(accountModal, { attributes: true, attributeFilter: ['class'] });
+
         // Minimal MCP Apps postMessage host shim for the dashboard iframe.
         window.addEventListener('message', async (event) => {
           if (!frameLoaded || event.origin !== location.origin || event.source !== appFrame.contentWindow) return;
           const msg = event.data;
           if (msg && typeof msg === 'object' && msg.type === 'pf:open-passkeys') {
             openPasskeysModal();
+            return;
+          }
+          if (msg && typeof msg === 'object' && msg.type === 'pf:view') {
+            appView = { tab: String(msg.tab), overlay: !!msg.overlay };
+            syncHistory();
             return;
           }
           if (!msg || typeof msg !== 'object' || msg.id === undefined || !msg.method) return;
