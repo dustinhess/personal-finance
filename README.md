@@ -173,14 +173,14 @@ The archive is **not encrypted**. Anyone who has it can read your financial reco
 
 - **Read-only:** SimpleFIN Bridge and this app cannot transfer money or modify bank accounts.
 - **Storage:** the SimpleFIN access URL is encrypted with AES-256-GCM using `/data/.master.key`. The SQLite records are readable by anyone with file access, so protect the whole data volume and every backup.
-- **AI access:** leave `PF_MCP_TOKEN` unset and `/mcp` does not exist. Even with the token set, it stays disabled until an owner picks **Read-only** or **Read / Write** under **Access → MCP access**. Treat the token as access to your financial records.
+- **AI access:** leave `PF_MCP_TOKEN` unset and `/mcp` does not exist. Even with the token set, it stays disabled until an owner picks **Read-only** or **Read / Write** under **Access → MCP access**. The token must be at least 32 characters; a shorter one keeps `/mcp` off and the **Access** screen and container log say so. After 20 wrong guesses in a minute, further wrong tokens get `429 Too Many Requests` until the minute passes (the correct token keeps working). Treat the token as access to your financial records.
 - **Your own data stays yours:** share only synthetic examples in issues and pull requests. Keep statements, exports, backups, debug logs, enrollment links and screenshots of live data out of Git, and keep query strings out of reverse proxy logs.
 
 ## AI assistants (optional)
 
 Any MCP-compatible assistant can query your running server. Everything here is optional.
 
-1. Start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`). Tokens shorter than 32 characters are refused and `/mcp` stays off, so replace a short one before upgrading.
+1. Start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`). Tokens shorter than 32 characters are refused and `/mcp` stays off (the **Access** screen and the container log tell you to generate a new one), so replace a short one before upgrading. Then restart the container and update the token in your AI client.
 2. In the web app, open **Access** and set **Remote MCP access** to **Read-only** (queries and edit previews) or **Read / Write** (also allows confirmed edits). Admin, sync and passkey tools stay blocked either way.
 3. Add the server to your MCP client:
 
