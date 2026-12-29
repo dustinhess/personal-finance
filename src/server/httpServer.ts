@@ -20,9 +20,9 @@
  * - POST /auth/login/options       Begin passkey sign-in
  * - POST /auth/login/verify        Finish passkey sign-in and set session cookie
  * - POST /auth/logout              Sign out and revoke this session (`all: true` owner only)
- * - POST /auth/uv/options|verify|disable  Owner-only settings: require fingerprint/face/PIN at sign-in, lock when idle
+ * - POST /auth/uv/options|verify|disable  Owner-only settings: require passkey verification at sign-in, lock when idle
  * - POST /auth/activity            Heartbeat for real use (taps, keys), which postpones the idle lock
- * - POST /auth/unlock/options|verify  Unlock an idle-locked session with fingerprint, face or PIN
+ * - POST /auth/unlock/options|verify  Unlock an idle-locked session with its verified passkey
  * - DELETE /auth/passkeys/:id      Remove a passkey (owner only; refuses removing last owner)
  */
 
@@ -52,7 +52,7 @@ const MAX_MCP_BODY_BYTES = 20 * 1024 * 1024;
 export const MIN_MCP_TOKEN_CHARS = 32;
 const MCP_FAIL_WINDOW_MS = 60_000;
 const MCP_FAIL_LIMIT = 20;
-const LOCKED_BODY = { error: 'Locked. Confirm with fingerprint, face or PIN to continue.', locked: true };
+const LOCKED_BODY = { error: 'Locked. Confirm with your passkey to continue.', locked: true };
 
 /**
  * Tools permitted for `readonly` passkey sessions on `/api/tool`.
@@ -615,7 +615,7 @@ function buildPwaHostHtml(): string {
 
           <div class="section-sep">Sign-in security</div>
           <div class="mcp-box">
-            <div id="uv-title" style="font-size:13px;font-weight:500">Require fingerprint, face or PIN to sign in</div>
+            <div id="uv-title" style="font-size:13px;font-weight:500">Require passkey verification to sign in</div>
             <div id="uv-status-text" class="toggle-sub">Off.</div>
             <button id="uv-toggle-btn" class="secondary" type="button">Turn on</button>
             <label for="idle-lock-select" style="margin-top:16px">Lock when idle</label>
@@ -690,7 +690,7 @@ function buildPwaHostHtml(): string {
           <img src="/icon.svg" alt="" />
           <div>
             <h1 id="lock-title">Locked</h1>
-            <p class="sub" id="lock-subtitle">Confirm it is you with your fingerprint, face or device PIN. Everything you were doing is kept.</p>
+            <p class="sub" id="lock-subtitle">Confirm it is you with your passkey. Whether you also see a fingerprint, face or PIN prompt depends on where the passkey is saved. Everything you were doing is kept.</p>
           </div>
         </div>
         <div id="lock-error" class="error" role="alert"></div>
@@ -1083,8 +1083,8 @@ function buildPwaHostHtml(): string {
             meta.textContent = pk.lastUsedAt
               ? 'Last used ' + new Date(pk.lastUsedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) +
                 (pk.lastVerified === true
-                  ? ' · confirmed with fingerprint, face or PIN'
-                  : pk.lastVerified === false ? ' · not confirmed with fingerprint, face or PIN' : '')
+                  ? ' · passkey reported it verified you'
+                  : pk.lastVerified === false ? ' · passkey did not report verifying you' : '')
               : 'Added ' + new Date(pk.createdAt).toLocaleDateString() + ' · not used yet';
             info.append(title, meta);
             row.appendChild(info);
@@ -1170,17 +1170,17 @@ function buildPwaHostHtml(): string {
         function renderUvState() {
           const on = Boolean(currentStatus && currentStatus.requireUserVerification);
           uvStatusText.textContent = on
-            ? 'On: every passkey sign-in must be confirmed with a fingerprint, face scan or device PIN. A passkey that cannot do this will not sign in, so remove it and add it again on a device that can. Turning this off is always possible here.'
-            : 'Off: passkeys sign in with whatever your device normally asks for. Turn on to always insist on a fingerprint, face scan or device PIN (works on iPhone, Android, Mac and Windows). You will confirm once now to prove this passkey can do it.';
+            ? 'On: a sign-in is accepted only if the passkey reports that it verified you. Whether you also see a fingerprint, face or PIN prompt depends on where the passkey is saved. A passkey that cannot verify you will not sign in, so remove it and add one that can. Turning this off is always possible here.'
+            : 'Off: passkeys sign in with whatever they normally ask for. Turn on to accept a sign-in only if the passkey reports that it verified you. Whether you also see a fingerprint, face or PIN prompt depends on where the passkey is saved. You will confirm once now to prove this passkey can do it.';
           uvToggleBtn.textContent = on ? 'Turn off' : 'Turn on';
           const minutes = Number((currentStatus && currentStatus.idleLockMinutes) || 0);
           idleLockSelect.value = String(minutes);
           idleStatusText.textContent = minutes
-            ? 'The app locks after ' + minutes + ' minutes without use, and when you come back after that long. Unlock with your fingerprint, face or device PIN; what you were doing is kept.'
-            : 'Off. Choose a time to have the app ask for your fingerprint, face or device PIN again after it has been idle. You will confirm once now to prove this passkey can do it.';
+            ? 'The app locks after ' + minutes + ' minutes without use, and when you come back after that long. Unlock with your passkey; what you were doing is kept. Whether you also see a fingerprint, face or PIN prompt depends on where the passkey is saved.'
+            : 'Off. Choose a time to have the app ask for your passkey again after it has been idle. Whether you also see a fingerprint, face or PIN prompt depends on where the passkey is saved. You will confirm once now.';
         }
 
-        /** Runs the fingerprint/face/PIN proof for a setting and reports what happened. */
+        /** Runs the passkey verification for a setting and reports what happened. */
         async function changeSignInSecurity(target, turningOn, minutes, doneMessage) {
           setMsg(modalError, '');
           setMsg(modalNotice, '');
@@ -1188,7 +1188,7 @@ function buildPwaHostHtml(): string {
           idleLockSelect.disabled = true;
           try {
             if (turningOn) {
-              // The server only switches this on after this passkey proves it can confirm fingerprint, face or PIN.
+              // The server only switches this on after this passkey reports that it verified the user.
               const { challengeId, options } = await apiJson('/auth/uv/options', {
                 method: 'POST',
                 body: JSON.stringify({ target, minutes }),
@@ -1197,7 +1197,7 @@ function buildPwaHostHtml(): string {
               try {
                 cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
               } catch (err) {
-                throw new Error('This device did not confirm a fingerprint, face or PIN (or the prompt was cancelled), so the setting was left off.');
+                throw new Error('The passkey did not verify you (or the prompt was cancelled), so the setting was left off.');
               }
               if (!cred) throw new Error('The check was cancelled, so the setting is still off.');
               const res = await apiJson('/auth/uv/verify', {
@@ -1470,7 +1470,7 @@ function buildPwaHostHtml(): string {
             'signin',
             turningOn,
             undefined,
-            turningOn ? 'Fingerprint, face or PIN is now required to sign in.' : 'Fingerprint, face or PIN is no longer required to sign in.',
+            turningOn ? 'Passkey verification is now required to sign in.' : 'Passkey verification is no longer required to sign in.',
           );
         });
 
@@ -1807,7 +1807,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         return;
       }
 
-      // Optional sign-in security settings (owner only, off by default): require fingerprint, face or PIN
+      // Optional sign-in security settings (owner only, off by default): require passkey verification
       // at sign-in, and lock the session after it has been idle.
       if (method === 'POST' && pathname.startsWith('/auth/uv/')) {
         const session = webAuth.getSessionInfo(req, res);

@@ -156,12 +156,12 @@ A bind mount instead of a named volume must be writable by the container user (U
 
 Under **Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. Deleting a passkey ends its sessions, and the last owner passkey cannot be deleted.
 
-**Sign-in security (optional, both off by default).** Under **Access → Sign-in security** an owner can turn on two things. Both use standard passkey features, so they work the same with Face ID and Touch ID on iPhone and Mac, fingerprint or face unlock on Android, and Windows Hello (the device PIN is the fallback everywhere).
+**Sign-in security (optional, both off by default).** Under **Access → Sign-in security** an owner can turn on two things. Both ask your passkey to verify you, and the server accepts them only if the passkey reports that it did. Whether you actually see Face ID, Touch ID, a fingerprint or face unlock, Windows Hello or a PIN depends on where the passkey is saved: the app cannot force that prompt. A passkey saved in a password manager such as Bitwarden may be approved without one while the manager is unlocked.
 
-- **Require fingerprint, face or PIN to sign in.** Every passkey sign-in must be confirmed that way. Apple devices already ask, so you will not see a difference there; it matters for passkeys that can otherwise sign in silently, such as a security key without a PIN or some password managers.
-- **Lock when idle** (after 5, 15 or 30 minutes). After that long without use, the app is covered by a lock screen and asks for your fingerprint, face or device PIN again, including when you come back to the app (or reopen the tab) after that long. Unlocking keeps what you were doing. The server enforces the lock, so calling the API directly gets nothing while locked. Only real use (taps, typing, scrolling) postpones the lock, not background refreshes, and `/mcp` clients are not affected. It applies to read-only passkeys too.
+- **Require passkey verification to sign in.** A sign-in is accepted only if the passkey reports that it verified you. It matters for passkeys that can otherwise sign in without verifying, such as a security key without a PIN.
+- **Lock when idle** (after 5, 15 or 30 minutes). After that long without use, the app is covered by a lock screen and asks for your passkey again, including when you come back to the app (or reopen the tab) after that long. Unlocking keeps what you were doing. The server enforces the lock, so calling the API directly gets nothing while locked. Only real use (taps, typing, scrolling) postpones the lock, not background refreshes, and `/mcp` clients are not affected. It applies to read-only passkeys too.
 
-Switching either on first asks you to confirm with the passkey you are signed in with, so you cannot lock yourself out by enabling it. If **Require fingerprint, face or PIN** is on, a passkey that cannot do this (for example a security key without a PIN) will no longer sign in until you remove it and add one that can. The passkey list shows when each passkey was last used and whether that use was confirmed with fingerprint, face or PIN. If you are ever locked out, turn both off from the host:
+Switching either on first asks you to confirm with the passkey you are signed in with, so you cannot lock yourself out by enabling it. If **Require passkey verification** is on, a passkey that cannot do this (for example a security key without a PIN) will no longer sign in until you remove it and add one that can. The passkey list shows when each passkey was last used and whether the passkey reported that it verified you. If you are ever locked out, turn both off from the host:
 
 ```bash
 podman exec personal-finance node dist/server.mjs --disable-user-verification --data-dir=/data
@@ -182,7 +182,7 @@ podman exec personal-finance node dist/server.mjs --reset-passkeys --data-dir=/d
 - **No restart needed.** The running server notices straight away.
 - **Then:** the server is back in its first-run state, so the next person to open it can create the owner passkey. Open it yourself right away (on a trusted network or `http://localhost:3847`) and create the new owner passkey before anyone else can.
 
-If you can still sign in but a passkey will not sign in because **Require fingerprint, face or PIN** is on, turn the sign-in security options off from the host instead (this keeps your passkeys):
+If you can still sign in but a passkey will not sign in because **Require passkey verification** is on, turn the sign-in security options off from the host instead (this keeps your passkeys):
 
 ```bash
 podman exec personal-finance node dist/server.mjs --disable-user-verification --data-dir=/data

@@ -2606,7 +2606,7 @@ async function main(): Promise<void> {
   if (process.argv.includes('--disable-user-verification')) {
     store.setSetting('require_user_verification', 'false');
     store.setSetting('idle_lock_minutes', '0');
-    console.error('[personal-finance] Fingerprint, face or PIN is no longer required to sign in, and the idle lock is off.');
+    console.error('[personal-finance] Passkey verification is no longer required to sign in, and the idle lock is off.');
     return;
   }
   if (process.argv.includes('--backfill')) {
