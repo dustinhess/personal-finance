@@ -207,7 +207,6 @@ function buildPwaHostHtml(): string {
         --accent-hover: #0d9488;
         --danger: #b91c1c;
         --danger-bg: #fef2f2;
-        --pill-bg: rgba(255, 255, 255, 0.85);
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -220,7 +219,6 @@ function buildPwaHostHtml(): string {
           --accent-hover: #34d399;
           --danger: #fca5a5;
           --danger-bg: rgba(127, 29, 29, 0.35);
-          --pill-bg: rgba(17, 24, 39, 0.82);
         }
       }
       * { box-sizing: border-box; }
@@ -250,28 +248,6 @@ function buildPwaHostHtml(): string {
         display: block;
         background: var(--bg);
       }
-      #account-btn {
-        position: fixed;
-        top: calc(env(safe-area-inset-top, 0px) + 8px);
-        right: calc(env(safe-area-inset-right, 0px) + 10px);
-        z-index: 40;
-        display: none;
-        align-items: center;
-        gap: 6px;
-        min-height: 36px;
-        padding: 0 12px;
-        border-radius: 999px;
-        border: 1px solid var(--border);
-        background: var(--pill-bg);
-        color: var(--text);
-        font-size: 13px;
-        font-weight: 500;
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        cursor: pointer;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-      }
-      #account-btn.visible { display: inline-flex; }
       #auth-view {
         position: fixed;
         inset: 0;
@@ -441,7 +417,6 @@ function buildPwaHostHtml(): string {
     </main>
 
     <div id="app-shell">
-      <button id="account-btn" type="button" aria-label="Passkeys and sign out">Passkeys</button>
       <iframe id="app-frame" title="Personal Finance Dashboard"></iframe>
     </div>
 
@@ -470,7 +445,6 @@ function buildPwaHostHtml(): string {
         const authError = document.getElementById('auth-error');
         const appShell = document.getElementById('app-shell');
         const appFrame = document.getElementById('app-frame');
-        const accountBtn = document.getElementById('account-btn');
         const accountModal = document.getElementById('account-modal');
         const closeModalBtn = document.getElementById('close-modal');
         const passkeyList = document.getElementById('passkey-list');
@@ -575,7 +549,6 @@ function buildPwaHostHtml(): string {
         function showApp() {
           authView.classList.add('hidden');
           appShell.classList.add('visible');
-          accountBtn.classList.add('visible');
           if (!frameLoaded) {
             frameLoaded = true;
             appFrame.src = '/app';
@@ -584,7 +557,6 @@ function buildPwaHostHtml(): string {
 
         function showAuth(status) {
           appShell.classList.remove('visible');
-          accountBtn.classList.remove('visible');
           authView.classList.remove('hidden');
           setError(authError, '');
           authBody.innerHTML = '';
@@ -711,10 +683,20 @@ function buildPwaHostHtml(): string {
           }
         }
 
+        function openPasskeysModal() {
+          setError(modalError, '');
+          renderPasskeyList(currentStatus && currentStatus.passkeys);
+          accountModal.classList.add('visible');
+        }
+
         // Minimal MCP Apps postMessage host shim for the dashboard iframe.
         window.addEventListener('message', async (event) => {
           if (event.source !== appFrame.contentWindow) return;
           const msg = event.data;
+          if (msg && typeof msg === 'object' && msg.type === 'pf:open-passkeys') {
+            openPasskeysModal();
+            return;
+          }
           if (!msg || typeof msg !== 'object' || msg.id === undefined || !msg.method) return;
           try {
             let result = {};
@@ -723,7 +705,7 @@ function buildPwaHostHtml(): string {
                 protocolVersion: msg.params && msg.params.protocolVersion,
                 hostInfo: { name: 'personal-finance-pwa', version: '${APP_VERSION}' },
                 hostCapabilities: {},
-                hostContext: { theme: currentTheme() },
+                hostContext: { theme: currentTheme(), pwaPasskeys: true },
               };
             } else if (msg.method === 'tools/call') {
               const res = await fetch('/api/tool', {
@@ -758,11 +740,6 @@ function buildPwaHostHtml(): string {
           }
         });
 
-        accountBtn.addEventListener('click', () => {
-          setError(modalError, '');
-          renderPasskeyList(currentStatus && currentStatus.passkeys);
-          accountModal.classList.add('visible');
-        });
         closeModalBtn.addEventListener('click', () => accountModal.classList.remove('visible'));
         accountModal.addEventListener('click', (ev) => {
           if (ev.target === accountModal) accountModal.classList.remove('visible');

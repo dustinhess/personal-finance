@@ -40,6 +40,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  KeyRound,
   Landmark,
   Lock,
   MessageSquare,
@@ -49,6 +50,7 @@ import {
   RefreshCw,
   Repeat,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Store,
   Tag,
@@ -618,6 +620,7 @@ export const AppView: React.FC = () => {
   const [connected, setConnected] = useState(false);
   const [canMessage, setCanMessage] = useState(false);
   const [canContext, setCanContext] = useState(false);
+  const [canManagePasskeys, setCanManagePasskeys] = useState(false);
   const [canOpenLinks, setCanOpenLinks] = useState(false);
 
   const [data, setData] = useState<DashboardPayload | null>(null);
@@ -1014,6 +1017,7 @@ export const AppView: React.FC = () => {
         );
 
         const ctx = app.getHostContext();
+        setCanManagePasskeys(Boolean((ctx as { pwaPasskeys?: boolean } | undefined)?.pwaPasskeys));
         if (ctx?.theme) applyDocumentTheme(ctx.theme);
         else if (typeof window.matchMedia === 'function') {
           const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -2117,26 +2121,52 @@ export const AppView: React.FC = () => {
     <div className="pf-shell">
       {/* Header */}
       <header className="pf-header">
-        <div className="pf-brand">
-          <div className="pf-brand-icon">
-            <Wallet size={18} />
-          </div>
-          <div>
-            <h1>Personal Finance</h1>
-            <div className="pf-brand-meta">
-              <span
-                className={`pf-badge ${data.mode === 'demo' ? 'pf-badge-demo' : 'pf-badge-live'}`}
-              >
-                {data.mode === 'demo' ? 'Demo Mode' : 'SimpleFIN Live'}
-              </span>
-              <span className="pf-badge pf-badge-neutral">
-                <Lock size={10} /> Read-Only
-              </span>
+        <div className="pf-header-top">
+          <div className="pf-brand">
+            <div className="pf-brand-icon">
+              <Wallet size={18} />
             </div>
+            <div>
+              <h1>Personal Finance</h1>
+              <div className="pf-brand-meta">
+                <span
+                  className={`pf-badge ${data.mode === 'demo' ? 'pf-badge-demo' : 'pf-badge-live'}`}
+                >
+                  {data.mode === 'demo' ? 'Demo Mode' : 'SimpleFIN Live'}
+                </span>
+                <span className="pf-badge pf-badge-neutral">
+                  <Lock size={10} /> Read-Only
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="pf-header-util">
+            <button
+              className={`pf-btn-util${data.simplefin.connected ? '' : ' pf-btn-util-primary'}${activeTab === 'connections' ? ' active' : ''}`}
+              aria-pressed={activeTab === 'connections'}
+              onClick={() => setActiveTab('connections')}
+            >
+              <SlidersHorizontal size={12} />
+              {data.simplefin.connected ? 'Manage Accounts' : 'Connect SimpleFIN'}
+            </button>
+            {canManagePasskeys && (
+              <button
+                type="button"
+                className="pf-btn-util"
+                onClick={() => window.parent.postMessage({ type: 'pf:open-passkeys' }, '*')}
+              >
+                <KeyRound size={12} />
+                Passkeys
+              </button>
+            )}
           </div>
         </div>
 
         <div className="pf-actions">
+          <button className="pf-btn pf-btn-sm" disabled={busy} onClick={handleSync}>
+            <RefreshCw size={13} className={busy ? 'pf-spin' : ''} /> Sync
+          </button>
           {canContext && (
             <button
               className="pf-btn pf-btn-sm"
@@ -2165,16 +2195,6 @@ export const AppView: React.FC = () => {
                   : `Updated ${lastUpdatedLabel}`}
             </span>
           )}
-          <button className="pf-btn pf-btn-sm" disabled={busy} onClick={handleSync}>
-            <RefreshCw size={13} className={busy ? 'pf-spin' : ''} /> Sync
-          </button>
-          <button
-            className={`pf-btn pf-btn-sm pf-btn-primary${activeTab === 'connections' ? ' active' : ''}`}
-            aria-pressed={activeTab === 'connections'}
-            onClick={() => setActiveTab('connections')}
-          >
-            {data.simplefin.connected ? 'Manage Accounts' : 'Connect SimpleFIN'}
-          </button>
         </div>
       </header>
 

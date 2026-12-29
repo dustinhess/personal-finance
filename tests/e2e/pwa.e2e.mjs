@@ -102,13 +102,19 @@ for (const theme of ['light', 'dark']) {
     await page.reload();
     const frame = page.frameLocator('#app-frame');
     await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
-    await page.getByRole('button', { name: 'Passkeys and sign out' }).waitFor();
+    const passkeysBtn = frame.getByRole('button', { name: 'Passkeys' });
+    await passkeysBtn.waitFor();
 
     // Ensure the dashboard shell does not overflow horizontally at 390px wide.
     const overflow = await frame.locator('body').evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(overflow <= 2, `Expected no horizontal overflow at 390px, got ${overflow}px`);
 
     await page.screenshot({ path: join(SHOTS, `pwa-dashboard-${theme}.png`) });
+
+    // Clicking Passkeys inside the header opens the host-shell modal.
+    await passkeysBtn.click();
+    await page.getByRole('heading', { name: 'Passkeys & Session' }).waitFor();
+    await page.getByRole('button', { name: 'Done' }).click();
     assert.deepEqual(errors, []);
   });
 }

@@ -30,8 +30,11 @@ type KeychainReadResult =
   | { status: 'not_found' }
   | { status: 'unavailable' };
 
-function isTempDataDir(dataDir: string): boolean {
+export function isTempDataDir(dataDir: string): boolean {
   const resolved = path.resolve(dataDir);
+  if (process.platform === 'darwin' && /^(?:\/private)?\/var\/folders\/[^/]+\/[^/]+\/T(?:\/|$)/.test(resolved)) {
+    return true;
+  }
   const candidates = new Set([path.resolve(os.tmpdir()), '/tmp', '/private/tmp']);
   try {
     candidates.add(fs.realpathSync(os.tmpdir()));

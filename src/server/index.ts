@@ -53,8 +53,9 @@ import {
   installToolCallLogging,
 } from './debugLog.js';
 import { DEBUG_LOGGING_SETTING, registerDebugLogTools } from './debugLogTools.js';
+import { isTempDataDir } from './crypto.js';
 import { startHttpServer } from './httpServer.js';
-import { runRemoteProxy } from './remoteProxy.js';
+import { defaultRemoteConfigPath, loadRemoteConfig, runRemoteProxy } from './remoteProxy.js';
 
 // ---------------------------------------------------------------------------
 // Paths, Formatting & Trajectory Size Guards
@@ -101,7 +102,22 @@ function resolveRemoteUrl(): string | undefined {
     }
   }
   const envUrl = process.env.PF_REMOTE_URL?.trim();
-  return envUrl || undefined;
+  if (envUrl) return envUrl;
+
+  const isLocalSubMode =
+    process.argv.includes('--http') ||
+    process.argv.includes('--backfill') ||
+    process.argv.includes('--sync-if-due') ||
+    process.argv.includes('--reset-passkeys') ||
+    Boolean(process.env.PF_HTTP_PORT?.trim());
+  if (isLocalSubMode || process.env.PF_LOCAL_ONLY === '1') return undefined;
+  if (isTempDataDir(resolveDataDir())) return undefined;
+
+  const cfgPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultRemoteConfigPath();
+  if (fs.existsSync(cfgPath)) {
+    return loadRemoteConfig().url;
+  }
+  return undefined;
 }
 
 function resolveAppHtmlPath(): string {
