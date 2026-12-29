@@ -326,10 +326,13 @@ export async function claimSimpleFinSetupToken(setupToken: string): Promise<stri
   // Strip embedded whitespace from wrapped copy-pastes and normalize base64url characters.
   const compact = trimmed.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
   if (!compact || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) {
-    throw new Error('Invalid SimpleFIN Setup Token (expected base64 text from SimpleFIN Bridge).');
+    throw new Error("That doesn't look like a SimpleFIN setup token. Copy the whole token from SimpleFIN Bridge and paste it again.");
   }
 
   const claimUrl = Buffer.from(compact, 'base64').toString('utf8').trim();
+  if (!URL.canParse(claimUrl)) {
+    throw new Error("That setup token didn't work. Copy a new one from SimpleFIN Bridge and paste the whole token.");
+  }
   const parsedClaim = validateSimpleFinUrl(claimUrl, {
     requireCredentials: false,
     label: 'Setup Token claim URL',
