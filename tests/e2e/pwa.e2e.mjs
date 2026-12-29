@@ -101,17 +101,36 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
     const frame = page.frameLocator('#app-frame');
     await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
-    const passkeysBtn = frame.getByRole('button', { name: 'Passkeys' });
-    await passkeysBtn.waitFor();
+    const accessBtn = frame.getByRole('button', { name: 'Access' });
+    await accessBtn.waitFor();
 
     const overflow = await frame.locator('body').evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(overflow <= 2, `Expected no horizontal overflow at 390px, got ${overflow}px`);
     await page.screenshot({ path: join(SHOTS, `pwa-dashboard-${theme}.png`) });
 
-    await passkeysBtn.click();
-    await page.getByRole('heading', { name: 'Passkeys & Access' }).waitFor();
+    // /mcp is disabled by default even with a valid bearer token.
+    const disabledMcp = await fetch(`${origin}/mcp`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${mcpToken}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+    assert.equal(disabledMcp.status, 503);
+
+    await accessBtn.click();
+    await page.getByRole('heading', { name: 'Access' }).waitFor();
+    const mcpSwitch = page.getByRole('switch', { name: 'Enable remote MCP access' });
+    await mcpSwitch.waitFor();
+    assert.equal(await mcpSwitch.isChecked(), false);
+    await mcpSwitch.check({ force: true });
+    await page.getByText('Remote MCP access enabled.').waitFor();
+    assert.equal(await mcpSwitch.isChecked(), true);
+
     await page.getByLabel('Label for new passkey').fill('Spouse iPhone');
-    await page.getByLabel('Access', { exact: true }).selectOption('readonly');
+    await page.locator('#invite-role').selectOption('readonly');
     await page.getByRole('button', { name: 'Generate one-time link' }).click();
     await page.getByText('Pending invite links').waitFor();
     const inviteUrlValue = await page.getByLabel('One-time enrollment URL').inputValue();
@@ -174,6 +193,23 @@ for (const theme of ['light', 'dark']) {
     assert.ok(previewId);
     const denied = await rpc('tools/call', { name: 'set_budget', arguments: { ...budget, previewId, confirm: true } });
     assert.equal(denied.result.structuredContent.applied, false);
+
+    // Turning the switch off in Access disables /mcp again.
+    await accessBtn.click();
+    await page.getByRole('heading', { name: 'Access' }).waitFor();
+    await mcpSwitch.uncheck({ force: true });
+    await page.getByText('Remote MCP access disabled.').waitFor();
+    await page.getByRole('button', { name: 'Done' }).click();
+    const reDisabledMcp = await fetch(`${origin}/mcp`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${mcpToken}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+    assert.equal(reDisabledMcp.status, 503);
 
     assert.deepEqual(errors, []);
   });

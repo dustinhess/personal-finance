@@ -1,6 +1,6 @@
 # Personal Finance
 
-Self-host a personal finance dashboard for accounts, transactions, bills, budgets and investments. Run the web app in a container and install it on your phone, or use the local Antigravity plugin. Optional MCP access lets an assistant query your data and preview edits.
+Self-host a personal finance dashboard for accounts, transactions, bills, budgets and investments. Run the web app in a container and install it on your phone, or use the local MCP App. Optional MCP access lets an assistant query your data and preview edits.
 
 The app starts with synthetic demo data. You can import statements, add manual accounts or connect [SimpleFIN Bridge](https://beta-bridge.simplefin.org) for read-only bank access. The app cannot transfer money.
 
@@ -58,7 +58,7 @@ Reuse the named volume whenever you replace the container. It holds the SQLite d
 
 1. Sign up at [SimpleFIN Bridge](https://beta-bridge.simplefin.org) (~$1.50/month) and link your banks, credit cards, and investment accounts.
 2. In SimpleFIN Bridge, go to **Apps → New Connection**, create a connection for **Personal Finance**, and copy the one-time **Setup Token**.
-3. Open the web app as an owner or open **Personal Finance** in Antigravity, click **Connect SimpleFIN** in the top-right header, paste the Setup Token, and click **Claim Token & Sync Accounts**.
+3. Open the web app as an owner, click **Connect SimpleFIN** in the top-right header, paste the Setup Token, and click **Claim Token & Sync Accounts**.
 
 ## Security & Privacy
 
@@ -128,7 +128,7 @@ Run `./backup.sh --help` or `./restore.sh --help` for `--data-dir`, `--out`, `--
 
 > **Network scope:** Self-hosted HTTP/PWA mode is **intended to run on an internal trusted LAN or private VPN (such as Tailscale)** behind HTTPS—do not expose it directly to the public internet.
 
-You can run Personal Finance in a container (see [Containerfile](Containerfile)) to use the dashboard as an iOS/desktop Home Screen PWA while sharing the same SQLite database with Antigravity over HTTPS.
+You can run Personal Finance in a container (see [Containerfile](Containerfile)) to use the dashboard as an iOS/desktop Home Screen PWA while sharing the same SQLite database over HTTPS.
 
 - **Image builds:** Tag releases pushed to GitHub build and publish `ghcr.io/<owner>/<repo>:latest` and `:<version>` via `.github/workflows/container.yml`.
 - **Environment variables:**
@@ -141,7 +141,7 @@ You can run Personal Finance in a container (see [Containerfile](Containerfile))
   - `PF_SESSION_SECRET`: optional HMAC-SHA256 signing secret (otherwise persisted in SQLite `settings`).
   - `PF_MCP_TOKEN`: bearer token enabling stateless Streamable HTTP MCP at `/mcp`.
 - **Passkeys & sharing (Bitwarden-compatible):** On first start with zero passkeys, open `PF_ORIGIN` on your trusted LAN to go straight to the passkey setup screen and enroll the `owner` passkey (Bitwarden, iCloud Keychain, or a security key). Public registration locks automatically immediately afterward (atomically, so only the first enrollment succeeds). From **Passkeys** in the header, owners can generate **one-time-use enrollment URLs** (`/?enroll=<token>`, hashed in SQLite and expiring after 1 hour, 24 hours, or 7 days) assigned either **Owner (full access)** or **Read-only** rights. Read-only passkeys can view accounts, transactions, investments, budgets, and reports, while all mutating API tools and passkey management are blocked server-side. Deleting a passkey immediately invalidates its active sessions (the last remaining owner passkey cannot be deleted). Run `node dist/server.mjs --reset-passkeys --data-dir=/data` inside the container to revoke all passkeys, sessions and outstanding invites. Restrict access first, then enroll a new owner immediately.
-- **Remote AI access:** See [Using with AI Tools (Standalone Skill & MCP)](#using-with-ai-tools-standalone-skill--mcp) below to connect any AI assistant or disable the Antigravity plugin while keeping the web app and skill active.
+- **Remote AI access:** Remote `/mcp` access is disabled by default even when `PF_MCP_TOKEN` is set; an owner can toggle it on or off under **Access → MCP access**. See [Using with AI Tools (Standalone Skill & MCP)](#using-with-ai-tools-standalone-skill--mcp) below to connect any AI assistant.
 
 The server checks for due syncs at startup and hourly. For a one-off check, `node dist/server.mjs --sync-if-due` exits nonzero if a due sync fails or credentials are unreadable while sync is enabled. HTTP and maintenance modes take precedence over remote client settings.
 
@@ -166,16 +166,16 @@ EOF
 
 Alternatively, export `PF_REMOTE_URL` and `PF_MCP_TOKEN` in your environment. Both the standalone CLI and the stdio MCP proxy refuse to read a `remote.json` file that is group- or world-readable.
 
-### 2. Option A: Standalone Skill (recommended for Antigravity, Claude Code, Codex, etc.)
+### 2. Option A: Standalone Skill (recommended for AI assistants)
 
-The repo bundles a portable, zero-dependency skill in `skills/personal-finance/` (`SKILL.md` + `scripts/pf.mjs`, Node.js 22+). If you want to disable the Antigravity plugin and use only the web app/iOS PWA plus chat Q&A, install this skill directly:
+The repo bundles a portable, zero-dependency skill in `skills/personal-finance/` (`SKILL.md` + `scripts/pf.mjs`, Node.js 22+). To use the web app/iOS PWA plus chat Q&A, install this skill directly:
 
 ```bash
 mkdir -p ~/.agents/skills
 ln -s /path/to/personal-finance/skills/personal-finance ~/.agents/skills/personal-finance
 ```
 
-(Copy or symlink into `~/.claude/skills/personal-finance` or your tool's skill directory if it doesn't read `~/.agents/skills/`.)
+(Copy or symlink into your AI tool's skill directory if it doesn't read `~/.agents/skills/`.)
 
 Verify it works from the terminal:
 

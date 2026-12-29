@@ -3,7 +3,7 @@
   "version": "2026.12.29.8",
   "private": true,
   "type": "module",
-  "description": "SimpleFIN-powered Personal Finance MCP App plugin for Antigravity",
+  "description": "SimpleFIN-powered Personal Finance dashboard and MCP App",
   "scripts": {
     "build:ui": "vite build",
     "build:server": "esbuild src/server/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/server.mjs --external:node:sqlite",

@@ -2,7 +2,7 @@
 /**
  * Transparent stdio MCP supervisor for Personal Finance.
  *
- * Owns the stdio pipe to the host (Antigravity, Claude Code, Codex, etc.) and
+ * Owns the stdio pipe to the MCP host and
  * spawns `dist/server.mjs` as a child process. On `SIGUSR2`, it cleanly
  * restarts the child, replays the cached MCP `initialize` / `initialized`
  * handshake, flushes any buffered client messages, and notifies the host of

@@ -1,7 +1,7 @@
 /*
  * Personal Finance MCP App Stylesheet
  *
- * Uses Antigravity's host CSS variables (`--color-background-*`, `--color-text-*`,
+ * Uses host CSS variables (`--color-background-*`, `--color-text-*`,
  * `--color-border-*`, `--font-sans`) with clean light/dark fallbacks so the UI
  * blends seamlessly into the sidebar, side pane, and inline chat views.
  */

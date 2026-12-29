@@ -783,6 +783,14 @@ export class FinanceStore {
     this.setSetting('data_mode', mode);
   }
 
+  public getMcpHttpEnabled(): boolean {
+    return this.getSetting('mcp_http_enabled') === 'true';
+  }
+
+  public setMcpHttpEnabled(enabled: boolean): void {
+    this.setSetting('mcp_http_enabled', enabled ? 'true' : 'false');
+  }
+
   public getSyncDaysWindow(): number {
     const parsed = Number(this.getSetting('simplefin_sync_days') ?? '45');
     // Cap at 45 days to match SimpleFIN's recommended lookback limit.

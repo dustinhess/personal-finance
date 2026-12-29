@@ -1,9 +1,9 @@
 /**
- * Personal Finance MCP Server & Antigravity MCP App Host (SimpleFIN-Powered).
+ * Personal Finance MCP Server & MCP App Host (SimpleFIN-Powered).
  *
  * Exposes:
  * 1. `ui://personal-finance/app.html` (`text/html;profile=mcp-app`) — the
- *    self-contained React dashboard rendered in Antigravity's left sidebar
+ *    self-contained React dashboard rendered as an MCP App
  *    (`global`), side pane (`aux_pane`), or inline in chat.
  * 2. Model-callable read-only tools for natural-language finance Q&A:
  *    - `open_personal_finance`
@@ -64,7 +64,7 @@ import { defaultRemoteConfigPath, loadRemoteConfig, runRemoteProxy } from './rem
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Keep trajectory-stored model CallToolResults safely under Antigravity's 1 MiB cap.
+// Keep trajectory-stored model CallToolResults safely under the 1 MiB cap.
 const MAX_TRAJECTORY_TEXT_CHARS = 120_000;
 
 function resolveDataDir(): string {

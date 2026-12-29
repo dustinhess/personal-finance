@@ -1,7 +1,7 @@
 /**
  * Personal Finance MCP App — Main React Dashboard (SimpleFIN-Powered).
  *
- * Connects to Antigravity via `@modelcontextprotocol/ext-apps` (`App`), syncs
+ * Connects to the host via `@modelcontextprotocol/ext-apps` (`App`), syncs
  * live light/dark host styles, gates conversation actions on
  * `app.getHostCapabilities()`, and renders:
  * - Accounts & Balances Overview (Checking, Savings, Credit Cards, Investments, Loans)
@@ -2147,7 +2147,7 @@ export const AppView: React.FC = () => {
               onClick={() => window.parent.postMessage({ type: 'pf:open-passkeys' }, '*')}
             >
               <KeyRound size={12} />
-              {isViewOnly ? 'Account' : 'Passkeys'}
+              {isViewOnly ? 'Account' : 'Access'}
             </button>
           )}
         </div>

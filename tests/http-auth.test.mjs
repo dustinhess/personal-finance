@@ -271,6 +271,18 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   assert.equal(viewerStatus.role, 'readonly');
   assert.equal(viewerStatus.passkeys, undefined);
   assert.equal(viewerStatus.invites, undefined);
+  assert.equal(viewerStatus.mcpConfigured, undefined);
+  assert.equal(viewerStatus.mcpEnabled, undefined);
+  assert.equal(
+    (
+      await fetch(`${base}/auth/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: viewerCookie },
+        body: JSON.stringify({ enabled: true }),
+      })
+    ).status,
+    403,
+  );
 
   assert.equal(
     (
@@ -343,6 +355,38 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   );
   assert.equal((await fetch(`${base}/app`, { headers: { Cookie: viewerCookie } })).status, 401);
 
+  // Owner /auth/status reports MCP configured but disabled by default.
+  const ownerStatusBefore = await (
+    await fetch(`${base}/auth/status`, { headers: { Cookie: ownerCookie } })
+  ).json();
+  assert.equal(ownerStatusBefore.mcpConfigured, true);
+  assert.equal(ownerStatusBefore.mcpEnabled, false);
+
+  // /mcp returns 503 while disabled even with a valid bearer token.
+  assert.equal(
+    (
+      await fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${mcpToken}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+      })
+    ).status,
+    503,
+  );
+
+  // Owner enables /mcp via POST /auth/mcp.
+  const enableRes = await fetch(`${base}/auth/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: ownerCookie },
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert.equal(enableRes.status, 200);
+  assert.equal((await enableRes.json()).mcpEnabled, true);
+
   // Owner can sign out all devices via logout { all: true }.
   assert.equal(
     (
@@ -356,7 +400,7 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   );
   assert.equal((await fetch(`${base}/app`, { headers: { Cookie: ownerCookie } })).status, 401);
 
-  // /mcp requires bearer token.
+  // /mcp requires bearer token once enabled.
   assert.equal(
     (
       await fetch(`${base}/mcp`, {
@@ -382,6 +426,32 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
     proxyCfg,
   );
   assert.equal(JSON.parse(initLines[0]).result.serverInfo.name, 'pf-http-test');
+
+  // Owner can disable /mcp again, returning it to 503.
+  const freshOwnerCookie = `pf_session=${encodeURIComponent(
+    started.webAuth.signSessionCookie(Date.now(), { credentialId: 'owner-1', role: 'owner' }),
+  )}`;
+  const disableRes = await fetch(`${base}/auth/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: freshOwnerCookie },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(disableRes.status, 200);
+  assert.equal((await disableRes.json()).mcpEnabled, false);
+  assert.equal(
+    (
+      await fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${mcpToken}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+      })
+    ).status,
+    503,
+  );
 });
 
 test('WebAuthManager expires old sessions and remoteProxy parses SSE', async (t) => {

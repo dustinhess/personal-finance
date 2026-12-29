@@ -374,7 +374,7 @@ cat <<EOF
 
 Restore complete!
 Next steps:
-  1. Restart the 'personal-finance' MCP server in Antigravity (or restart Antigravity).
+  1. Restart the 'personal-finance' MCP server (or container) to load the restored database.
   2. On a brand-new machine, ensure the plugin repo is cloned and built:
      npm install && npm run build
 EOF

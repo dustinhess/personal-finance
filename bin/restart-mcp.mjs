@@ -53,7 +53,7 @@ function sleep(ms) {
 async function main() {
   if (!fs.existsSync(registryDir)) {
     console.log(
-      '[restart-mcp] No running Personal Finance MCP supervisor found. Restart personal-finance_personal-finance once from Antigravity MCP Servers settings to attach the supervisor.',
+      '[restart-mcp] No running Personal Finance MCP supervisor found. Restart the personal-finance MCP server from your host MCP settings to attach the supervisor.',
     );
     process.exit(strict ? 1 : 0);
   }
@@ -109,7 +109,7 @@ async function main() {
       process.exit(1);
     }
     console.log(
-      '[restart-mcp] No running Personal Finance MCP supervisor found. Restart personal-finance_personal-finance once from Antigravity MCP Servers settings to attach the supervisor.',
+      '[restart-mcp] No running Personal Finance MCP supervisor found. Restart the personal-finance MCP server from your host MCP settings to attach the supervisor.',
     );
     process.exit(strict ? 1 : 0);
   }

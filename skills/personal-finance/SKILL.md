@@ -5,7 +5,7 @@ description: Monitor checking, savings, credit card, investment holdings, and lo
 
 # Personal Finance Skill (SimpleFIN)
 
-Query a self-hosted Personal Finance server from any AI tool (Antigravity, Claude Code, Codex, Cursor, or any shell).
+Query a self-hosted Personal Finance server from any AI assistant or shell.
 
 ## Choose how to connect
 

@@ -607,7 +607,7 @@ export async function syncSimpleFinConnection(
     headers: {
       Authorization: `Basic ${auth}`,
       Accept: 'application/json',
-      'User-Agent': 'antigravity-personal-finance/1.1',
+      'User-Agent': 'personal-finance/1.1',
     },
   });
 
@@ -1039,7 +1039,7 @@ export async function backfillSimpleFinConnection(
         headers: {
           Authorization: `Basic ${auth}`,
           Accept: 'application/json',
-          'User-Agent': 'antigravity-personal-finance/1.1',
+          'User-Agent': 'personal-finance/1.1',
         },
       });
       requestsMade++;

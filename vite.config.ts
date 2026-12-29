@@ -1,6 +1,6 @@
 /**
  * Vite configuration for building the Personal Finance MCP App UI into a single
- * self-contained HTML file (`dist/app.html`) compatible with Antigravity's strict
+ * self-contained HTML file (`dist/app.html`) compatible with strict
  * MCP App Content Security Policy (`default-src 'none'`).
  */
 import { defineConfig } from 'vite';

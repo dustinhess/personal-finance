@@ -74,6 +74,7 @@ async function runCli(args, env = {}) {
 
 test('standalone skill CLI supports health, tools, schema, read-only calls, and enforces safety guards', async (t) => {
   const store = await createStore(t);
+  store.setMcpHttpEnabled(true);
   const mcpToken = randomBytes(16).toString('hex');
   const sessionSecret = randomBytes(32).toString('hex');
 

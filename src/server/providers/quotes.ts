@@ -105,7 +105,7 @@ async function fetchSingleQuote(symbol: string, timeoutMs: number): Promise<Live
         {
           headers: {
             Accept: 'application/json',
-            'User-Agent': 'antigravity-personal-finance/1.1',
+            'User-Agent': 'personal-finance/1.1',
           },
           signal: AbortSignal.timeout(timeoutMs),
         },
@@ -220,7 +220,7 @@ async function fetchSingleSymbolHistory(
         {
           headers: {
             Accept: 'application/json',
-            'User-Agent': 'antigravity-personal-finance/1.1',
+            'User-Agent': 'personal-finance/1.1',
           },
           signal: AbortSignal.timeout(timeoutMs),
         },

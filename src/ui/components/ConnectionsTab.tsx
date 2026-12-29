@@ -915,10 +915,10 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
               </li>
               <li>
                 Under <strong>Apps → New Connection</strong>, create a connection named{' '}
-                <code>Antigravity</code> and copy the one-time <strong>Setup Token</strong>.
+                <code>Personal Finance</code> and copy the one-time <strong>Setup Token</strong>.
               </li>
               <li>
-                Paste the token below—Antigravity will claim it once, encrypt the Access URL locally,
+                Paste the token below—Personal Finance will claim it once, encrypt the Access URL locally,
                 and sync all your balances, transactions, and investment holdings.
               </li>
             </ol>

@@ -1,5 +1,5 @@
 /**
- * Transparent stdio-to-HTTP MCP proxy for connecting Antigravity (or any stdio
+ * Transparent stdio-to-HTTP MCP proxy for connecting any stdio
  * MCP client) to a remote containerized Personal Finance server over `/mcp`.
  *
  * Reads newline-delimited JSON-RPC messages from stdin, forwards them to
