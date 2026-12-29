@@ -181787,7 +181787,7 @@ function formatMoney(n) {
 function safeToPayCautions(summary) {
   const notes = [];
   if (summary.pendingDebitsWithoutAvailable > 0) {
-    notes.push(`Estimated checking already reserves ${formatMoney(summary.pendingDebitsWithoutAvailable)} in pending debits where the bank provided no available balance. If current balances already include them, the payment estimate rises to ${formatMoney(summary.safeToPayIfPendingIncluded)}.`);
+    notes.push(`Estimated checking already reserves ${formatMoney(summary.pendingDebitsWithoutAvailable)} in pending debits where the bank provided no available balance. If current balances already include them, the estimated available cash rises to ${formatMoney(summary.safeToPayIfPendingIncluded)}.`);
   }
   if (summary.upcomingItems.some((item) => item.unresolvedManual)) {
     notes.push("Upcoming outflows include overdue manual bills with no matching debit. Verify whether they were paid.");
@@ -182249,7 +182249,7 @@ function createMcpServer(access = "local") {
       const windowLabel = stp.windowMode === "payday" && stp.nextPaydayDate ? `through next est. payday ${stp.nextPaydayDate} (${stp.windowDays}d)` : `next ${stp.windowDays} day(s) (through ${stp.windowEndDate})`;
       const lines = [
         `Safe-to-Pay Summary (${mode === "demo" ? "Demo Mode" : "SimpleFIN / Live"} \u2014 ${windowLabel}):`,
-        `Safe to Apply to Credit Cards: ${formatMoney(stp.safeToPayFromChecking)}`,
+        `Available Cash (above checking buffer and upcoming outflows): ${formatMoney(stp.safeToPayFromChecking)}`,
         ...safeToPayCautions(stp),
         `  Checking ${stp.pendingDebitsWithoutAvailable > 0 ? "Estimate" : "Available"}: ${formatMoney(stp.checkingAvailable)}`,
         `  \u2212 Upcoming Checking Outflows: ${formatMoney(stp.upcomingCheckingOutflows)} (${stp.upcomingItems.length} item(s))`,

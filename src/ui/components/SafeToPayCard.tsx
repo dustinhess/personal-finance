@@ -2,7 +2,7 @@
  * Checking/Savings Low Buffer & Safe-to-Pay Credit Card Card.
  *
  * Displayed on the Overview tab to show:
- * 1. How much checking cash can safely be applied toward credit card payments
+ * 1. Available Cash: checking cash that can go toward credit card payments
  *    after reserving configured low-balance buffers and upcoming checking
  *    bills/recurring transfers through the next payday (or a fixed window).
  * 2. Savings buffer health (surplus above buffer or shortfall).
@@ -233,7 +233,7 @@ export const SafeToPayCard: React.FC<SafeToPayCardProps> = ({
         <div className={`pf-stp-hero ${isShortfall ? 'pf-stp-hero-warn' : ''}`}>
           <div className="pf-stp-hero-main">
             <div className="pf-stp-hero-label">
-              {uncertain || overdue.length ? 'Estimated Card Payment' : 'Safe to Apply to Credit Cards'}
+              {uncertain || overdue.length ? 'Estimated Available Cash' : 'Available Cash'}
               <span className="pf-stp-window-tag">
                 <Calendar size={11} />
                 Through {fmtShortDate(safeToPay.windowEndDate)} ({safeToPay.windowDays}d)
@@ -302,8 +302,8 @@ export const SafeToPayCard: React.FC<SafeToPayCardProps> = ({
           <div>
             Some banks supplied only a current balance. The checking estimate reserves{' '}
             <strong>{fmtMoney(safeToPay.pendingDebitsWithoutAvailable)}</strong> for pending debits
-            on those accounts. If the balances already include those debits, the payment estimate
-            is <strong>{fmtMoney(safeToPay.safeToPayIfPendingIncluded)}</strong>. Verify available
+            on those accounts. If the balances already include those debits, the estimated available
+            cash is <strong>{fmtMoney(safeToPay.safeToPayIfPendingIncluded)}</strong>. Verify available
             balances before paying.
           </div>
         </div>
