@@ -5,4 +5,4 @@
  * server and React UI report the exact same version string.
  */
 
-export const APP_VERSION = '2026.12.29.11';
+export const APP_VERSION = '2026.12.29.12';
