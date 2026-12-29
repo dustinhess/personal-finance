@@ -2555,3 +2555,89 @@ body,
     min-width: 0;
   }
 }
+
+/* -------------------------------------------------------------------------
+ * Scroll hints: desktop only (phones scroll the page instead). See scrollHints.ts.
+ * ------------------------------------------------------------------------- */
+
+@media (min-width: 641px) {
+  :root {
+    --pf-scroll-shade: rgba(15, 23, 42, 0.2);
+  }
+
+  [data-theme="dark"] {
+    --pf-scroll-shade: rgba(0, 0, 0, 0.6);
+  }
+
+  [data-more-down]::after {
+    content: '';
+    display: block;
+    flex-shrink: 0;
+    position: sticky;
+    left: 0;
+    bottom: calc(-1 * var(--pf-box-pad, 0px));
+    height: 24px;
+    margin-top: calc(-24px - var(--pf-box-gap, 0px));
+    background: linear-gradient(transparent, var(--pf-scroll-shade));
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  /* Tables shade under their pinned headers instead. */
+  [data-more-up]:not(.pf-table-wrap, .pf-panel)::before {
+    content: '';
+    display: block;
+    flex-shrink: 0;
+    position: sticky;
+    top: 0;
+    height: 14px;
+    margin-bottom: calc(-14px - var(--pf-box-gap, 0px));
+    background: linear-gradient(var(--pf-scroll-shade), transparent);
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  /* A strip below the header: shadows on collapsed table cells don't paint reliably. */
+  .pf-table-wrap[data-more-up] .pf-table thead th::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: 10px;
+    background: linear-gradient(var(--pf-scroll-shade), transparent);
+    pointer-events: none;
+  }
+
+  [data-more-right] {
+    mask-image: linear-gradient(to left, transparent, #000 32px);
+  }
+
+  [data-more-left] {
+    mask-image: linear-gradient(to right, transparent, #000 32px);
+  }
+
+  [data-more-left][data-more-right] {
+    mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+  }
+}
+
+/* A classic scrollbar stays on screen even when the system hides overlay scrollbars.
+   Don't add scrollbar-width/color here: Chrome would then ignore these rules. */
+@media (min-width: 641px) and (hover: hover) and (pointer: fine) {
+  [data-scrollbox]::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  [data-scrollbox]::-webkit-scrollbar-thumb {
+    background: var(--pf-text-subtle);
+    background-clip: padding-box;
+    border: 2px solid transparent;
+    border-radius: 6px;
+  }
+
+  [data-scrollbox]::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
