@@ -157956,7 +157956,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-var KEYCHAIN_SERVICE = "antigravity-personal-finance-plugin";
+var KEYCHAIN_SERVICE = /^[\w.-]+$/.test(process.env.PERSONAL_FINANCE_KEYCHAIN_SERVICE ?? "") ? process.env.PERSONAL_FINANCE_KEYCHAIN_SERVICE : "personal-finance";
 var KEYCHAIN_ACCOUNT = "local-master-key";
 var KEYFILE_NAME = ".master.key";
 var HEX_KEY_PATTERN = /^[0-9a-fA-F]{64}$/;
@@ -181928,13 +181928,7 @@ ${text}` : text);
 }
 var APP_URI = "ui://personal-finance/app.html";
 var PANE_META = {
-  ui: { resourceUri: APP_URI },
-  "com.google.antigravity/ui": {
-    entrypoints: [
-      { type: "aux_pane", title: "Personal Finance" },
-      { type: "global", title: "Personal Finance" }
-    ]
-  }
+  ui: { resourceUri: APP_URI }
 };
 var APP_ONLY_META4 = {
   ui: { visibility: ["app"] }

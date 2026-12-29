@@ -25,7 +25,7 @@ IMAGE=""
 ASSUME_YES=0
 FORCE_RUNNING=0
 
-KEYCHAIN_SERVICE="${PERSONAL_FINANCE_KEYCHAIN_SERVICE:-antigravity-personal-finance-plugin}"
+KEYCHAIN_SERVICE="${PERSONAL_FINANCE_KEYCHAIN_SERVICE:-personal-finance}"
 KEYCHAIN_ACCOUNT="local-master-key"
 
 usage() {

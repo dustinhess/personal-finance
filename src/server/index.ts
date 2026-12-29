@@ -179,12 +179,6 @@ const APP_URI = 'ui://personal-finance/app.html';
 
 const PANE_META = {
   ui: { resourceUri: APP_URI },
-  'com.google.antigravity/ui': {
-    entrypoints: [
-      { type: 'aux_pane', title: 'Personal Finance' },
-      { type: 'global', title: 'Personal Finance' },
-    ],
-  },
 };
 
 const APP_ONLY_META = {

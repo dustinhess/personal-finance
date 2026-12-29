@@ -1237,13 +1237,7 @@ export const AppView: React.FC = () => {
     ].join('\n');
     try {
       await app.updateModelContext({
-        content: [
-          {
-            type: 'text',
-            text,
-            _meta: { 'com.google.antigravity/ui': { label: 'Finance Snapshot' } },
-          } as { type: 'text'; text: string },
-        ],
+        content: [{ type: 'text', text }],
       });
       notify('info', 'Attached current balance snapshot to your next chat message.');
     } catch {

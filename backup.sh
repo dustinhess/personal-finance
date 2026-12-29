@@ -24,7 +24,7 @@ PASSPHRASE_FILE=""
 VOLUME=""
 IMAGE=""
 
-KEYCHAIN_SERVICE="${PERSONAL_FINANCE_KEYCHAIN_SERVICE:-antigravity-personal-finance-plugin}"
+KEYCHAIN_SERVICE="${PERSONAL_FINANCE_KEYCHAIN_SERVICE:-personal-finance}"
 KEYCHAIN_ACCOUNT="local-master-key"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

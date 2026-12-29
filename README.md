@@ -244,7 +244,7 @@ podman start personal-finance
 
 With the systemd unit, use `systemctl --user stop personal-finance` and `start` instead. On a new computer, take the script out of the archive with `tar -xzf <archive> restore.sh`, run the same restore command before starting the app for the first time, then open it at the same address so your passkey still works.
 
-The archive is **not encrypted**. Anyone who has it can read your financial records. The passphrase protects only the exported master key. Store backups somewhere private. If you use Docker, replace `podman` with `docker`, and set `PF_ENGINE=docker` if both are installed. If you run the server without a container, or with a bind mount your user can read, pass `--data-dir <dir>` instead of `--volume`. Run either script with `--help` for the other options.
+The archive is **not encrypted**. Anyone who has it can read your financial records. The passphrase protects only the exported master key. Store backups somewhere private. If you use Docker, replace `podman` with `docker`, and set `PF_ENGINE=docker` if both are installed. If you run the server without a container, or with a bind mount your user can read, pass `--data-dir <dir>` instead of `--volume`. Run either script with `--help` for the other options. On macOS without a container, the master key is kept in the Keychain under the service `personal-finance`; if your key is stored under another name, set `PERSONAL_FINANCE_KEYCHAIN_SERVICE` to it for the server and both scripts.
 
 ## Features
 

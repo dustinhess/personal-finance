@@ -14,7 +14,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const KEYCHAIN_SERVICE = 'antigravity-personal-finance-plugin';
+// Same override as backup.sh and restore.sh. The name goes into a `security -i` command line,
+// so anything but a plain token is ignored.
+const KEYCHAIN_SERVICE = /^[\w.-]+$/.test(process.env.PERSONAL_FINANCE_KEYCHAIN_SERVICE ?? '')
+  ? process.env.PERSONAL_FINANCE_KEYCHAIN_SERVICE!
+  : 'personal-finance';
 const KEYCHAIN_ACCOUNT = 'local-master-key';
 const KEYFILE_NAME = '.master.key';
 const HEX_KEY_PATTERN = /^[0-9a-fA-F]{64}$/;
