@@ -100,19 +100,20 @@ Run `./backup.sh --help` or `./restore.sh --help` for `--data-dir`, `--out`, `--
 
 ## Self-Hosting (Container & iOS PWA)
 
+> **Network scope:** Self-hosted HTTP/PWA mode is **intended to run on an internal trusted LAN or private VPN (such as Tailscale)** behind HTTPS—do not expose it directly to the public internet.
+
 You can run Personal Finance in a container (see [Containerfile](Containerfile)) to use the dashboard as an iOS/desktop Home Screen PWA while sharing the same SQLite database with Antigravity over HTTPS.
 
 - **Image builds:** Tag releases pushed to GitHub build and publish `ghcr.io/<owner>/<repo>:latest` and `:<version>` via `.github/workflows/container.yml`.
 - **Environment variables:**
   - `PF_DATA_DIR` (default `/data`): directory holding `finance.db` and `.master.key`.
   - `PF_HTTP_HOST` / `PF_HTTP_PORT` (default `0.0.0.0:3847` in container).
-  - `PF_ORIGIN`: public HTTPS origin (e.g. `https://finance.example.org`).
+  - `PF_ORIGIN`: HTTPS origin on your trusted LAN/VPN (e.g. `https://finance.example.org`).
   - `PF_RP_ID`: WebAuthn Relying Party ID (defaults to `PF_ORIGIN` hostname).
   - `PF_SESSION_DAYS` (default `90`): rolling session cookie lifetime.
   - `PF_SESSION_SECRET`: optional HMAC-SHA256 signing secret (otherwise persisted in SQLite `settings`).
-  - `PF_BOOTSTRAP_TOKEN`: optional one-time setup token for registering the first passkey (otherwise generated and logged once on startup).
   - `PF_MCP_TOKEN`: bearer token enabling stateless Streamable HTTP MCP at `/mcp`.
-- **Passkeys & sharing (Bitwarden-compatible):** On first start with zero passkeys, open `PF_ORIGIN`, enter the one-time setup token, and save an `owner` passkey (Bitwarden, iCloud Keychain, or a security key). Public registration locks automatically after the first enrollment. From **Passkeys** in the header, owners can generate **one-time-use enrollment URLs** (`/?enroll=<token>`, hashed in SQLite and expiring after 1 hour, 24 hours, or 7 days) assigned either **Owner (full access)** or **Read-only** rights. Read-only passkeys can view accounts, transactions, investments, budgets, and reports, while all mutating API tools and passkey management are blocked server-side. Deleting a passkey immediately invalidates its active sessions (the last remaining owner passkey cannot be deleted). Run `node dist/server.mjs --reset-passkeys --data-dir=/data` if you ever need to clear passkeys and re-enable setup.
+- **Passkeys & sharing (Bitwarden-compatible):** On first start with zero passkeys, open `PF_ORIGIN` on your trusted LAN to go straight to the passkey setup screen and enroll the `owner` passkey (Bitwarden, iCloud Keychain, or a security key). Public registration locks automatically immediately afterward (atomically, so only the first enrollment succeeds). From **Passkeys** in the header, owners can generate **one-time-use enrollment URLs** (`/?enroll=<token>`, hashed in SQLite and expiring after 1 hour, 24 hours, or 7 days) assigned either **Owner (full access)** or **Read-only** rights. Read-only passkeys can view accounts, transactions, investments, budgets, and reports, while all mutating API tools and passkey management are blocked server-side. Deleting a passkey immediately invalidates its active sessions (the last remaining owner passkey cannot be deleted). Run `node dist/server.mjs --reset-passkeys --data-dir=/data` if you ever need to clear passkeys and re-enable setup.
 - **Connecting Antigravity to the container:** Create `~/.config/personal-finance/remote.json` with mode `0600`:
   ```json
   { "url": "https://finance.example.org", "token": "<PF_MCP_TOKEN>" }

@@ -32,7 +32,6 @@ for (const theme of ['light', 'dark']) {
     writeFileSync(join(dataDir, '.master.key'), randomBytes(32).toString('hex'), { mode: 0o600 });
 
     const { spawn } = await import('node:child_process');
-    const bootstrapToken = randomBytes(16).toString('hex');
     const sessionSecret = randomBytes(32).toString('hex');
 
     const serverProc = spawn(
@@ -48,7 +47,6 @@ for (const theme of ['light', 'dark']) {
           ...process.env,
           PF_HTTP_HOST: '127.0.0.1',
           PF_HTTP_PORT: '0',
-          PF_BOOTSTRAP_TOKEN: bootstrapToken,
           PF_SESSION_SECRET: sessionSecret,
           PF_RP_ID: '127.0.0.1',
         },
@@ -89,10 +87,12 @@ for (const theme of ['light', 'dark']) {
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
 
-    // 1. Unauthenticated visit shows first-run setup UI.
+    // 1. Unauthenticated first-run visit opens directly to passkey setup (no setup token required).
     await page.goto(origin);
     await page.getByRole('heading', { name: 'Personal Finance' }).waitFor();
-    await page.getByText('One-time setup token').waitFor();
+    await page.getByLabel('Passkey label').waitFor();
+    await page.getByRole('button', { name: 'Create passkey & sign in' }).waitFor();
+    assert.equal(await page.locator('#setup-token').count(), 0);
     mkdirSync(SHOTS, { recursive: true });
     await page.screenshot({ path: join(SHOTS, `pwa-setup-${theme}.png`) });
 

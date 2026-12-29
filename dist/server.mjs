@@ -168466,10 +168466,42 @@ var FinanceStore = class {
       cred.publicKey,
       Math.max(0, Math.trunc(cred.counter)),
       JSON.stringify(cred.transports),
-      safeLabel,
+      cred.label.trim().slice(0, 80) || "Passkey",
       role,
       now
     );
+  }
+  /**
+   * Atomically saves the first `owner` passkey only when `webauthn_credentials`
+   * is empty. Returns false if another request already completed setup.
+   */
+  saveFirstWebAuthnCredentialIfEmpty(cred) {
+    const safeLabel = cred.label.trim().slice(0, 80) || "Owner Passkey";
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db.prepare("SELECT COUNT(*) AS count FROM webauthn_credentials").get();
+      if (Number(row.count) > 0) {
+        this.db.exec("ROLLBACK");
+        return false;
+      }
+      this.db.prepare(
+        `INSERT INTO webauthn_credentials (credential_id, public_key, counter, transports, label, role, created_at, last_used_at)
+           VALUES (?, ?, ?, ?, ?, 'owner', ?, NULL)`
+      ).run(
+        cred.credentialId,
+        cred.publicKey,
+        Math.max(0, Math.trunc(cred.counter)),
+        JSON.stringify(cred.transports),
+        safeLabel,
+        now
+      );
+      this.db.exec("COMMIT");
+      return true;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
   }
   updateWebAuthnCounter(credentialId, counter) {
     const now = (/* @__PURE__ */ new Date()).toISOString();
@@ -178914,8 +178946,7 @@ function resolveWebAuthConfig(host, port) {
     rpId,
     origin,
     sessionDays,
-    sessionSecret: process.env.PF_SESSION_SECRET?.trim() || void 0,
-    bootstrapToken: process.env.PF_BOOTSTRAP_TOKEN?.trim() || void 0
+    sessionSecret: process.env.PF_SESSION_SECRET?.trim() || void 0
   };
 }
 function constantTimeEqual(a, b) {
@@ -178950,7 +178981,6 @@ var WebAuthManager = class {
   secureCookie;
   store;
   sessionSecret;
-  bootstrapToken;
   challenges = /* @__PURE__ */ new Map();
   constructor(store2, config2, logStartup) {
     this.store = store2;
@@ -178960,14 +178990,8 @@ var WebAuthManager = class {
     this.secureCookie = this.origin.startsWith("https://");
     this.sessionSecret = this.loadSessionSecret(config2.sessionSecret);
     if (this.store.listWebAuthnCredentials().length === 0) {
-      this.bootstrapToken = config2.bootstrapToken || crypto5.randomBytes(24).toString("hex");
-      if (!config2.bootstrapToken) {
-        const msg = `[personal-finance] No passkeys registered yet. One-time setup token: ${this.bootstrapToken}
-[personal-finance] Open ${this.origin} to enroll your first passkey. Registration locks automatically afterward.`;
-        (logStartup ?? console.error)(msg);
-      }
-    } else {
-      this.bootstrapToken = null;
+      const msg = `[personal-finance] No passkeys registered yet. Open ${this.origin} on your trusted LAN to create the owner passkey. Registration locks automatically afterward.`;
+      (logStartup ?? console.error)(msg);
     }
   }
   loadSessionSecret(envSecret) {
@@ -179112,10 +179136,6 @@ var WebAuthManager = class {
     }
     return status;
   }
-  validateBootstrapToken(token) {
-    if (!this.bootstrapToken || !token || typeof token !== "string") return false;
-    return constantTimeEqual(token.trim(), this.bootstrapToken);
-  }
   // -------------------------------------------------------------------------
   // One-Time Enrollment Invites
   // -------------------------------------------------------------------------
@@ -179188,6 +179208,7 @@ var WebAuthManager = class {
       label: extra?.label,
       role: extra?.role,
       inviteId: extra?.inviteId,
+      firstRun: extra?.firstRun,
       expiresAt: Date.now() + CHALLENGE_TTL_MS
     });
     return id;
@@ -179202,20 +179223,13 @@ var WebAuthManager = class {
   }
   /**
    * Authorizes a registration request:
-   * - If zero passkeys exist, requires the one-time setup token (grants `owner`).
+   * - If zero passkeys exist, allows direct first-run setup on the trusted LAN (grants `owner`).
    * - If `inviteToken` is provided, validates the one-time invite link (bound role).
    * - Otherwise requires an authenticated `owner` session.
    */
   canRegister(req, opts) {
     if (!this.hasPasskeys()) {
-      if (!this.validateBootstrapToken(opts?.setupToken)) {
-        return {
-          ok: false,
-          status: 403,
-          error: "Invalid setup token. Check the server startup log for the one-time token."
-        };
-      }
-      return { ok: true, role: "owner" };
+      return { ok: true, role: "owner", firstRun: true };
     }
     if (opts?.inviteToken) {
       const invite = this.inspectInvite(opts.inviteToken);
@@ -179264,7 +179278,8 @@ var WebAuthManager = class {
     const challengeId = this.saveChallenge("registration", options.challenge, {
       label: safeLabel,
       role,
-      inviteId: params.inviteId
+      inviteId: params.inviteId,
+      firstRun: params.firstRun
     });
     return { challengeId, options, role, label: safeLabel };
   }
@@ -179304,6 +179319,11 @@ var WebAuthManager = class {
       const saved = this.store.consumeWebAuthnInviteAndSaveCredential(pending.inviteId, credRecord);
       if (!saved) {
         return { ok: false, status: 410, error: "This enrollment link has expired or already been used." };
+      }
+    } else if (pending.firstRun) {
+      const saved = this.store.saveFirstWebAuthnCredentialIfEmpty(credRecord);
+      if (!saved) {
+        return { ok: false, status: 403, error: "Passkey registration is already locked." };
       }
     } else {
       this.store.saveWebAuthnCredential(credRecord);
@@ -180108,11 +180128,9 @@ function buildPwaHostHtml() {
           authBody.innerHTML = '';
 
           if (status.needsSetup) {
-            authSubtitle.textContent = 'First-time setup. Enroll a passkey in Bitwarden or your device to lock this server.';
+            authSubtitle.textContent = 'First-time setup. Create the owner passkey in Bitwarden or your device to lock this server.';
             const form = document.createElement('form');
             form.innerHTML =
-              '<label for="setup-token">One-time setup token</label>' +
-              '<input id="setup-token" type="password" autocomplete="off" required placeholder="From server startup log" />' +
               '<label for="passkey-label">Passkey label</label>' +
               '<input id="passkey-label" type="text" value="Bitwarden" maxlength="80" />' +
               '<button class="primary" type="submit">Create passkey &amp; sign in</button>';
@@ -180122,11 +180140,10 @@ function buildPwaHostHtml() {
               btn.disabled = true;
               setMsg(authError, '');
               try {
-                const setupToken = document.getElementById('setup-token').value.trim();
                 const label = document.getElementById('passkey-label').value.trim() || 'Passkey';
                 const { challengeId, options } = await apiJson('/auth/register/options', {
                   method: 'POST',
-                  body: JSON.stringify({ setupToken, label }),
+                  body: JSON.stringify({ label }),
                 });
                 const cred = await navigator.credentials.create({ publicKey: toCreationOptions(options) });
                 if (!cred) throw new Error('Passkey creation was cancelled.');
@@ -180473,8 +180490,7 @@ async function startHttpServer(options) {
     rpId: options.authConfig?.rpId ?? defaultAuth.rpId,
     origin: options.authConfig?.origin ?? defaultAuth.origin,
     sessionDays: options.authConfig?.sessionDays ?? defaultAuth.sessionDays,
-    sessionSecret: options.authConfig?.sessionSecret ?? defaultAuth.sessionSecret,
-    bootstrapToken: options.authConfig?.bootstrapToken ?? defaultAuth.bootstrapToken
+    sessionSecret: options.authConfig?.sessionSecret ?? defaultAuth.sessionSecret
   };
   const webAuth = new WebAuthManager(options.store, mergedAuth, options.logStartup);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -180592,7 +180608,6 @@ async function startHttpServer(options) {
       if (method === "POST" && pathname === "/auth/register/options") {
         const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
         const gate = webAuth.canRegister(req, {
-          setupToken: body.setupToken,
           inviteToken: body.inviteToken,
           role: body.role
         });
@@ -180603,7 +180618,8 @@ async function startHttpServer(options) {
         const started = await webAuth.beginRegistration({
           label: body.label ?? gate.defaultLabel,
           role: gate.role,
-          inviteId: gate.inviteId
+          inviteId: gate.inviteId,
+          firstRun: gate.firstRun
         });
         sendJson(res, 200, started);
         return;

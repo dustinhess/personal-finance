@@ -808,11 +808,9 @@ function buildPwaHostHtml(): string {
           authBody.innerHTML = '';
 
           if (status.needsSetup) {
-            authSubtitle.textContent = 'First-time setup. Enroll a passkey in Bitwarden or your device to lock this server.';
+            authSubtitle.textContent = 'First-time setup. Create the owner passkey in Bitwarden or your device to lock this server.';
             const form = document.createElement('form');
             form.innerHTML =
-              '<label for="setup-token">One-time setup token</label>' +
-              '<input id="setup-token" type="password" autocomplete="off" required placeholder="From server startup log" />' +
               '<label for="passkey-label">Passkey label</label>' +
               '<input id="passkey-label" type="text" value="Bitwarden" maxlength="80" />' +
               '<button class="primary" type="submit">Create passkey &amp; sign in</button>';
@@ -822,11 +820,10 @@ function buildPwaHostHtml(): string {
               btn.disabled = true;
               setMsg(authError, '');
               try {
-                const setupToken = document.getElementById('setup-token').value.trim();
                 const label = document.getElementById('passkey-label').value.trim() || 'Passkey';
                 const { challengeId, options } = await apiJson('/auth/register/options', {
                   method: 'POST',
-                  body: JSON.stringify({ setupToken, label }),
+                  body: JSON.stringify({ label }),
                 });
                 const cred = await navigator.credentials.create({ publicKey: toCreationOptions(options) });
                 if (!cred) throw new Error('Passkey creation was cancelled.');
@@ -1176,7 +1173,6 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
     origin: options.authConfig?.origin ?? defaultAuth.origin,
     sessionDays: options.authConfig?.sessionDays ?? defaultAuth.sessionDays,
     sessionSecret: options.authConfig?.sessionSecret ?? defaultAuth.sessionSecret,
-    bootstrapToken: options.authConfig?.bootstrapToken ?? defaultAuth.bootstrapToken,
   };
   const webAuth = new WebAuthManager(options.store, mergedAuth, options.logStartup);
 
@@ -1313,13 +1309,11 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
 
       if (method === 'POST' && pathname === '/auth/register/options') {
         const body = await readJsonBody<{
-          setupToken?: string;
           inviteToken?: string;
           label?: string;
           role?: PasskeyRole;
         }>(req, MAX_AUTH_BODY_BYTES);
         const gate = webAuth.canRegister(req, {
-          setupToken: body.setupToken,
           inviteToken: body.inviteToken,
           role: body.role,
         });
@@ -1331,6 +1325,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           label: body.label ?? gate.defaultLabel,
           role: gate.role,
           inviteId: gate.inviteId,
+          firstRun: gate.firstRun,
         });
         sendJson(res, 200, started);
         return;

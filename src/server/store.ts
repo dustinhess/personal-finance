@@ -8541,10 +8541,53 @@ export class FinanceStore {
         cred.publicKey,
         Math.max(0, Math.trunc(cred.counter)),
         JSON.stringify(cred.transports),
-        safeLabel,
+        cred.label.trim().slice(0, 80) || 'Passkey',
         role,
         now,
       );
+  }
+
+  /**
+   * Atomically saves the first `owner` passkey only when `webauthn_credentials`
+   * is empty. Returns false if another request already completed setup.
+   */
+  public saveFirstWebAuthnCredentialIfEmpty(cred: {
+    credentialId: string;
+    publicKey: string;
+    counter: number;
+    transports: string[];
+    label: string;
+  }): boolean {
+    const safeLabel = cred.label.trim().slice(0, 80) || 'Owner Passkey';
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.prepare('SELECT COUNT(*) AS count FROM webauthn_credentials').get() as {
+        count: number;
+      };
+      if (Number(row.count) > 0) {
+        this.db.exec('ROLLBACK');
+        return false;
+      }
+      this.db
+        .prepare(
+          `INSERT INTO webauthn_credentials (credential_id, public_key, counter, transports, label, role, created_at, last_used_at)
+           VALUES (?, ?, ?, ?, ?, 'owner', ?, NULL)`,
+        )
+        .run(
+          cred.credentialId,
+          cred.publicKey,
+          Math.max(0, Math.trunc(cred.counter)),
+          JSON.stringify(cred.transports),
+          safeLabel,
+          now,
+        );
+      this.db.exec('COMMIT');
+      return true;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   public updateWebAuthnCounter(credentialId: string, counter: number): void {

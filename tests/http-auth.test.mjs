@@ -26,7 +26,6 @@ function makeTestMcpServer(store) {
 
 test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP bearer token', async (t) => {
   const store = await createStore(t);
-  const bootstrapToken = randomBytes(16).toString('hex');
   const mcpToken = randomBytes(16).toString('hex');
   const sessionSecret = randomBytes(32).toString('hex');
 
@@ -42,7 +41,6 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
       rpId: 'localhost',
       origin: 'http://localhost:3847',
       sessionSecret,
-      bootstrapToken,
       sessionDays: 90,
     },
     logStartup: () => {},
@@ -101,22 +99,11 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   assert.equal(status0.needsSetup, true);
   assert.equal(status0.hasPasskeys, false);
 
-  // Registration requires the one-time setup token when zero passkeys exist.
-  assert.equal(
-    (
-      await fetch(`${base}/auth/register/options`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: origin },
-        body: JSON.stringify({ setupToken: 'wrong-token', label: 'Phone' }),
-      })
-    ).status,
-    403,
-  );
-
+  // First-run registration opens directly with zero passkeys (no setup token required).
   const okReg = await fetch(`${base}/auth/register/options`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: origin },
-    body: JSON.stringify({ setupToken: bootstrapToken, label: 'Bitwarden' }),
+    body: JSON.stringify({ label: 'Bitwarden' }),
   });
   assert.equal(okReg.status, 200);
   const regPayload = await okReg.json();
@@ -125,21 +112,31 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   assert.equal(regPayload.options.authenticatorSelection.residentKey, 'required');
   assert.equal(regPayload.options.authenticatorSelection.authenticatorAttachment, undefined);
 
-  // Store an owner passkey; public registration locks permanently even with bootstrap token.
-  store.saveWebAuthnCredential({
+  // Atomic first-run save succeeds once, then refuses any second attempt.
+  const firstSaved = store.saveFirstWebAuthnCredentialIfEmpty({
     credentialId: 'owner-1',
     publicKey: Buffer.from('placeholder-key').toString('base64url'),
     counter: 0,
     transports: ['internal', 'hybrid'],
     label: 'Owner Bitwarden',
-    role: 'owner',
   });
+  assert.equal(firstSaved, true);
+  const secondSaved = store.saveFirstWebAuthnCredentialIfEmpty({
+    credentialId: 'owner-race',
+    publicKey: Buffer.from('attacker-key').toString('base64url'),
+    counter: 0,
+    transports: ['hybrid'],
+    label: 'Attacker',
+  });
+  assert.equal(secondSaved, false);
+
+  // Once a passkey exists, unauthenticated registration is permanently locked.
   assert.equal(
     (
       await fetch(`${base}/auth/register/options`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: origin },
-        body: JSON.stringify({ setupToken: bootstrapToken, label: 'Attacker' }),
+        body: JSON.stringify({ label: 'Attacker' }),
       })
     ).status,
     403,

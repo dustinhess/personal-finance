@@ -4,9 +4,11 @@
  * cookies for the containerized Personal Finance HTTP/PWA server.
  *
  * Security model:
- * - First-run registration: when zero passkeys exist, registration requires the
- *   one-time bootstrap token (`PF_BOOTSTRAP_TOKEN` or a random token logged once
- *   on startup to stderr) and creates an `owner` passkey.
+ * - Designed for an internal trusted LAN or private VPN (e.g. Tailscale) behind
+ *   HTTPS, not public internet exposure.
+ * - First-run registration: when zero passkeys exist, opening the server shows
+ *   the passkey setup screen directly and enrolls the first `owner` passkey
+ *   atomically.
  * - Locked afterward: once at least one passkey is registered, public
  *   registration closes permanently. Additional passkeys require either:
  *   1. An authenticated `owner` session registering directly on this device, or
@@ -46,7 +48,6 @@ export interface WebAuthConfig {
   origin: string;
   sessionDays: number;
   sessionSecret?: string;
-  bootstrapToken?: string;
 }
 
 interface PendingChallenge {
@@ -55,6 +56,7 @@ interface PendingChallenge {
   label?: string;
   role?: PasskeyRole;
   inviteId?: string;
+  firstRun?: boolean;
   expiresAt: number;
 }
 
@@ -123,7 +125,6 @@ export function resolveWebAuthConfig(host: string, port: number): WebAuthConfig 
     origin,
     sessionDays,
     sessionSecret: process.env.PF_SESSION_SECRET?.trim() || undefined,
-    bootstrapToken: process.env.PF_BOOTSTRAP_TOKEN?.trim() || undefined,
   };
 }
 
@@ -163,7 +164,6 @@ export class WebAuthManager {
   public secureCookie: boolean;
   private readonly store: FinanceStore;
   private readonly sessionSecret: Buffer;
-  private readonly bootstrapToken: string | null;
   private readonly challenges = new Map<string, PendingChallenge>();
 
   constructor(store: FinanceStore, config: WebAuthConfig, logStartup?: (message: string) => void) {
@@ -175,15 +175,9 @@ export class WebAuthManager {
     this.sessionSecret = this.loadSessionSecret(config.sessionSecret);
 
     if (this.store.listWebAuthnCredentials().length === 0) {
-      this.bootstrapToken = config.bootstrapToken || crypto.randomBytes(24).toString('hex');
-      if (!config.bootstrapToken) {
-        const msg =
-          `[personal-finance] No passkeys registered yet. One-time setup token: ${this.bootstrapToken}\n` +
-          `[personal-finance] Open ${this.origin} to enroll your first passkey. Registration locks automatically afterward.`;
-        (logStartup ?? console.error)(msg);
-      }
-    } else {
-      this.bootstrapToken = null;
+      const msg =
+        `[personal-finance] No passkeys registered yet. Open ${this.origin} on your trusted LAN to create the owner passkey. Registration locks automatically afterward.`;
+      (logStartup ?? console.error)(msg);
     }
   }
 
@@ -351,11 +345,6 @@ export class WebAuthManager {
     return status;
   }
 
-  public validateBootstrapToken(token: string | undefined): boolean {
-    if (!this.bootstrapToken || !token || typeof token !== 'string') return false;
-    return constantTimeEqual(token.trim(), this.bootstrapToken);
-  }
-
   // -------------------------------------------------------------------------
   // One-Time Enrollment Invites
   // -------------------------------------------------------------------------
@@ -434,7 +423,7 @@ export class WebAuthManager {
   private saveChallenge(
     kind: 'registration' | 'authentication',
     challenge: string,
-    extra?: { label?: string; role?: PasskeyRole; inviteId?: string },
+    extra?: { label?: string; role?: PasskeyRole; inviteId?: string; firstRun?: boolean },
   ): string {
     this.pruneChallenges();
     const id = crypto.randomBytes(16).toString('base64url');
@@ -444,6 +433,7 @@ export class WebAuthManager {
       label: extra?.label,
       role: extra?.role,
       inviteId: extra?.inviteId,
+      firstRun: extra?.firstRun,
       expiresAt: Date.now() + CHALLENGE_TTL_MS,
     });
     return id;
@@ -460,25 +450,18 @@ export class WebAuthManager {
 
   /**
    * Authorizes a registration request:
-   * - If zero passkeys exist, requires the one-time setup token (grants `owner`).
+   * - If zero passkeys exist, allows direct first-run setup on the trusted LAN (grants `owner`).
    * - If `inviteToken` is provided, validates the one-time invite link (bound role).
    * - Otherwise requires an authenticated `owner` session.
    */
   public canRegister(
     req: IncomingMessage,
-    opts?: { setupToken?: string; inviteToken?: string; role?: unknown },
+    opts?: { inviteToken?: string; role?: unknown },
   ):
-    | { ok: true; role: PasskeyRole; inviteId?: string; defaultLabel?: string }
+    | { ok: true; role: PasskeyRole; inviteId?: string; defaultLabel?: string; firstRun?: boolean }
     | { ok: false; status: number; error: string } {
     if (!this.hasPasskeys()) {
-      if (!this.validateBootstrapToken(opts?.setupToken)) {
-        return {
-          ok: false,
-          status: 403,
-          error: 'Invalid setup token. Check the server startup log for the one-time token.',
-        };
-      }
-      return { ok: true, role: 'owner' };
+      return { ok: true, role: 'owner', firstRun: true };
     }
 
     if (opts?.inviteToken) {
@@ -504,7 +487,9 @@ export class WebAuthManager {
     };
   }
 
-  public async beginRegistration(params: { label?: string; role?: PasskeyRole; inviteId?: string } = {}) {
+  public async beginRegistration(
+    params: { label?: string; role?: PasskeyRole; inviteId?: string; firstRun?: boolean } = {},
+  ) {
     const existing = this.store.listWebAuthnCredentials();
     const role: PasskeyRole = params.role === 'readonly' ? 'readonly' : 'owner';
     const safeLabel =
@@ -539,6 +524,7 @@ export class WebAuthManager {
       label: safeLabel,
       role,
       inviteId: params.inviteId,
+      firstRun: params.firstRun,
     });
     return { challengeId, options, role, label: safeLabel };
   }
@@ -587,6 +573,11 @@ export class WebAuthManager {
       const saved = this.store.consumeWebAuthnInviteAndSaveCredential(pending.inviteId, credRecord);
       if (!saved) {
         return { ok: false as const, status: 410, error: 'This enrollment link has expired or already been used.' };
+      }
+    } else if (pending.firstRun) {
+      const saved = this.store.saveFirstWebAuthnCredentialIfEmpty(credRecord);
+      if (!saved) {
+        return { ok: false as const, status: 403, error: 'Passkey registration is already locked.' };
       }
     } else {
       this.store.saveWebAuthnCredential(credRecord);
