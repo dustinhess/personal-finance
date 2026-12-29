@@ -79,6 +79,7 @@ import type {
   SpendingPeriod,
 } from '../server/types.js';
 import { QUOTED_NAMES_NOTE, quotedName } from '../server/untrusted.js';
+import { AccountsPanel } from './components/AccountsPanel.js';
 import { ConnectionsTab } from './components/ConnectionsTab.js';
 import { CategoryCombobox } from './components/CategoryCombobox.js';
 import { PatternRulesPanel, usePatternRulesOpen } from './components/PatternRulesPanel.js';
@@ -629,10 +630,20 @@ export const AppView: React.FC = () => {
   const [canOpenLinks, setCanOpenLinks] = useState(false);
 
   const [data, setData] = useState<DashboardPayload | null>(null);
-  const [activeTab, setActiveTab] = usePersistedState<ActiveTab>(
+  const [activeTab, setMainTab] = usePersistedState<ActiveTab>(
     'app.activeTab',
     'overview',
-    (v): v is ActiveTab => VALID_TABS.has(v as ActiveTab),
+    (v): v is ActiveTab => DEFAULT_TAB_ORDER.includes(v as NavTab),
+  );
+  // 'connections' is a pop-in panel over the current tab, not a tab of its own.
+  const [accountsOpen, setAccountsOpen] = useState(false);
+  const accountsDirtyRef = useRef(false);
+  const setActiveTab = useCallback(
+    (tab: ActiveTab) => {
+      setAccountsOpen(tab === 'connections');
+      if (tab !== 'connections') setMainTab(tab);
+    },
+    [setMainTab],
   );
   const [periodDays, setPeriodDays] = useState(30);
   const periodDaysRef = useRef(30);
@@ -2128,6 +2139,23 @@ export const AppView: React.FC = () => {
         ? 0
         : 100;
 
+  const notificationBanner = banner && (
+        <div
+          role={banner.kind === 'error' ? 'alert' : 'status'}
+          className={`pf-banner pf-banner-${banner.kind}${bannerFading ? ' pf-banner-fading' : ''}`}
+        >
+          <div>{banner.text}</div>
+          <button
+            className="pf-btn pf-btn-sm"
+            onClick={() => setBanner(null)}
+            style={{ flexShrink: 0 }}
+          >
+            Dismiss
+          </button>
+        </div>
+      
+  );
+
   return (
     <div className="pf-shell">
       {/* Header */}
@@ -2135,8 +2163,8 @@ export const AppView: React.FC = () => {
         <div className="pf-header-util">
           {!isViewOnly && (
             <button
-              className={`pf-btn-util${data.simplefin.connected ? '' : ' pf-btn-util-primary'}${activeTab === 'connections' ? ' active' : ''}`}
-              aria-pressed={activeTab === 'connections'}
+              className={`pf-btn-util${data.simplefin.connected ? '' : ' pf-btn-util-primary'}`}
+              aria-haspopup="dialog"
               onClick={() => setActiveTab('connections')}
             >
               <SlidersHorizontal size={12} />
@@ -2236,22 +2264,8 @@ export const AppView: React.FC = () => {
       {data.currencyWarning && (
         <div role="status" className="pf-banner pf-banner-warn">{data.currencyWarning}</div>
       )}
-      {/* Notification Banner */}
-      {banner && (
-        <div
-          role={banner.kind === 'error' ? 'alert' : 'status'}
-          className={`pf-banner pf-banner-${banner.kind}${bannerFading ? ' pf-banner-fading' : ''}`}
-        >
-          <div>{banner.text}</div>
-          <button
-            className="pf-btn pf-btn-sm"
-            onClick={() => setBanner(null)}
-            style={{ flexShrink: 0 }}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+      {/* Notification Banner (shown inside the accounts panel while it is open) */}
+      {!accountsOpen && notificationBanner}
 
       {/* Demo Mode Hint */}
       {data.mode === 'demo' && activeTab === 'overview' && (
@@ -4281,18 +4295,23 @@ export const AppView: React.FC = () => {
         <ReportsTab mode={data.mode} asOf={data.asOf} callServerTool={callServerTool} notify={notify} />
       )}
 
-      {/* =================================================================== */}
-      {/* TAB 6: SIMPLEFIN SETUP & CONNECTIONS                                */}
-      {/* =================================================================== */}
-      {activeTab === 'connections' && !isViewOnly && (
-        <ConnectionsTab
-          data={data}
-          busy={busy}
-          onCallTool={callServerTool}
-          onOpenLink={openExternalLink}
-          onDashboardUpdate={applyDashboardUpdate}
-          onNotify={notify}
-        />
+      {accountsOpen && !isViewOnly && (
+        <AccountsPanel
+          title={data.simplefin.connected ? 'Manage Accounts' : 'Connect SimpleFIN'}
+          dirtyRef={accountsDirtyRef}
+          onClose={() => setAccountsOpen(false)}
+        >
+          {notificationBanner}
+          <ConnectionsTab
+            data={data}
+            busy={busy}
+            dirtyRef={accountsDirtyRef}
+            onCallTool={callServerTool}
+            onOpenLink={openExternalLink}
+            onDashboardUpdate={applyDashboardUpdate}
+            onNotify={notify}
+          />
+        </AccountsPanel>
       )}
 
       {/* Transaction / Subscription / Rule Detail Modal */}

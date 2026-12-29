@@ -1235,6 +1235,100 @@ body,
  * Transaction & Subscription Detail Modal
  * ------------------------------------------------------------------------- */
 
+/* Manage Accounts pop-in; mirrors the Access panel in the sign-in shell. */
+.pf-panel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(2, 6, 23, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* Keep the panel clear of the notch, Dynamic Island, status bar and home indicator. */
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) calc(env(safe-area-inset-right, 0px) + 12px)
+    calc(env(safe-area-inset-bottom, 0px) + 12px) calc(env(safe-area-inset-left, 0px) + 12px);
+}
+
+.pf-panel {
+  width: 100%;
+  max-width: 1120px;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--pf-bg);
+  color: var(--pf-text);
+  border: 1px solid var(--pf-border);
+  border-radius: 18px;
+  padding: 0 22px 24px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+}
+
+.pf-panel:focus {
+  outline: none;
+}
+
+/* Stays at the top of the scrolling panel so Done is always reachable. */
+.pf-panel-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin: 0 -22px 10px;
+  padding: 24px 22px 10px;
+  background: var(--pf-bg);
+}
+
+.pf-panel-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pf-panel-title-row h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.pf-panel-done {
+  background: transparent;
+  border: 1px solid var(--pf-border);
+  color: var(--pf-text);
+  border-radius: 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pf-panel-done:focus-visible {
+  outline: 2px solid var(--pf-ring);
+  outline-offset: 2px;
+}
+
+.pf-panel-header .pf-banner {
+  margin: 10px 0 0;
+  flex-wrap: wrap;
+}
+
+.pf-panel-confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .pf-panel {
+    padding: 0 14px 16px;
+  }
+
+  .pf-panel-header {
+    margin: 0 -14px 10px;
+    padding: 16px 14px 10px;
+  }
+}
+
 .pf-modal-backdrop {
   position: fixed;
   inset: 0;

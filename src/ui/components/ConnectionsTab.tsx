@@ -7,7 +7,7 @@
  * Manual Account / CSV-OFX fallback for any off-platform asset.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -36,6 +36,8 @@ import { investmentAccountSource } from './InvestmentBalanceSources.js';
 interface ConnectionsTabProps {
   data: DashboardPayload;
   busy: boolean;
+  /** Set while typed input is unsaved, so the panel can warn before closing. */
+  dirtyRef: React.RefObject<boolean>;
   onCallTool: (name: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   onOpenLink: (url: string) => Promise<void>;
   onDashboardUpdate: (dashboard: DashboardPayload) => void;
@@ -108,6 +110,7 @@ const TYPE_OPTIONS: Array<{ value: AccountType; label: string }> = [
 export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
   data,
   busy,
+  dirtyRef,
   onCallTool,
   onOpenLink,
   onDashboardUpdate,
@@ -154,6 +157,9 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
   const [manSubtype, setManSubtype] = useState('checking');
   const [manBalance, setManBalance] = useState('');
   const [manLimit, setManLimit] = useState('');
+
+  const savedInstRef = useRef('');
+  const savedLabelRef = useRef('');
 
   const handleSyncAccount = async (acc: DashboardPayload['accounts'][number]) => {
     if (acc.isDemo || acc.provider !== 'simplefin') return;
@@ -246,6 +252,15 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
     setBalanceDrafts({});
   }, [data.mode]);
 
+  useEffect(() => {
+    dirtyRef.current =
+      [setupToken, manName, manMask, manBalance, manLimit, payload].some((v) => v.trim() !== '') ||
+      manInst !== savedInstRef.current ||
+      connectionLabel !== savedLabelRef.current ||
+      allLiveAccounts.some((a) => isBalanceDraftDirty(a, balanceDrafts[a.accountId]));
+  });
+  useEffect(() => () => { dirtyRef.current = false; }, [dirtyRef]);
+
   const disabled = busy || working;
 
   const readFileText = (file: File, setter: (val: string) => void) => {
@@ -308,6 +323,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
         periodDays: data.periodDays,
       });
       if (res.dashboard) onDashboardUpdate(res.dashboard as DashboardPayload);
+      savedLabelRef.current = connectionLabel;
       setSetupToken('');
       setConnectionLabel('');
       setDataSourceCollapsed(true);
@@ -672,6 +688,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       if (res.dashboard) onDashboardUpdate(res.dashboard as DashboardPayload);
       const createdAcc = res.account as { accountId?: string } | undefined;
       if (createdAcc?.accountId && !statementText.trim()) setImportAccountId(createdAcc.accountId);
+      savedInstRef.current = manInst;
       setManName('');
       setManMask('');
       setManBalance('');

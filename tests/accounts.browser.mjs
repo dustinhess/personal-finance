@@ -41,7 +41,7 @@ test('accounts and investments in the bundled dashboard', async t => {
   };
   const browser=await chromium.launch({channel:'chrome',headless:true});
   t.after(()=>browser.close());
-  const page=await browser.newPage();
+  const page=await browser.newPage({viewport:{width:1280,height:900}});
   page.setDefaultTimeout(3000);
   await page.route('**/*',route=>route.abort());
   const errors=[];
@@ -208,7 +208,8 @@ test('accounts and investments in the bundled dashboard', async t => {
     const target=section('Optional Fallback').locator('select').last();
     await target.selectOption(card.accountId);
     await f.getByPlaceholder('Or paste CSV / OFX rows...').fill('Date,Description,Amount\n2025-01-01,Shop,-10');
-    await button('Sync').click();
+    // The header Sync sits behind the panel; dispatch it to stand in for a refresh arriving meanwhile.
+    await button('Sync').dispatchEvent('click');
     await f.getByText('Refreshed SimpleFIN dashboard.').waitFor();
     await settle();
     assert.ok(await button('Sync').isEnabled());
@@ -218,6 +219,8 @@ test('accounts and investments in the bundled dashboard', async t => {
     await target.selectOption(checking.accountId);
     assert.ok(await button('Preview Statement').isEnabled());
   });
+  await button('Done').click();
+  await button('Discard').click();
   await f.locator('.pf-tab').filter({hasText:'Investments'}).click();
   const history=section('Investment Performance');
   const savings=section('Monthly Saving Summary');
@@ -310,7 +313,6 @@ test('accounts and investments in the bundled dashboard', async t => {
       const th=el.querySelector('thead th');
       if(!th) return null;
       const style=getComputedStyle(th);
-      const wrapTop=el.getBoundingClientRect().top;
       const thTopBefore=th.getBoundingClientRect().top;
       const horizOverflow=el.scrollWidth-el.clientWidth;
       // Verify sticky positioning even when the fixture has fewer rows than max-height.
@@ -318,15 +320,17 @@ test('accounts and investments in the bundled dashboard', async t => {
       el.style.maxHeight='60px';
       el.scrollTop=120;
       const thTopAfter=th.getBoundingClientRect().top;
+      // Shorter content re-centers the pop-in panel, so compare against the wrap's position now.
+      const wrapTopAfter=el.getBoundingClientRect().top;
       el.style.maxHeight=prevMax;
-      return {position:style.position,top:style.top,wrapTop,thTopBefore,thTopAfter,horizOverflow,bg:style.backgroundColor};
+      return {position:style.position,top:style.top,wrapTopAfter,thTopBefore,thTopAfter,horizOverflow,bg:style.backgroundColor};
     });
     assert.ok(check,'expected sticky header cell');
     assert.equal(check.position,'sticky');
     assert.equal(check.top,'0px');
     assert.notEqual(check.bg,'rgba(0, 0, 0, 0)');
     assert.ok(check.horizOverflow<=1,`expected no horizontal overflow on desktop (overflow=${check.horizOverflow}px)`);
-    assert.ok(Math.abs(check.thTopAfter-check.wrapTop)<=2,`expected header pinned to top after scroll (got ${check.thTopAfter} vs ${check.wrapTop})`);
+    assert.ok(Math.abs(check.thTopAfter-check.wrapTopAfter)<=2,`expected header pinned to top after scroll (got ${check.thTopAfter} vs ${check.wrapTopAfter})`);
   });
   await t.test('account categories stacks into cards with no horizontal overflow on mobile',async()=>{
     await page.setViewportSize({width:390,height:844});
@@ -356,7 +360,7 @@ test('SimpleFIN Bridge Setup auto-collapses after connecting', async t => {
   dashboard.simplefin.connected = false;
   const browser = await chromium.launch({channel:'chrome',headless:true});
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(3000);
   await page.route('**/*', route => route.abort());
   const errors = [];

@@ -83,6 +83,9 @@ for (const theme of ['light', 'dark']) {
       const dashboard = await ui.server('app_get_dashboard');
       assert.deepEqual(dashboard.accounts.map((a) => [a.name, a.currentBalance]),
         [['E2E Checking', 1234.56]]);
+      // A saved form closes without an unsaved-changes prompt, onto up-to-date balances.
+      await app.getByRole('button', { name: 'Done' }).click();
+      await app.getByRole('dialog').waitFor({ state: 'detached' });
       await ui.tab('Accounts & Balances');
       await app.getByText('E2E Checking').first().waitFor();
     });
@@ -101,10 +104,50 @@ for (const theme of ['light', 'dark']) {
       await ui.shot('credit-limit-form');
       await form.getByRole('button', { name: 'Add Account', exact: true }).click();
       await app.getByText('E2E Card').first().waitFor();
+      await app.getByRole('button', { name: 'Done' }).click();
+      await app.getByRole('dialog').waitFor({ state: 'detached' });
       const dashboard = await ui.server('app_get_dashboard');
       assert.equal(dashboard.accounts.find((a) => a.name === 'E2E Card').creditLimit, 5000);
     });
 
     ui.assertNoErrors();
+  });
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`Manage Accounts opens over the current tab and guards unsaved input (${theme})`, async (t) => {
+    const { app, page, tab, assertNoErrors, shot } = await startApp(t, theme);
+    await tab('Spending');
+    const opener = app.getByRole('button', { name: 'Connect SimpleFIN', exact: true }).first();
+    const panel = app.getByRole('dialog', { name: 'Connect SimpleFIN' });
+    const done = panel.getByRole('button', { name: 'Done' });
+
+    // Done, a click outside and Escape all close it, leaving the tab underneath.
+    for (const close of [
+      () => done.click(),
+      () => page.mouse.click(4, 500),
+      () => page.keyboard.press('Escape'),
+    ]) {
+      await opener.click();
+      await panel.waitFor();
+      await close();
+      await panel.waitFor({ state: 'detached' });
+    }
+    assert.equal(await app.locator('.pf-tab.active').innerText(), 'Spending Breakdown');
+
+    await opener.click();
+    await panel.getByPlaceholder('Paste your SimpleFIN Setup Token here...').fill('placeholder-token');
+    await done.click();
+    await panel.getByText('You have unsaved changes').waitFor();
+    await shot('accounts-unsaved');
+    await panel.getByRole('button', { name: 'Keep editing' }).click();
+    assert.equal(
+      await panel.getByPlaceholder('Paste your SimpleFIN Setup Token here...').inputValue(),
+      'placeholder-token',
+    );
+    await done.click();
+    await panel.getByRole('button', { name: 'Discard' }).click();
+    await panel.waitFor({ state: 'detached' });
+    assertNoErrors();
   });
 }

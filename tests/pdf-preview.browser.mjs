@@ -17,7 +17,7 @@ for (const theme of ['light','dark']) test(`PDF choose -> preview -> import (${t
   dashboard.simplefin.lastSyncedAt=new Date().toISOString();
   const browser=await chromium.launch({channel:'chrome',headless:true});
   t.after(()=>browser.close());
-  const page=await browser.newPage();
+  const page=await browser.newPage({viewport:{width:1280,height:1100}});
   page.setDefaultTimeout(4000);
   await page.route('**/*',route=>route.abort());
   await page.evaluate(({html,dashboard,theme})=>{
