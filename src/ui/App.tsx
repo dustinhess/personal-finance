@@ -2127,12 +2127,35 @@ export const AppView: React.FC = () => {
     <div className="pf-shell">
       {/* Header */}
       <header className="pf-header">
-        <div className="pf-header-top">
+        <div className="pf-header-util">
+          {!isViewOnly && (
+            <button
+              className={`pf-btn-util${data.simplefin.connected ? '' : ' pf-btn-util-primary'}${activeTab === 'connections' ? ' active' : ''}`}
+              aria-pressed={activeTab === 'connections'}
+              onClick={() => setActiveTab('connections')}
+            >
+              <SlidersHorizontal size={12} />
+              {data.simplefin.connected ? 'Manage Accounts' : 'Connect SimpleFIN'}
+            </button>
+          )}
+          {canManagePasskeys && (
+            <button
+              type="button"
+              className="pf-btn-util"
+              onClick={() => window.parent.postMessage({ type: 'pf:open-passkeys' }, '*')}
+            >
+              <KeyRound size={12} />
+              {isViewOnly ? 'Account' : 'Passkeys'}
+            </button>
+          )}
+        </div>
+
+        <div className="pf-header-main">
           <div className="pf-brand">
             <div className="pf-brand-icon">
               <Wallet size={18} />
             </div>
-            <div>
+            <div className="pf-brand-text">
               <h1>Personal Finance</h1>
               <div className="pf-brand-meta">
                 <span
@@ -2149,67 +2172,44 @@ export const AppView: React.FC = () => {
                   </span>
                 )}
               </div>
+              {data.mode === 'live' && (busy || lastUpdatedLabel) && (
+                <span
+                  className="pf-last-updated"
+                  title={
+                    !busy && cachedSyncNotice && data.simplefin.lastSyncedAt
+                      ? `Last polled SimpleFIN: ${new Date(data.simplefin.lastSyncedAt).toLocaleString()} — ${cachedSyncNotice.note}`
+                      : data.simplefin.lastSyncedAt &&
+                          Number.isFinite(Date.parse(data.simplefin.lastSyncedAt))
+                        ? `Last synced: ${new Date(data.simplefin.lastSyncedAt).toLocaleString()}`
+                        : undefined
+                  }
+                >
+                  {busy
+                    ? 'Syncing…'
+                    : cachedSyncNotice
+                      ? `Synced ${lastUpdatedLabel} · Bank data ${cachedSyncNotice.bankUpdateLabel}`
+                      : `Updated ${lastUpdatedLabel}`}
+                </span>
+              )}
             </div>
           </div>
 
-          <div className="pf-header-util">
-            {!isViewOnly && (
+          <div className="pf-actions">
+            {canContext && (
               <button
-                className={`pf-btn-util${data.simplefin.connected ? '' : ' pf-btn-util-primary'}${activeTab === 'connections' ? ' active' : ''}`}
-                aria-pressed={activeTab === 'connections'}
-                onClick={() => setActiveTab('connections')}
+                className="pf-btn pf-btn-sm"
+                onClick={attachSnapshotContext}
+                title="Attach balance snapshot to your next chat prompt"
               >
-                <SlidersHorizontal size={12} />
-                {data.simplefin.connected ? 'Manage Accounts' : 'Connect SimpleFIN'}
+                <Sparkles size={13} /> Attach to Chat
               </button>
             )}
-            {canManagePasskeys && (
-              <button
-                type="button"
-                className="pf-btn-util"
-                onClick={() => window.parent.postMessage({ type: 'pf:open-passkeys' }, '*')}
-              >
-                <KeyRound size={12} />
-                {isViewOnly ? 'Account' : 'Passkeys'}
+            {!isViewOnly && (
+              <button className="pf-btn pf-btn-sm" disabled={busy} onClick={handleSync}>
+                <RefreshCw size={13} className={busy ? 'pf-spin' : ''} /> Sync
               </button>
             )}
           </div>
-        </div>
-
-        <div className="pf-actions">
-          {!isViewOnly && (
-            <button className="pf-btn pf-btn-sm" disabled={busy} onClick={handleSync}>
-              <RefreshCw size={13} className={busy ? 'pf-spin' : ''} /> Sync
-            </button>
-          )}
-          {canContext && (
-            <button
-              className="pf-btn pf-btn-sm"
-              onClick={attachSnapshotContext}
-              title="Attach balance snapshot to your next chat prompt"
-            >
-              <Sparkles size={13} /> Attach to Chat
-            </button>
-          )}
-          {data.mode === 'live' && (busy || lastUpdatedLabel) && (
-            <span
-              className="pf-last-updated"
-              title={
-                !busy && cachedSyncNotice && data.simplefin.lastSyncedAt
-                  ? `Last polled SimpleFIN: ${new Date(data.simplefin.lastSyncedAt).toLocaleString()} — ${cachedSyncNotice.note}`
-                  : data.simplefin.lastSyncedAt &&
-                      Number.isFinite(Date.parse(data.simplefin.lastSyncedAt))
-                    ? `Last synced: ${new Date(data.simplefin.lastSyncedAt).toLocaleString()}`
-                    : undefined
-              }
-            >
-              {busy
-                ? 'Syncing…'
-                : cachedSyncNotice
-                  ? `Synced ${lastUpdatedLabel} · Bank data ${cachedSyncNotice.bankUpdateLabel}`
-                  : `Updated ${lastUpdatedLabel}`}
-            </span>
-          )}
         </div>
       </header>
 
