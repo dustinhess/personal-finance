@@ -1,6 +1,6 @@
 # Personal Finance (SimpleFIN-Powered Antigravity MCP App Plugin)
 
-A local-first, strictly **read-only** Personal Finance hub built directly into Antigravity's left sidebar, side pane, and AI chat—powered by **SimpleFIN Bridge** (~$1.50/month) for unified syncing across thousands of U.S. banks, credit unions, and brokerages.
+A local-first, strictly **read-only** Personal Finance hub powered by **SimpleFIN Bridge** (~$1.50/month) for unified syncing across thousands of U.S. banks, credit unions, and brokerages. Run it as a self-hosted web/iOS PWA with a standalone skill for any AI tool (Claude Code, Codex, Antigravity, Cursor), or as an Antigravity MCP App plugin.
 
 ## Features
 
@@ -114,9 +114,72 @@ You can run Personal Finance in a container (see [Containerfile](Containerfile))
   - `PF_SESSION_SECRET`: optional HMAC-SHA256 signing secret (otherwise persisted in SQLite `settings`).
   - `PF_MCP_TOKEN`: bearer token enabling stateless Streamable HTTP MCP at `/mcp`.
 - **Passkeys & sharing (Bitwarden-compatible):** On first start with zero passkeys, open `PF_ORIGIN` on your trusted LAN to go straight to the passkey setup screen and enroll the `owner` passkey (Bitwarden, iCloud Keychain, or a security key). Public registration locks automatically immediately afterward (atomically, so only the first enrollment succeeds). From **Passkeys** in the header, owners can generate **one-time-use enrollment URLs** (`/?enroll=<token>`, hashed in SQLite and expiring after 1 hour, 24 hours, or 7 days) assigned either **Owner (full access)** or **Read-only** rights. Read-only passkeys can view accounts, transactions, investments, budgets, and reports, while all mutating API tools and passkey management are blocked server-side. Deleting a passkey immediately invalidates its active sessions (the last remaining owner passkey cannot be deleted). Run `node dist/server.mjs --reset-passkeys --data-dir=/data` if you ever need to clear passkeys and re-enable setup.
-- **Connecting Antigravity to the container:** Create `~/.config/personal-finance/remote.json` with mode `0600`:
+- **Remote AI access:** See [Using with AI Tools (Standalone Skill & MCP)](#using-with-ai-tools-standalone-skill--mcp) below to connect any AI assistant or disable the Antigravity plugin while keeping the web app and skill active.
+
+## Using with AI Tools (Standalone Skill & MCP)
+
+Once your container is running with `PF_MCP_TOKEN`, any AI tool can query your Personal Finance data over HTTPS—either through the bundled standalone skill CLI (no MCP configuration required) or by connecting directly to `/mcp`.
+
+### 1. Save your credentials (optional if using env vars)
+
+Create `~/.config/personal-finance/remote.json` with mode `0600`:
+
+```bash
+mkdir -p ~/.config/personal-finance
+cat <<'EOF' > ~/.config/personal-finance/remote.json
+{ "url": "https://finance.example.org", "token": "<PF_MCP_TOKEN>" }
+EOF
+chmod 600 ~/.config/personal-finance/remote.json
+```
+
+Alternatively, export `PF_REMOTE_URL` and `PF_MCP_TOKEN` in your environment. Both the standalone CLI and the stdio MCP proxy refuse to read a `remote.json` file that is group- or world-readable.
+
+### 2. Option A: Standalone Skill (recommended for Antigravity, Claude Code, Codex, etc.)
+
+The repo bundles a portable, zero-dependency skill in `skills/personal-finance/` (`SKILL.md` + `scripts/pf.mjs`, Node.js 22+). If you want to disable the Antigravity plugin and use only the web app/iOS PWA plus chat Q&A, install this skill directly:
+
+```bash
+mkdir -p ~/.agents/skills
+ln -s /path/to/personal-finance/skills/personal-finance ~/.agents/skills/personal-finance
+```
+
+(Copy or symlink into `~/.claude/skills/personal-finance` or your tool's skill directory if it doesn't read `~/.agents/skills/`.)
+
+Verify it works from the terminal:
+
+```bash
+node ~/.agents/skills/personal-finance/scripts/pf.mjs health
+node ~/.agents/skills/personal-finance/scripts/pf.mjs tools
+node ~/.agents/skills/personal-finance/scripts/pf.mjs call get_accounts_overview '{}'
+```
+
+You can also inspect any tool's input schema (`tools --schema <name>`) or print plain text (`call <name> '<json>' --text`).
+
+### 3. Option B: Direct MCP Connection
+
+For AI clients with native MCP support:
+
+- **Streamable HTTP** (recommended when supported): point your client at `POST https://finance.example.org/mcp` with `Authorization: Bearer <PF_MCP_TOKEN>` and `Accept: application/json, text/event-stream`:
   ```json
-  { "url": "https://finance.example.org", "token": "<PF_MCP_TOKEN>" }
+  {
+    "mcpServers": {
+      "personal-finance": {
+        "url": "https://finance.example.org/mcp",
+        "headers": {
+          "Authorization": "Bearer <PF_MCP_TOKEN>"
+        }
+      }
+    }
+  }
   ```
-  The launcher (`bin/personal-finance-server`) automatically proxies stdio MCP calls to `/mcp` when that file is present (set `PF_LOCAL_ONLY=1` to bypass).
+- **Stdio proxy** (for clients that only support stdio MCP): run the bundled proxy, which reads `~/.config/personal-finance/remote.json` automatically:
+  ```bash
+  node /path/to/personal-finance/dist/server.mjs --remote-url=https://finance.example.org
+  ```
+  The plugin launcher (`bin/personal-finance-server`) also auto-proxies to `/mcp` whenever `~/.config/personal-finance/remote.json` exists (set `PF_LOCAL_ONLY=1` to bypass).
+
+### Read-only Q&A vs. making changes
+
+- Both the standalone CLI (`scripts/pf.mjs`) and stateless HTTP `/mcp` support **all read-only queries** (accounts, holdings, net worth, transactions, spending breakdowns, budgets, recurring bills, Safe to Pay, alerts, reports) and **write previews** (`confirm` omitted or `false`).
+- **Confirmed edits** (categorizing, tagging, notes, budgets, bill decisions, syncing, passkeys) require an interactive approval prompt (`elicitation.form`) that stateless HTTP and CLI clients do not provide—so make changes in the Personal Finance web app / iOS PWA (or through an MCP client with elicitation support). The CLI refuses `confirm: true` calls and all `app_*` UI-only tools.
 
