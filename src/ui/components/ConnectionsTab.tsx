@@ -117,6 +117,8 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
   onNotify,
 }) => {
   const [working, setWorking] = useState(false);
+  // Which form's button is waiting, so only that one shows a spinner.
+  const [pending, setPending] = useState<'connect' | 'add' | 'preview' | 'import' | null>(null);
   const [accountActionError, setAccountActionError] = useState<string | null>(null);
   // Optimistic visibility state so checkboxes respond immediately while the server persists.
   const [optimisticExcluded, setOptimisticExcluded] = useState<Record<string, boolean>>({});
@@ -315,6 +317,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       return;
     }
     setWorking(true);
+    setPending('connect');
     try {
       const res = await onCallTool('app_connect_simplefin', {
         setupToken: setupToken.trim(),
@@ -348,6 +351,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       onNotify('error', (err as Error).message || 'Failed to connect SimpleFIN');
     } finally {
       setWorking(false);
+      setPending(null);
     }
   };
 
@@ -674,6 +678,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       return;
     }
     setWorking(true);
+    setPending('add');
     try {
       const res = await onCallTool('app_upsert_manual_account', {
         institutionName: manInst.trim(),
@@ -703,6 +708,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       onNotify('error', (err as Error).message || 'Failed to add manual account');
     } finally {
       setWorking(false);
+      setPending(null);
     }
   };
 
@@ -716,6 +722,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       return;
     }
     setWorking(true);
+    setPending('preview');
     try {
       const res = await onCallTool('app_preview_statement', {
         accountId: targetId,
@@ -733,6 +740,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       onNotify('error', (err as Error).message || 'Statement preview failed');
     } finally {
       setWorking(false);
+      setPending(null);
     }
   };
 
@@ -746,6 +754,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       return;
     }
     setWorking(true);
+    setPending('import');
     try {
       const res = await onCallTool('app_import_statement', {
         accountId: targetId,
@@ -781,6 +790,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
       onNotify('error', (err as Error).message || 'Statement import failed');
     } finally {
       setWorking(false);
+      setPending(null);
     }
   };
 
@@ -902,7 +912,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                 </div>
               )}
             </div>
-            <button className="pf-btn pf-btn-primary" type="submit" disabled={disabled}>
+            <button aria-busy={pending === 'add'} className="pf-btn pf-btn-primary" type="submit" disabled={disabled}>
               <Plus size={14} /> Add Account
             </button>
           </form>
@@ -978,7 +988,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                 Update balance if present
               </label>
             </div>
-            <button
+            <button aria-busy={pending === 'preview'}
               className="pf-btn pf-btn-primary"
               disabled={disabled || !targetId}
               onClick={handlePreviewStatement}
@@ -1049,7 +1059,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                   </div>
                 )}
                 <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                  <button
+                  <button aria-busy={pending === 'import'}
                     className="pf-btn pf-btn-primary"
                     disabled={disabled || (preview.total === 0
                       ? !(updateBalance && preview.detectedBalance !== null)
@@ -1270,7 +1280,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
               </div>
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-                <button className="pf-btn pf-btn-primary" type="submit" disabled={disabled}>
+                <button aria-busy={pending === 'connect'} className="pf-btn pf-btn-primary" type="submit" disabled={disabled}>
                   <CheckCircle2 size={14} /> Claim Token &amp; Sync Accounts
                 </button>
               </div>

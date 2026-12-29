@@ -178,6 +178,18 @@ for (const theme of ['light', 'dark']) {
     const inviteUrlValue = await page.getByLabel('One-time enrollment URL').inputValue();
     assert.match(inviteUrlValue, /\?enroll=/);
     await page.screenshot({ path: join(SHOTS, `pwa-invites-${theme}.png`) });
+
+    // Buttons report what happened, and Revoke acts only on the second tap.
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByRole('button', { name: 'Copy link' }).click();
+    await page.getByRole('button', { name: 'Copied ✓' }).waitFor();
+    await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+    const armed = page.getByRole('button', { name: 'Tap again to revoke' });
+    assert.match(await armed.getAttribute('class'), /armed/);
+    await page.screenshot({ path: join(SHOTS, `pwa-revoke-armed-${theme}.png`) });
+    assert.equal(await page.locator('#invite-list .list-row').count(), 1);
+    // The invite link is still needed below, so let the question time out.
+    await page.getByRole('button', { name: 'Revoke', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Done' }).click();
 
     // 3. Opening the one-time link in a fresh context strips ?enroll= and renders the invite card.
@@ -335,6 +347,14 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
     await page.frameLocator('#app-frame').getByRole('button', { name: 'Access' }).click();
     await page.getByRole('heading', { name: 'Access' }).waitFor();
+    const columnTops = () => page.locator('#owner-panel > .two-up > div').evaluateAll(
+      (cols) => cols.map((c) => Math.round(c.getBoundingClientRect().top)));
+    for (const [width, sideBySide] of [[1280, true], [768, true], [700, false], [393, false]]) {
+      await page.setViewportSize({ width, height: 852 });
+      const [passkeys, keys] = await columnTops();
+      assert.equal(passkeys === keys, sideBySide, `columns at ${width}px`);
+      assert.equal(await page.locator('#account-modal .card').evaluate((el) => el.scrollWidth - el.clientWidth), 0);
+    }
     const done = page.getByRole('button', { name: 'Done' });
     const inView = async () => {
       const box = await done.boundingBox();

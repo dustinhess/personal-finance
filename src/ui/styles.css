@@ -527,7 +527,48 @@ body,
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+  transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease, filter 0.14s ease, transform 0.08s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pf-btn:active:not(:disabled),
+.pf-panel-done:active {
+  transform: scale(0.96);
+  filter: brightness(0.85);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-btn,
+  .pf-panel-done {
+    transition: none;
+  }
+
+  .pf-btn:active:not(:disabled),
+  .pf-panel-done:active {
+    transform: none;
+  }
+
+  .pf-btn[aria-busy='true']::before {
+    animation: none;
+  }
+}
+
+.pf-btn[aria-busy='true'] {
+  cursor: wait;
+}
+
+.pf-btn[aria-busy='true']::before {
+  content: '';
+  width: 0.9em;
+  height: 0.9em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: pf-rotate 0.7s linear infinite;
+}
+
+.pf-btn[aria-busy='true'] svg {
+  display: none;
 }
 
 .pf-btn:hover:not(:disabled) {
@@ -1325,6 +1366,10 @@ body,
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+}
+
+.pf-panel-done:hover {
+  border-color: var(--pf-accent);
 }
 
 .pf-panel-done:focus-visible {

@@ -179867,6 +179867,7 @@ function buildPwaHostHtml() {
         --indigo-text: #3730a3;
         --danger: #b91c1c;
         --danger-bg: #fef2f2;
+        --danger-solid: #b91c1c;
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -179994,7 +179995,6 @@ function buildPwaHostHtml() {
         background: var(--accent);
         color: #ffffff;
       }
-      button.primary:hover { background: var(--accent-hover); }
       button.secondary {
         background: transparent;
         border-color: var(--border);
@@ -180005,7 +180005,45 @@ function buildPwaHostHtml() {
         color: var(--danger);
         border-color: transparent;
       }
-      button:disabled { opacity: 0.6; cursor: wait; }
+      button:disabled { opacity: 0.6; cursor: default; }
+      button {
+        -webkit-tap-highlight-color: transparent;
+        transition: background-color 0.14s ease, border-color 0.14s ease, filter 0.14s ease, transform 0.08s ease;
+      }
+      @media (hover: hover) {
+        button.primary:not(:disabled):hover { background: var(--accent-hover); }
+        button.secondary:not(:disabled):hover, .close-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+        button.danger:not(:disabled):hover, .mini-btn:not(:disabled):hover { box-shadow: inset 0 0 0 1px var(--danger); }
+        summary:hover { color: var(--text); }
+      }
+      button:not(:disabled):active { transform: scale(0.96); filter: brightness(0.85); }
+      button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      button[aria-busy="true"] { opacity: 0.85; cursor: wait; }
+      button[aria-busy="true"]::before {
+        content: "";
+        display: inline-block;
+        width: 0.9em;
+        height: 0.9em;
+        margin-right: 7px;
+        vertical-align: -0.1em;
+        border: 2px solid currentColor;
+        border-right-color: transparent;
+        border-radius: 50%;
+        animation: spin 0.7s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      /* A result shown on the button itself ("Copied \u2713"). */
+      button.done { box-shadow: inset 0 0 0 2px var(--accent); }
+      /* The first tap on Remove / Revoke: solid red until the second tap or the timeout. */
+      .mini-btn.armed, button.danger.armed { background: var(--danger-solid); color: #ffffff; }
+      @media (prefers-reduced-motion: reduce) {
+        button { transition: none; }
+        button:not(:disabled):active { transform: none; }
+        button[aria-busy="true"]::before { animation: none; }
+      }
       .error, .notice {
         margin-top: 12px;
         padding: 10px 12px;
@@ -180084,9 +180122,6 @@ function buildPwaHostHtml() {
         flex-shrink: 0;
       }
       .row-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
         /* Stays at the top of the scrolling panel so Done is always reachable. */
         position: sticky;
         top: 0;
@@ -180095,8 +180130,29 @@ function buildPwaHostHtml() {
         padding: 24px 22px 10px;
         background: var(--card);
       }
+      .title-row { display: flex; align-items: center; justify-content: space-between; }
+      .row-header .notice, .row-header .error { margin-top: 10px; }
       /* No top padding on the scrolling panel, so the sticky header fully covers what scrolls under it. */
       #account-modal .card { padding-top: 0; }
+      #account-modal .card { max-width: 560px; }
+      /* The read-only view is short, so it stays narrow. */
+      #account-modal .card.narrow { max-width: 420px; }
+      .two-up, .session-actions { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 28px; }
+      @media (min-width: 760px) {
+        #account-modal .card:not(.narrow) { max-width: 940px; }
+        .two-up { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+        .session-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 10px; }
+      }
+      @media (max-width: 759px) {
+        .list-row { padding: 11px 0; }
+        .mcp-box .two-up { row-gap: 8px; }
+        .mini-btn { min-height: 36px; padding: 4px 12px; }
+        .close-btn { min-height: 38px; padding: 0 14px; }
+        .section-sep { margin-top: 24px; }
+      }
+      details { margin-top: 6px; font-size: 12px; color: var(--muted); }
+      summary { cursor: pointer; width: fit-content; padding: 3px 0; }
+      details p { margin: 4px 0 0; line-height: 1.45; }
       .close-btn {
         background: transparent;
         border: 1px solid var(--border);
@@ -180192,20 +180248,25 @@ function buildPwaHostHtml() {
     <div id="account-modal" class="backdrop" role="dialog" aria-modal="true" aria-labelledby="account-title">
       <section class="card">
         <div class="row-header">
-          <h1 id="account-title">Access</h1>
-          <button id="close-modal" class="close-btn" type="button">Done</button>
+          <div class="title-row">
+            <h1 id="account-title">Access</h1>
+            <button id="close-modal" class="close-btn" type="button">Done</button>
+          </div>
+          <div id="modal-notice" class="notice" role="status"></div>
+          <div id="modal-error" class="error" role="alert"></div>
         </div>
-
-        <div id="modal-notice" class="notice" role="status" style="margin-top:0;margin-bottom:10px"></div>
-        <div id="modal-error" class="error" role="alert" style="margin-top:0;margin-bottom:10px"></div>
 
         <div id="owner-panel">
           <div class="section-sep" style="margin-top:4px">Sign-in security</div>
           <div class="mcp-box">
+            <div class="two-up">
+            <div>
             <div id="uv-title" style="font-size:13px;font-weight:500">Require passkey verification to sign in</div>
             <div id="uv-status-text" class="toggle-sub">Off.</div>
             <button id="uv-toggle-btn" class="secondary" type="button">Turn on</button>
-            <label for="idle-lock-select" style="margin-top:16px">Lock when idle</label>
+            </div>
+            <div>
+            <label for="idle-lock-select">Lock when idle</label>
             <select id="idle-lock-select" aria-label="Lock when idle">
               <option value="0">Off</option>
               <option value="5">After 5 minutes</option>
@@ -180213,8 +180274,16 @@ function buildPwaHostHtml() {
               <option value="30">After 30 minutes</option>
             </select>
             <div id="idle-status-text" class="toggle-sub">Off.</div>
+            </div>
+            </div>
+            <details>
+              <summary>About passkey prompts</summary>
+              <p>Whether you see a fingerprint, face or PIN prompt depends on where the passkey is saved. Turning either setting on asks you to confirm once, to prove this passkey can do it. You can always turn them off here.</p>
+            </details>
           </div>
 
+          <div class="two-up">
+          <div>
           <div class="section-sep">People: passkeys</div>
           <div id="passkey-list"></div>
 
@@ -180252,7 +180321,9 @@ function buildPwaHostHtml() {
             <div class="section-sep">Pending invite links</div>
             <div id="invite-list"></div>
           </div>
+          </div>
 
+          <div>
           <div class="section-sep">AI tools: MCP keys</div>
           <div id="mcp-key-list"></div>
 
@@ -180282,14 +180353,20 @@ function buildPwaHostHtml() {
               <button id="copy-mcp-key-btn" class="secondary" type="button">Copy key</button>
               <button id="copy-mcp-config-btn" class="secondary" type="button">Copy client settings</button>
             </div>
-            <div class="item-meta" style="margin-top:10px">Settings for your AI client:</div>
-            <pre id="mcp-key-config" class="code-box"></pre>
+            <details id="mcp-key-details">
+              <summary>Show client settings</summary>
+              <pre id="mcp-key-config" class="code-box"></pre>
+            </details>
+          </div>
+          </div>
           </div>
 
           <div class="section-sep">This device</div>
-          <button id="add-passkey-btn" class="secondary" type="button">Add passkey on this device</button>
-          <button id="logout-btn" class="secondary" type="button">Sign out</button>
-          <button id="logout-all-btn" class="danger" type="button">Sign out all devices</button>
+          <div class="session-actions">
+            <button id="add-passkey-btn" class="secondary" type="button">Add passkey on this device</button>
+            <button id="logout-btn" class="secondary" type="button">Sign out</button>
+            <button id="logout-all-btn" class="danger" type="button">Sign out all devices</button>
+          </div>
         </div>
 
         <div id="readonly-panel" style="display:none">
@@ -180731,6 +180808,7 @@ function buildPwaHostHtml() {
                   await apiJson('/auth/passkeys/' + encodeURIComponent(pk.credentialId), { method: 'DELETE' });
                   await refresh();
                   renderAccountModal();
+                setMsg(modalNotice, 'Passkey removed.');
                 } catch (err) {
                   setMsg(modalError, err.message || 'Failed to remove passkey.');
                 }
@@ -180741,20 +180819,49 @@ function buildPwaHostHtml() {
           }
         }
 
+        /** Spinner and a working label while work runs. */
+        function busy(button, working) {
+          clearTimeout(button.flashTimer);
+          button.label = button.label || button.textContent;
+          button.classList.remove('done');
+          button.textContent = working;
+          button.disabled = true;
+          button.setAttribute('aria-busy', 'true');
+        }
+
+        /** Ends busy(); with a result, shows it on the button for a moment. */
+        function settle(button, result) {
+          const label = button.label || button.textContent;
+          button.label = label;
+          button.disabled = false;
+          button.removeAttribute('aria-busy');
+          button.textContent = result || label;
+          button.classList.toggle('done', Boolean(result));
+          clearTimeout(button.flashTimer);
+          if (result) button.flashTimer = setTimeout(() => { button.textContent = label; button.classList.remove('done'); }, 2000);
+        }
+
         // Destructive buttons act on the second tap; the first one only asks.
         function confirmTap(button, question, action) {
           const label = button.textContent;
           let timer = null;
-          button.addEventListener('click', () => {
+          const disarm = () => {
+            clearTimeout(timer);
+            timer = null;
+            button.textContent = label;
+            button.classList.remove('armed');
+          };
+          button.addEventListener('click', async () => {
             if (timer) {
-              clearTimeout(timer);
-              timer = null;
-              button.textContent = label;
-              action();
+              disarm();
+              busy(button, 'Working\u2026');
+              await action();
+              settle(button);
               return;
             }
             button.textContent = question;
-            timer = setTimeout(() => { timer = null; button.textContent = label; }, 5000);
+            button.classList.add('armed');
+            timer = setTimeout(disarm, 5000);
           });
         }
 
@@ -180790,6 +180897,7 @@ function buildPwaHostHtml() {
                 inviteResult.classList.remove('visible');
                 await refresh();
                 renderAccountModal();
+                setMsg(modalNotice, 'Invite link revoked.');
               } catch (err) {
                 setMsg(modalError, err.message || 'Failed to revoke link.');
               }
@@ -180859,6 +180967,7 @@ function buildPwaHostHtml() {
                 clearMcpKeyResult();
                 await refresh();
                 renderAccountModal();
+                setMsg(modalNotice, 'MCP key revoked.');
               } catch (err) {
                 setMsg(modalError, err.message || 'Failed to revoke key.');
               }
@@ -180875,11 +180984,12 @@ function buildPwaHostHtml() {
           mcpKeyConfig.textContent = '';
         }
 
-        async function copyText(text, done, fallback) {
+        async function copyText(button, text, done, fallback) {
           setMsg(modalError, '');
           try {
             await navigator.clipboard.writeText(text);
             setMsg(modalNotice, done);
+            settle(button, 'Copied \u2713');
           } catch {
             fallback();
             setMsg(modalNotice, 'Select and copy the text above.');
@@ -180889,22 +180999,24 @@ function buildPwaHostHtml() {
         function renderUvState() {
           const on = Boolean(currentStatus && currentStatus.requireUserVerification);
           uvStatusText.textContent = on
-            ? 'On: a sign-in is accepted only if the passkey reports that it verified you. Whether you also see a fingerprint, face or PIN prompt depends on where the passkey is saved. A passkey that cannot verify you will not sign in, so remove it and add one that can. Turning this off is always possible here.'
-            : 'Off: passkeys sign in with whatever they normally ask for. Turn on to accept a sign-in only if the passkey reports that it verified you. Whether you also see a fingerprint, face or PIN prompt depends on where the passkey is saved. You will confirm once now to prove this passkey can do it.';
+            ? 'On: a sign-in is accepted only if the passkey reports that it verified you. A passkey that cannot will not sign in, so remove it and add one that can.'
+            : 'Off: passkeys sign in with whatever they normally ask for. Turn on to require that the passkey reports it verified you.';
           uvToggleBtn.textContent = on ? 'Turn off' : 'Turn on';
           const minutes = Number((currentStatus && currentStatus.idleLockMinutes) || 0);
           idleLockSelect.value = String(minutes);
           idleStatusText.textContent = minutes
-            ? 'The app locks after ' + minutes + ' minutes without use, and when you come back after that long. Unlock with your passkey; what you were doing is kept. Whether you also see a fingerprint, face or PIN prompt depends on where the passkey is saved.'
-            : 'Off. Choose a time to have the app ask for your passkey again after it has been idle. Whether you also see a fingerprint, face or PIN prompt depends on where the passkey is saved. You will confirm once now.';
+            ? 'The app locks after ' + minutes + ' minutes without use. Unlock with your passkey; what you were doing is kept.'
+            : 'Off. Choose a time to ask for your passkey again after the app has been idle.';
         }
 
         /** Runs the passkey verification for a setting and reports what happened. */
         async function changeSignInSecurity(target, turningOn, minutes, doneMessage) {
           setMsg(modalError, '');
           setMsg(modalNotice, '');
-          uvToggleBtn.disabled = true;
+          if (target === 'signin') busy(uvToggleBtn, 'Checking\u2026');
+          else uvToggleBtn.disabled = true;
           idleLockSelect.disabled = true;
+          let result = '';
           try {
             if (turningOn) {
               // The server only switches this on after this passkey reports that it verified the user.
@@ -180931,11 +181043,14 @@ function buildPwaHostHtml() {
             await refresh();
             renderAccountModal();
             setMsg(modalNotice, doneMessage);
+            if (target === 'signin') result = 'Saved \u2713';
           } catch (err) {
             setMsg(modalError, err.message || 'Could not change this setting.');
             renderUvState();
           } finally {
-            uvToggleBtn.disabled = false;
+            // The label follows the setting, so restore from the current state, not the old label.
+            uvToggleBtn.label = currentStatus.requireUserVerification ? 'Turn off' : 'Turn on';
+            settle(uvToggleBtn, result);
             idleLockSelect.disabled = false;
           }
         }
@@ -180943,6 +181058,7 @@ function buildPwaHostHtml() {
         function renderAccountModal() {
           const isOwner = currentStatus && currentStatus.role === 'owner';
           accountTitle.textContent = isOwner ? 'Access' : 'Account';
+          accountModal.firstElementChild.classList.toggle('narrow', !isOwner);
           ownerPanel.style.display = isOwner ? '' : 'none';
           readonlyPanel.style.display = isOwner ? 'none' : '';
           if (isOwner) {
@@ -181136,7 +181252,8 @@ function buildPwaHostHtml() {
         });
 
         createInviteBtn.addEventListener('click', async () => {
-          createInviteBtn.disabled = true;
+          busy(createInviteBtn, 'Creating\u2026');
+          let result = '';
           setMsg(modalError, '');
           setMsg(modalNotice, '');
           try {
@@ -181155,23 +181272,15 @@ function buildPwaHostHtml() {
             setMsg(modalNotice, 'One-time link created. It expires after a single enrollment.');
             await refresh();
             renderAccountModal();
+            result = 'Link created \u2713';
           } catch (err) {
             setMsg(modalError, err.message || 'Could not create invite link.');
           } finally {
-            createInviteBtn.disabled = false;
+            settle(createInviteBtn, result);
           }
         });
 
-        copyInviteBtn.addEventListener('click', async () => {
-          setMsg(modalError, '');
-          try {
-            await navigator.clipboard.writeText(inviteUrl.value);
-            setMsg(modalNotice, 'Enrollment link copied to clipboard.');
-          } catch {
-            inviteUrl.select();
-            setMsg(modalNotice, 'Select and copy the link above.');
-          }
-        });
+        copyInviteBtn.addEventListener('click', () => copyText(copyInviteBtn, inviteUrl.value, 'Enrollment link copied to clipboard.', () => inviteUrl.select()));
 
         shareInviteBtn.addEventListener('click', async () => {
           try {
@@ -181182,7 +181291,8 @@ function buildPwaHostHtml() {
         });
 
         addPasskeyBtn.addEventListener('click', async () => {
-          addPasskeyBtn.disabled = true;
+          busy(addPasskeyBtn, 'Waiting for passkey\u2026');
+          let result = '';
           setMsg(modalError, '');
           setMsg(modalNotice, '');
           try {
@@ -181201,22 +181311,30 @@ function buildPwaHostHtml() {
             setMsg(modalNotice, 'Passkey added.');
             await refresh();
             renderAccountModal();
+            result = 'Passkey added \u2713';
           } catch (err) {
             setMsg(modalError, err.message || 'Could not add passkey.');
           } finally {
-            addPasskeyBtn.disabled = false;
+            settle(addPasskeyBtn, result);
           }
         });
 
-        async function doLogout(all) {
-          await apiJson('/auth/logout', { method: 'POST', body: JSON.stringify(all ? { all: true } : {}) });
-          inviteResult.classList.remove('visible');
-          accountModal.classList.remove('visible');
-          await refresh();
+        async function doLogout(all, button) {
+          busy(button, 'Signing out\u2026');
+          try {
+            await apiJson('/auth/logout', { method: 'POST', body: JSON.stringify(all ? { all: true } : {}) });
+            inviteResult.classList.remove('visible');
+            accountModal.classList.remove('visible');
+            await refresh();
+          } catch (err) {
+            setMsg(modalError, err.message || 'Could not sign out.');
+          } finally {
+            settle(button);
+          }
         }
-        logoutBtn.addEventListener('click', () => doLogout(false));
-        confirmTap(logoutAllBtn, 'Tap again to sign out everywhere', () => doLogout(true));
-        roLogoutBtn.addEventListener('click', () => doLogout(false));
+        logoutBtn.addEventListener('click', () => doLogout(false, logoutBtn));
+        confirmTap(logoutAllBtn, 'Tap again to sign out everywhere', () => doLogout(true, logoutAllBtn));
+        roLogoutBtn.addEventListener('click', () => doLogout(false, roLogoutBtn));
 
         mcpModeSelect.addEventListener('change', async () => {
           const prev = (currentStatus && currentStatus.mcpMode) || 'disabled';
@@ -181251,7 +181369,8 @@ function buildPwaHostHtml() {
         });
 
         createMcpKeyBtn.addEventListener('click', async () => {
-          createMcpKeyBtn.disabled = true;
+          busy(createMcpKeyBtn, 'Creating\u2026');
+          let result = '';
           setMsg(modalError, '');
           setMsg(modalNotice, '');
           try {
@@ -181262,6 +181381,7 @@ function buildPwaHostHtml() {
             mcpKeyLabel.value = '';
             await refresh();
             renderAccountModal();
+            result = 'Key created \u2713';
             mcpKeyValue.value = created.key;
             mcpKeyConfig.textContent = JSON.stringify({
               mcpServers: {
@@ -181273,11 +181393,14 @@ function buildPwaHostHtml() {
           } catch (err) {
             setMsg(modalError, err.message || 'Could not create the key.');
           } finally {
-            createMcpKeyBtn.disabled = false;
+            settle(createMcpKeyBtn, result);
           }
         });
-        copyMcpKeyBtn.addEventListener('click', () => copyText(mcpKeyValue.value, 'Key copied.', () => mcpKeyValue.select()));
-        copyMcpConfigBtn.addEventListener('click', () => copyText(mcpKeyConfig.textContent, 'Client settings copied.', () => getSelection().selectAllChildren(mcpKeyConfig)));
+        copyMcpKeyBtn.addEventListener('click', () => copyText(copyMcpKeyBtn, mcpKeyValue.value, 'Key copied.', () => mcpKeyValue.select()));
+        copyMcpConfigBtn.addEventListener('click', () => copyText(copyMcpConfigBtn, mcpKeyConfig.textContent, 'Client settings copied.', () => {
+          document.getElementById('mcp-key-details').open = true;
+          getSelection().selectAllChildren(mcpKeyConfig);
+        }));
         new MutationObserver(() => { if (!accountModal.classList.contains('visible')) clearMcpKeyResult(); })
           .observe(accountModal, { attributes: true, attributeFilter: ['class'] });
 
