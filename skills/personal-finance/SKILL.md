@@ -9,7 +9,7 @@ Query a self-hosted Personal Finance server from any AI assistant or shell.
 
 ## Choose how to connect
 
-Make sure the server owner has enabled **Remote MCP endpoint** under **Access** in the web app (alongside `PF_MCP_TOKEN`) before connecting to `/mcp`.
+Make sure the server owner has set **Remote MCP access** to **Read-only** or **Read / Write** under **Access** in the web app (alongside `PF_MCP_TOKEN`) before connecting to `/mcp`.
 
 1. **Bundled CLI (default when no MCP server is attached):**
    Run `scripts/pf.mjs` inside this skill directory (requires Node.js 22+, zero external dependencies). It reads `~/.config/personal-finance/remote.json` (mode `0600` on POSIX) or `PF_REMOTE_URL` + `PF_MCP_TOKEN`.
@@ -29,7 +29,7 @@ Make sure the server owner has enabled **Remote MCP endpoint** under **Access** 
 
 - Discover available tools and input schemas first (`tools` / `tools --schema <name>` or `tools/list`). Select only visible read-only tools matching the user's question.
 - Exclude `app_*` tools and any tool with `visibility: ["app"]`. Never call a write to test availability.
-- Stateless HTTP `/mcp` and `scripts/pf.mjs` support all read-only queries and change previews (`confirm` omitted or `false`). Confirmed writes (categorizing, tagging, notes, budgets, bill decisions, syncing, account setup, passkeys) require the Personal Finance web app (or an MCP client that supports interactive `elicitation.form`). Never pass `confirm: true` via the CLI.
+- Stateless HTTP `/mcp` and `scripts/pf.mjs` support all read-only queries and change previews (`confirm` omitted or `false`). In **Read-only** mode, confirmed writes are refused server-side. In **Read / Write** mode, confirmed assistant edits (with matching `previewId` + `confirm: true`) apply without an in-app prompt. Admin/sync/passkey tools (`app_*`) are always blocked on `/mcp`.
 - If a required read is unavailable, explain the specific gap.
 
 ## Financial accuracy rules

@@ -156,10 +156,10 @@ test('standalone skill CLI supports health, tools, schema, read-only calls, and 
   assert.notEqual(callApp.code, 0);
   assert.match(callApp.stderr, /app-only/i);
 
-  // 6. Refuses confirm: true writes in stateless CLI mode.
+  // 6. Forwards confirm: true to the server so the server's mode is authoritative.
   const callConfirm = await runCli(['call', 'set_budget', '{"category":"Dining","confirm":true}'], baseEnv);
-  assert.notEqual(callConfirm.code, 0);
-  assert.match(callConfirm.stderr, /confirm: true|stateless/i);
+  assert.equal(callConfirm.code, 0, callConfirm.stderr);
+  assert.equal(JSON.parse(callConfirm.stdout).data.confirm, true);
 
   // 7. Refuses permissive remote.json on POSIX.
   if (process.platform !== 'win32') {

@@ -30,7 +30,10 @@ type CappedResult = {
 };
 
 export interface AssistantToolDeps {
+  /** True on remote read-only connections: previews work, confirmed writes are refused. */
   previewOnly?: boolean;
+  /** True on remote read/write connections: exact previewId + confirm: true applies without elicitation. */
+  allowUnpromptedConfirm?: boolean;
   formatMoney: (n: number) => string;
   buildCappedReadResult: (text: string, structuredContent: Record<string, unknown>) => CappedResult;
 }
@@ -222,12 +225,15 @@ export function registerAssistantTools(
   ): Promise<CappedResult> => {
     if (!args.confirm) return run(args);
     if (deps.previewOnly) {
-      return textResult('Remote access supports previews only. Make changes in the web app.', { ok: false, applied: false });
+      return textResult(
+        'Remote MCP is in read-only mode (previews only). Switch to Read / Write in Access settings or make changes in the web app.',
+        { ok: false, applied: false },
+      );
     }
     const current = run({ ...args, confirm: false });
     const preview = previews.get(current);
     if (!preview) return current; // An error, or nothing to change.
-    if (preview.previewId === args.previewId) {
+    if (preview.previewId === args.previewId && !deps.allowUnpromptedConfirm) {
       const refused = await refusal(preview.summary, signal);
       if (refused) return textResult(refused, { ok: false, applied: false, approved: false });
     }

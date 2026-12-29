@@ -259,7 +259,7 @@ const PREVIEW_TOOLS = new Set([
   'set_budget', 'categorize_merchants', 'reset_bill_decisions',
 ]);
 
-export function createMcpServer(access: 'local' | 'remote' = 'local'): McpServer {
+export function createMcpServer(access: 'local' | 'remote' | 'remote-rw' = 'local'): McpServer {
   ensureLocalStore();
   const server = new McpServer(
   {
@@ -280,7 +280,7 @@ installToolCallLogging(server, debugLog);
 
 // Visibility metadata is a hint to clients. Enforce the bearer token's scope
 // in both tools/list and tools/call, including calls from the stdio proxy.
-if (access === 'remote') {
+if (access !== 'local') {
   const register = server.registerTool.bind(server);
   server.registerTool = (name, config, callback) => {
     const tool = register(name, config, callback);
@@ -353,7 +353,7 @@ server.registerTool(
   },
   async ({ tab, accountId, periodDays }) => {
     const payload = store.getDashboardPayload({
-      tab: access === 'remote' && tab === 'connections' ? 'overview' : tab,
+      tab: access !== 'local' && tab === 'connections' ? 'overview' : tab,
       accountId: accountId ?? null,
       periodDays: periodDays ?? 30,
     });
@@ -720,7 +720,12 @@ server.registerTool(
 );
 
 // Model-callable write tools (categorize, tag, notes, budgets) and extra read tools.
-registerAssistantTools(server, store, { formatMoney, buildCappedReadResult, previewOnly: access === 'remote' });
+registerAssistantTools(server, store, {
+  formatMoney,
+  buildCappedReadResult,
+  previewOnly: access === 'remote',
+  allowUnpromptedConfirm: access === 'remote-rw',
+});
 
 // App-only monthly review and year-end summary reports (Reports tab).
 registerReportTools(server, store);
@@ -859,7 +864,7 @@ server.registerTool(
     });
     return {
       content: [{ type: 'text', text: 'ok' }],
-      structuredContent: access === 'remote' ? { ...payload, viewOnly: true } : payload as unknown as Record<string, unknown>,
+      structuredContent: access !== 'local' ? { ...payload, viewOnly: true } : payload as unknown as Record<string, unknown>,
     };
   },
 );

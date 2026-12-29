@@ -64,7 +64,7 @@ Reuse the named volume whenever you replace the container. It holds the SQLite d
 
 - **Strictly Read-Only**: SimpleFIN Bridge and this app cannot transfer money or modify bank accounts.
 - **Storage** — The app encrypts the SimpleFIN Access URL with AES-256-GCM using `/data/.master.key`. Financial records in SQLite are readable by anyone with file access. Protect the entire data volume and backups.
-- **AI access** — Leave `PF_MCP_TOKEN` unset to keep the HTTP MCP endpoint unconfigured. Even when set, `/mcp` stays **disabled by default** until an owner turns on **Remote MCP endpoint** under **Access**. Treat an enabled bearer token as access to your financial records. Remote clients can read data and preview changes; use the web app as an owner for edits and syncing.
+- **AI access** — Leave `PF_MCP_TOKEN` unset to keep the HTTP MCP endpoint unconfigured. Even when set, `/mcp` stays **disabled by default** until an owner chooses **Read-only** or **Read / Write** under **Access → MCP access**. Treat an enabled bearer token as access to your financial records. In **Read-only** mode, remote clients can read data and preview edits; in **Read / Write** mode, they can apply confirmed assistant edits (`previewId` + `confirm: true`) without an in-app prompt, while `app_*` admin/sync/passkey tools remain blocked.
 - **Privacy** — Share only synthetic examples in issues and pull requests. Keep statements, exports, backups, debug logs, enrollment links, screenshots of live data and credentials out of Git. Avoid logging URL query strings at the reverse proxy because invitation URLs contain one-time tokens.
 
 ## Financial accuracy checks
@@ -142,13 +142,33 @@ You can run Personal Finance in a container (see [Containerfile](Containerfile))
   - `PF_SESSION_SECRET`: optional HMAC-SHA256 signing secret (otherwise persisted in SQLite `settings`).
   - `PF_MCP_TOKEN`: bearer token enabling stateless Streamable HTTP MCP at `/mcp`.
 - **Passkeys & sharing (Bitwarden-compatible):** On first start with zero passkeys, open `PF_ORIGIN` on your trusted LAN to go straight to the passkey setup screen and enroll the `owner` passkey (Bitwarden, platform passkeys, or a security key). Public registration locks automatically immediately afterward (atomically, so only the first enrollment succeeds). From **Access** in the header, owners can generate **one-time-use enrollment URLs** (`/?enroll=<token>`, hashed in SQLite and expiring after 1 hour, 24 hours, or 7 days) assigned either **Owner (full access)** or **Read-only** rights. Read-only passkeys can view accounts, transactions, investments, budgets, and reports, while all mutating API tools and passkey management are blocked server-side. Deleting a passkey immediately invalidates its active sessions (the last remaining owner passkey cannot be deleted). Run `node dist/server.mjs --reset-passkeys --data-dir=/data` inside the container to revoke all passkeys, sessions and outstanding invites. Restrict access first, then enroll a new owner immediately.
-- **Remote AI access:** Remote `/mcp` access is disabled by default even when `PF_MCP_TOKEN` is set; an owner can toggle it on or off under **Access → MCP access**. See [Using with AI Tools (Standalone Skill & MCP)](#using-with-ai-tools-standalone-skill--mcp) below to connect any AI assistant.
+- **Remote AI access:** Remote `/mcp` access is disabled by default even when `PF_MCP_TOKEN` is set; an owner can set it to **Disabled**, **Read-only**, or **Read / Write** under **Access → MCP access**. See [Using with AI Tools (Standalone Skill & MCP)](#using-with-ai-tools-standalone-skill--mcp) below to connect any AI assistant.
 
 The server checks for due syncs at startup and hourly. For a one-off check, `node dist/server.mjs --sync-if-due` exits nonzero if a due sync fails or credentials are unreadable while sync is enabled. HTTP and maintenance modes take precedence over remote client settings.
 
+### Reverse proxy with HTTPS (Caddy example)
+
+WebAuthn passkeys and mobile Home Screen PWA installs require HTTPS on the exact hostname configured in `PF_ORIGIN` (`PF_RP_ID` defaults to that hostname). Keep the container bound to loopback (`--publish 127.0.0.1:3847:3847` with `--env PF_ORIGIN=https://finance.example.org`) and terminate TLS in a reverse proxy such as Caddy:
+
+```caddyfile
+finance.example.org {
+  # For a private LAN/VPN hostname without opening ports 80/443 to the internet,
+  # use a DNS-01 TLS plugin (e.g., Cloudflare/Route53) or `tls internal`.
+  tls {
+    dns cloudflare {env.CF_API_TOKEN}
+  }
+
+  reverse_proxy 127.0.0.1:3847
+}
+```
+
+- **DNS:** Point `finance.example.org` at your proxy host via local/split-horizon DNS or your VPN (e.g., Tailscale).
+- **Query strings in logs:** Avoid logging full request URLs or query strings at the proxy because one-time passkey invites use `/?enroll=<token>`.
+- **Enrollment:** Set `PF_ORIGIN` to the final HTTPS URL *before* enrolling your first owner passkey, because passkeys are bound to the domain (`PF_RP_ID`).
+
 ## Using with AI Tools (Standalone Skill & MCP)
 
-Once your container is running with `PF_MCP_TOKEN` and **Remote MCP endpoint** enabled under **Access**, any AI tool can query your Personal Finance data over HTTPS—either through the bundled standalone skill CLI (no MCP configuration required) or by connecting directly to `/mcp`.
+Once your container is running with `PF_MCP_TOKEN` and **Remote MCP access** set to **Read-only** or **Read / Write** under **Access**, any AI tool can query your Personal Finance data over HTTPS—either through the bundled standalone skill CLI (no MCP configuration required) or by connecting directly to `/mcp`.
 
 ### 1. Save your credentials (optional if using env vars)
 
@@ -213,5 +233,5 @@ For AI clients with native MCP support:
 ### Read-only Q&A vs. making changes
 
 - Both the standalone CLI (`scripts/pf.mjs`) and stateless HTTP `/mcp` support **read-only queries** (accounts, holdings, net worth, transactions, spending breakdowns, budgets, recurring bills, Safe to Pay, alerts) and **write previews** (`confirm` omitted or `false`).
-- **Confirmed edits** (categorizing, tagging, notes, budgets, bill decisions, syncing, passkeys) require an interactive approval prompt (`elicitation.form`) that stateless HTTP and CLI clients do not provide—so make changes in the Personal Finance web app / iOS PWA. The remote stdio proxy has the same restrictions as HTTP. Only local stdio offers interactive assistant approval. The CLI refuses `confirm: true` calls and all `app_*` UI-only tools.
+- In **Read-only** mode, confirmed edits (`confirm: true`) are refused server-side. In **Read / Write** mode, confirmed assistant edits (categorizing, tagging, notes, budgets, bill decisions, merchant rules) are applied once `previewId` + `confirm: true` match—without an in-app approval prompt. All `app_*` admin, syncing, and passkey tools remain blocked on `/mcp`.
 

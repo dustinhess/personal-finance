@@ -272,13 +272,14 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   assert.equal(viewerStatus.passkeys, undefined);
   assert.equal(viewerStatus.invites, undefined);
   assert.equal(viewerStatus.mcpConfigured, undefined);
+  assert.equal(viewerStatus.mcpMode, undefined);
   assert.equal(viewerStatus.mcpEnabled, undefined);
   assert.equal(
     (
       await fetch(`${base}/auth/mcp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: viewerCookie },
-        body: JSON.stringify({ enabled: true }),
+        body: JSON.stringify({ mode: 'readwrite' }),
       })
     ).status,
     403,
@@ -360,7 +361,20 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
     await fetch(`${base}/auth/status`, { headers: { Cookie: ownerCookie } })
   ).json();
   assert.equal(ownerStatusBefore.mcpConfigured, true);
+  assert.equal(ownerStatusBefore.mcpMode, 'disabled');
   assert.equal(ownerStatusBefore.mcpEnabled, false);
+
+  // Invalid mode is rejected with 400.
+  assert.equal(
+    (
+      await fetch(`${base}/auth/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: ownerCookie },
+        body: JSON.stringify({ mode: 'invalid' }),
+      })
+    ).status,
+    400,
+  );
 
   // /mcp returns 503 while disabled even with a valid bearer token.
   assert.equal(
@@ -378,14 +392,26 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
     503,
   );
 
-  // Owner enables /mcp via POST /auth/mcp.
-  const enableRes = await fetch(`${base}/auth/mcp`, {
+  // Owner enables /mcp in readonly mode, then switches to readwrite.
+  const roRes = await fetch(`${base}/auth/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: ownerCookie },
-    body: JSON.stringify({ enabled: true }),
+    body: JSON.stringify({ mode: 'readonly' }),
   });
-  assert.equal(enableRes.status, 200);
-  assert.equal((await enableRes.json()).mcpEnabled, true);
+  assert.equal(roRes.status, 200);
+  const roJson = await roRes.json();
+  assert.equal(roJson.mcpMode, 'readonly');
+  assert.equal(roJson.mcpEnabled, true);
+
+  const rwRes = await fetch(`${base}/auth/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: ownerCookie },
+    body: JSON.stringify({ mode: 'readwrite' }),
+  });
+  assert.equal(rwRes.status, 200);
+  const rwJson = await rwRes.json();
+  assert.equal(rwJson.mcpMode, 'readwrite');
+  assert.equal(rwJson.mcpEnabled, true);
 
   // Owner can sign out all devices via logout { all: true }.
   assert.equal(
@@ -434,10 +460,12 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   const disableRes = await fetch(`${base}/auth/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: freshOwnerCookie },
-    body: JSON.stringify({ enabled: false }),
+    body: JSON.stringify({ mode: 'disabled' }),
   });
   assert.equal(disableRes.status, 200);
-  assert.equal((await disableRes.json()).mcpEnabled, false);
+  const disableJson = await disableRes.json();
+  assert.equal(disableJson.mcpMode, 'disabled');
+  assert.equal(disableJson.mcpEnabled, false);
   assert.equal(
     (
       await fetch(`${base}/mcp`, {

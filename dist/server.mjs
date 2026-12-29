@@ -162849,11 +162849,22 @@ var FinanceStore = class {
   setDataMode(mode) {
     this.setSetting("data_mode", mode);
   }
+  getMcpHttpMode() {
+    const mode = this.getSetting("mcp_http_mode");
+    if (mode === "disabled" || mode === "readonly" || mode === "readwrite") {
+      return mode;
+    }
+    return this.getSetting("mcp_http_enabled") === "true" ? "readonly" : "disabled";
+  }
+  setMcpHttpMode(mode) {
+    this.setSetting("mcp_http_mode", mode);
+    this.setSetting("mcp_http_enabled", mode === "disabled" ? "false" : "true");
+  }
   getMcpHttpEnabled() {
-    return this.getSetting("mcp_http_enabled") === "true";
+    return this.getMcpHttpMode() !== "disabled";
   }
   setMcpHttpEnabled(enabled) {
-    this.setSetting("mcp_http_enabled", enabled ? "true" : "false");
+    this.setMcpHttpMode(enabled ? "readonly" : "disabled");
   }
   getSyncDaysWindow() {
     const parsed = Number(this.getSetting("simplefin_sync_days") ?? "45");
@@ -170204,12 +170215,15 @@ ${shown.join("\n")}`,
   const withApproval = async (args, { signal }, run) => {
     if (!args.confirm) return run(args);
     if (deps.previewOnly) {
-      return textResult("Remote access supports previews only. Make changes in the web app.", { ok: false, applied: false });
+      return textResult(
+        "Remote MCP is in read-only mode (previews only). Switch to Read / Write in Access settings or make changes in the web app.",
+        { ok: false, applied: false }
+      );
     }
     const current = run({ ...args, confirm: false });
     const preview = previews.get(current);
     if (!preview) return current;
-    if (preview.previewId === args.previewId) {
+    if (preview.previewId === args.previewId && !deps.allowUnpromptedConfirm) {
       const refused = await refusal(preview.summary, signal);
       if (refused) return textResult(refused, { ok: false, applied: false, approved: false });
     }
@@ -179839,77 +179853,22 @@ function buildPwaHostHtml() {
         background: var(--bg);
         margin-bottom: 6px;
       }
-      .toggle-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
+      .mcp-box {
         padding: 10px 12px;
         border-radius: 12px;
         border: 1px solid var(--border);
         background: var(--bg);
       }
-      .toggle-title {
-        font-size: 14px;
+      .mcp-box label {
+        margin-top: 0;
+        font-size: 13px;
         font-weight: 500;
+        color: var(--text);
       }
       .toggle-sub {
         font-size: 12px;
         color: var(--muted);
-        margin-top: 2px;
-      }
-      .switch {
-        position: relative;
-        display: inline-flex;
-        align-items: center;
-        flex-shrink: 0;
-        width: 44px;
-        height: 26px;
-        cursor: pointer;
-        margin: 0;
-      }
-      .switch input {
-        position: absolute;
-        opacity: 0;
-        width: 100%;
-        height: 100%;
-        margin: 0;
-        cursor: pointer;
-      }
-      .switch input:disabled { cursor: not-allowed; }
-      .switch-slider {
-        position: relative;
-        width: 44px;
-        height: 26px;
-        border-radius: 999px;
-        background: var(--border);
-        transition: background 140ms ease;
-        pointer-events: none;
-      }
-      .switch-slider::before {
-        content: '';
-        position: absolute;
-        top: 3px;
-        left: 3px;
-        width: 20px;
-        height: 20px;
-        border-radius: 999px;
-        background: #ffffff;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
-        transition: transform 140ms ease;
-      }
-      .switch input:checked + .switch-slider {
-        background: var(--accent);
-      }
-      .switch input:checked + .switch-slider::before {
-        transform: translateX(18px);
-      }
-      .switch input:disabled + .switch-slider {
-        opacity: 0.5;
-      }
-      .switch input:focus-visible + .switch-slider {
-        outline: 2px solid var(--accent);
-        outline-offset: 2px;
+        margin-top: 6px;
       }
     </style>
   </head>
@@ -179944,15 +179903,14 @@ function buildPwaHostHtml() {
 
         <div id="owner-panel">
           <div class="section-sep" style="margin-top:4px">MCP access</div>
-          <div class="toggle-row">
-            <div>
-              <div class="toggle-title">Remote MCP endpoint</div>
-              <div id="mcp-status-text" class="toggle-sub">Disabled.</div>
-            </div>
-            <label class="switch">
-              <input id="mcp-enabled-toggle" type="checkbox" role="switch" aria-label="Enable remote MCP access" />
-              <span class="switch-slider" aria-hidden="true"></span>
-            </label>
+          <div class="mcp-box">
+            <label for="mcp-mode-select">Remote MCP access</label>
+            <select id="mcp-mode-select" aria-label="Remote MCP access">
+              <option value="disabled">Disabled</option>
+              <option value="readonly">Read-only (previews only)</option>
+              <option value="readwrite">Read / Write</option>
+            </select>
+            <div id="mcp-status-text" class="toggle-sub">Disabled.</div>
           </div>
 
           <div class="section-sep">Registered passkeys</div>
@@ -180024,7 +179982,7 @@ function buildPwaHostHtml() {
         const closeModalBtn = document.getElementById('close-modal');
         const ownerPanel = document.getElementById('owner-panel');
         const readonlyPanel = document.getElementById('readonly-panel');
-        const mcpToggle = document.getElementById('mcp-enabled-toggle');
+        const mcpModeSelect = document.getElementById('mcp-mode-select');
         const mcpStatusText = document.getElementById('mcp-status-text');
         const passkeyList = document.getElementById('passkey-list');
         const inviteLabel = document.getElementById('invite-label');
@@ -180379,15 +180337,17 @@ function buildPwaHostHtml() {
 
         function renderMcpState() {
           const configured = Boolean(currentStatus && currentStatus.mcpConfigured);
-          const enabled = Boolean(currentStatus && currentStatus.mcpEnabled);
-          mcpToggle.checked = enabled;
-          mcpToggle.disabled = !configured;
+          const mode = (currentStatus && currentStatus.mcpMode) || (currentStatus && currentStatus.mcpEnabled ? 'readonly' : 'disabled');
+          mcpModeSelect.value = mode;
+          mcpModeSelect.disabled = !configured;
           if (!configured) {
             mcpStatusText.textContent = 'PF_MCP_TOKEN is not configured on this server.';
-          } else if (enabled) {
-            mcpStatusText.textContent = 'Enabled for read-only and preview requests on /mcp.';
+          } else if (mode === 'readwrite') {
+            mcpStatusText.textContent = 'Read / Write: AI clients can query data and apply confirmed assistant edits (categories, tags, notes, budgets, bill rules) on /mcp without an in-app prompt.';
+          } else if (mode === 'readonly') {
+            mcpStatusText.textContent = 'Read-only: AI clients can query data and preview edits on /mcp.';
           } else {
-            mcpStatusText.textContent = 'Disabled. Turn on to allow bearer-token AI clients on /mcp.';
+            mcpStatusText.textContent = 'Disabled. Choose Read-only or Read / Write to allow bearer-token AI clients on /mcp.';
           }
         }
 
@@ -180595,25 +180555,33 @@ function buildPwaHostHtml() {
         logoutAllBtn.addEventListener('click', () => doLogout(true));
         roLogoutBtn.addEventListener('click', () => doLogout(false));
 
-        mcpToggle.addEventListener('change', async () => {
-          const next = mcpToggle.checked;
+        mcpModeSelect.addEventListener('change', async () => {
+          const prev = (currentStatus && currentStatus.mcpMode) || 'disabled';
+          const next = mcpModeSelect.value;
           setMsg(modalError, '');
           setMsg(modalNotice, '');
-          mcpToggle.disabled = true;
+          mcpModeSelect.disabled = true;
           try {
             const res = await apiJson('/auth/mcp', {
               method: 'POST',
-              body: JSON.stringify({ enabled: next }),
+              body: JSON.stringify({ mode: next }),
             });
             currentStatus = {
               ...currentStatus,
               mcpConfigured: res.mcpConfigured,
+              mcpMode: res.mcpMode,
               mcpEnabled: res.mcpEnabled,
             };
             renderMcpState();
-            setMsg(modalNotice, res.mcpEnabled ? 'Remote MCP access enabled.' : 'Remote MCP access disabled.');
+            const label =
+              res.mcpMode === 'readwrite'
+                ? 'Remote MCP access set to Read / Write.'
+                : res.mcpMode === 'readonly'
+                  ? 'Remote MCP access set to Read-only.'
+                  : 'Remote MCP access disabled.';
+            setMsg(modalNotice, label);
           } catch (err) {
-            mcpToggle.checked = !next;
+            mcpModeSelect.value = prev;
             renderMcpState();
             setMsg(modalError, err.message || 'Failed to update MCP access.');
           }
@@ -180696,10 +180664,12 @@ async function startHttpServer(options) {
       if (method === "GET" && pathname === "/auth/status") {
         const status = webAuth.getStatus(req, res);
         if (status.authenticated && status.role === "owner") {
+          const mcpMode = options.store.getMcpHttpMode();
           sendJson(res, 200, {
             ...status,
             mcpConfigured: Boolean(mcpToken),
-            mcpEnabled: options.store.getMcpHttpEnabled()
+            mcpMode,
+            mcpEnabled: mcpMode !== "disabled"
           });
           return;
         }
@@ -180906,15 +180876,22 @@ async function startHttpServer(options) {
           return;
         }
         const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
-        if (typeof body.enabled !== "boolean") {
-          sendJson(res, 400, { error: 'Expected boolean field "enabled".' });
+        let nextMode = null;
+        if (body.mode === "disabled" || body.mode === "readonly" || body.mode === "readwrite") {
+          nextMode = body.mode;
+        } else if (body.mode === void 0 && typeof body.enabled === "boolean") {
+          nextMode = body.enabled ? "readonly" : "disabled";
+        }
+        if (!nextMode) {
+          sendJson(res, 400, { error: 'Expected "mode" ("disabled" | "readonly" | "readwrite").' });
           return;
         }
-        options.store.setMcpHttpEnabled(body.enabled);
+        options.store.setMcpHttpMode(nextMode);
         sendJson(res, 200, {
           ok: true,
           mcpConfigured: Boolean(mcpToken),
-          mcpEnabled: options.store.getMcpHttpEnabled()
+          mcpMode: nextMode,
+          mcpEnabled: nextMode !== "disabled"
         });
         return;
       }
@@ -180923,7 +180900,8 @@ async function startHttpServer(options) {
           sendJson(res, 503, { error: "MCP HTTP endpoint disabled: PF_MCP_TOKEN is not configured." });
           return;
         }
-        if (!options.store.getMcpHttpEnabled()) {
+        const mcpMode = options.store.getMcpHttpMode();
+        if (mcpMode === "disabled") {
           sendJson(res, 503, { error: "MCP HTTP endpoint is disabled in Access settings." });
           return;
         }
@@ -180948,7 +180926,7 @@ async function startHttpServer(options) {
           sessionIdGenerator: void 0,
           enableJsonResponse: true
         });
-        const mcpServer = options.createMcpServer("remote");
+        const mcpServer = options.createMcpServer(mcpMode === "readwrite" ? "remote-rw" : "remote");
         res.on("close", () => {
           void transport.close();
           void mcpServer.close();
@@ -181323,7 +181301,7 @@ function createMcpServer(access = "local") {
     }
   );
   installToolCallLogging(server, debugLog);
-  if (access === "remote") {
+  if (access !== "local") {
     const register = server.registerTool.bind(server);
     server.registerTool = (name, config2, callback) => {
       const tool = register(name, config2, callback);
@@ -181376,7 +181354,7 @@ function createMcpServer(access = "local") {
     },
     async ({ tab, accountId, periodDays }) => {
       const payload = store.getDashboardPayload({
-        tab: access === "remote" && tab === "connections" ? "overview" : tab,
+        tab: access !== "local" && tab === "connections" ? "overview" : tab,
         accountId: accountId ?? null,
         periodDays: periodDays ?? 30
       });
@@ -181653,7 +181631,12 @@ function createMcpServer(access = "local") {
       });
     }
   );
-  registerAssistantTools(server, store, { formatMoney, buildCappedReadResult, previewOnly: access === "remote" });
+  registerAssistantTools(server, store, {
+    formatMoney,
+    buildCappedReadResult,
+    previewOnly: access === "remote",
+    allowUnpromptedConfirm: access === "remote-rw"
+  });
   registerReportTools(server, store);
   registerDebugLogTools(server, store, debugLog);
   server.registerTool(
@@ -181757,7 +181740,7 @@ function createMcpServer(access = "local") {
       });
       return {
         content: [{ type: "text", text: "ok" }],
-        structuredContent: access === "remote" ? { ...payload, viewOnly: true } : payload
+        structuredContent: access !== "local" ? { ...payload, viewOnly: true } : payload
       };
     }
   );

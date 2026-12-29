@@ -484,6 +484,8 @@ export function capDashboardPayloadSize(payload: DashboardPayload, limit = DASHB
   return payload;
 }
 
+export type McpHttpMode = 'disabled' | 'readonly' | 'readwrite';
+
 export class FinanceStore {
   private readonly db: DatabaseSync;
   private readonly masterKey: Buffer;
@@ -783,12 +785,26 @@ export class FinanceStore {
     this.setSetting('data_mode', mode);
   }
 
+  public getMcpHttpMode(): McpHttpMode {
+    const mode = this.getSetting('mcp_http_mode');
+    if (mode === 'disabled' || mode === 'readonly' || mode === 'readwrite') {
+      return mode;
+    }
+    // Backward compatibility with boolean mcp_http_enabled setting.
+    return this.getSetting('mcp_http_enabled') === 'true' ? 'readonly' : 'disabled';
+  }
+
+  public setMcpHttpMode(mode: McpHttpMode): void {
+    this.setSetting('mcp_http_mode', mode);
+    this.setSetting('mcp_http_enabled', mode === 'disabled' ? 'false' : 'true');
+  }
+
   public getMcpHttpEnabled(): boolean {
-    return this.getSetting('mcp_http_enabled') === 'true';
+    return this.getMcpHttpMode() !== 'disabled';
   }
 
   public setMcpHttpEnabled(enabled: boolean): void {
-    this.setSetting('mcp_http_enabled', enabled ? 'true' : 'false');
+    this.setMcpHttpMode(enabled ? 'readonly' : 'disabled');
   }
 
   public getSyncDaysWindow(): number {

@@ -122,12 +122,12 @@ for (const theme of ['light', 'dark']) {
 
     await accessBtn.click();
     await page.getByRole('heading', { name: 'Access' }).waitFor();
-    const mcpSwitch = page.getByRole('switch', { name: 'Enable remote MCP access' });
-    await mcpSwitch.waitFor();
-    assert.equal(await mcpSwitch.isChecked(), false);
-    await mcpSwitch.check({ force: true });
-    await page.getByText('Remote MCP access enabled.').waitFor();
-    assert.equal(await mcpSwitch.isChecked(), true);
+    const mcpSelect = page.getByLabel('Remote MCP access');
+    await mcpSelect.waitFor();
+    assert.equal(await mcpSelect.inputValue(), 'disabled');
+    await mcpSelect.selectOption('readonly');
+    await page.getByText('Remote MCP access set to Read-only.').waitFor();
+    assert.equal(await mcpSelect.inputValue(), 'readonly');
 
     await page.getByLabel('Label for new passkey').fill('Spouse iPhone');
     await page.locator('#invite-role').selectOption('readonly');
@@ -194,10 +194,22 @@ for (const theme of ['light', 'dark']) {
     const denied = await rpc('tools/call', { name: 'set_budget', arguments: { ...budget, previewId, confirm: true } });
     assert.equal(denied.result.structuredContent.applied, false);
 
-    // Turning the switch off in Access disables /mcp again.
+    // Switching to Read / Write allows confirmed assistant edits while app_* stays blocked.
     await accessBtn.click();
     await page.getByRole('heading', { name: 'Access' }).waitFor();
-    await mcpSwitch.uncheck({ force: true });
+    await mcpSelect.selectOption('readwrite');
+    await page.getByText('Remote MCP access set to Read / Write.').waitFor();
+    await page.getByRole('button', { name: 'Done' }).click();
+
+    const blockedRw = await rpc('tools/call', { name: 'app_set_mode', arguments: { mode: 'live' } });
+    assert.ok(blockedRw.error || blockedRw.result?.isError);
+    const appliedRw = await rpc('tools/call', { name: 'set_budget', arguments: { ...budget, previewId, confirm: true } });
+    assert.equal(appliedRw.result.structuredContent.applied, true);
+
+    // Switching back to Disabled turns /mcp off again.
+    await accessBtn.click();
+    await page.getByRole('heading', { name: 'Access' }).waitFor();
+    await mcpSelect.selectOption('disabled');
     await page.getByText('Remote MCP access disabled.').waitFor();
     await page.getByRole('button', { name: 'Done' }).click();
     const reDisabledMcp = await fetch(`${origin}/mcp`, {

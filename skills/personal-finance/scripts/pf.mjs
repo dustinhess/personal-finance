@@ -372,12 +372,6 @@ async function cmdCall(config, args) {
     }
   }
 
-  if (toolArgs.confirm === true) {
-    throw new Error(
-      'Confirmed writes (confirm: true) are unavailable in stateless HTTP/CLI mode because interactive approval prompts require the web app. Make changes in the Personal Finance web app instead.',
-    );
-  }
-
   const result = await mcpRequest(config, 'tools/call', {
     name: toolName,
     arguments: toolArgs,
