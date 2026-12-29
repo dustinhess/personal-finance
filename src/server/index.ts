@@ -54,7 +54,7 @@ import {
 } from './debugLog.js';
 import { DEBUG_LOGGING_SETTING, registerDebugLogTools } from './debugLogTools.js';
 import { isTempDataDir } from './crypto.js';
-import { startHttpServer } from './httpServer.js';
+import { READONLY_ALLOWED_TOOLS, startHttpServer } from './httpServer.js';
 import { defaultRemoteConfigPath, loadRemoteConfig, runRemoteProxy } from './remoteProxy.js';
 
 // ---------------------------------------------------------------------------
@@ -91,6 +91,11 @@ function resolveDataDir(): string {
 }
 
 function resolveRemoteUrl(): string | undefined {
+  // A shell configured for the CLI can also start the server or run maintenance.
+  if (process.env.PF_LOCAL_ONLY === '1' || process.env.PF_HTTP_PORT?.trim() ||
+      ['--http', '--backfill', '--sync-if-due', '--reset-passkeys'].some(flag => process.argv.includes(flag))) {
+    return undefined;
+  }
   for (let i = 2; i < process.argv.length; i++) {
     const arg = process.argv[i];
     if (arg.startsWith('--remote-url=')) {
@@ -104,13 +109,6 @@ function resolveRemoteUrl(): string | undefined {
   const envUrl = process.env.PF_REMOTE_URL?.trim();
   if (envUrl) return envUrl;
 
-  const isLocalSubMode =
-    process.argv.includes('--http') ||
-    process.argv.includes('--backfill') ||
-    process.argv.includes('--sync-if-due') ||
-    process.argv.includes('--reset-passkeys') ||
-    Boolean(process.env.PF_HTTP_PORT?.trim());
-  if (isLocalSubMode || process.env.PF_LOCAL_ONLY === '1') return undefined;
   if (isTempDataDir(resolveDataDir())) return undefined;
 
   const cfgPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultRemoteConfigPath();
@@ -256,7 +254,12 @@ async function ensureInvestmentHistoryFresh(
   }
 }
 
-export function createMcpServer(): McpServer {
+const PREVIEW_TOOLS = new Set([
+  'categorize_transactions', 'tag_transactions', 'set_transaction_note',
+  'set_budget', 'categorize_merchants', 'reset_bill_decisions',
+]);
+
+export function createMcpServer(access: 'local' | 'remote' = 'local'): McpServer {
   ensureLocalStore();
   const server = new McpServer(
   {
@@ -274,6 +277,17 @@ export function createMcpServer(): McpServer {
 
 // Must run before any registerTool call so every tool's calls are logged.
 installToolCallLogging(server, debugLog);
+
+// Visibility metadata is a hint to clients. Enforce the bearer token's scope
+// in both tools/list and tools/call, including calls from the stdio proxy.
+if (access === 'remote') {
+  const register = server.registerTool.bind(server);
+  server.registerTool = (name, config, callback) => {
+    const tool = register(name, config, callback);
+    if (!READONLY_ALLOWED_TOOLS.has(name) && !PREVIEW_TOOLS.has(name)) tool.disable();
+    return tool;
+  };
+}
 
 // ---------------------------------------------------------------------------
 // MCP App HTML Resource (`ui://personal-finance/app.html`)
@@ -339,7 +353,7 @@ server.registerTool(
   },
   async ({ tab, accountId, periodDays }) => {
     const payload = store.getDashboardPayload({
-      tab,
+      tab: access === 'remote' && tab === 'connections' ? 'overview' : tab,
       accountId: accountId ?? null,
       periodDays: periodDays ?? 30,
     });
@@ -706,7 +720,7 @@ server.registerTool(
 );
 
 // Model-callable write tools (categorize, tag, notes, budgets) and extra read tools.
-registerAssistantTools(server, store, { formatMoney, buildCappedReadResult });
+registerAssistantTools(server, store, { formatMoney, buildCappedReadResult, previewOnly: access === 'remote' });
 
 // App-only monthly review and year-end summary reports (Reports tab).
 registerReportTools(server, store);
@@ -845,7 +859,7 @@ server.registerTool(
     });
     return {
       content: [{ type: 'text', text: 'ok' }],
-      structuredContent: payload as unknown as Record<string, unknown>,
+      structuredContent: access === 'remote' ? { ...payload, viewOnly: true } : payload as unknown as Record<string, unknown>,
     };
   },
 );
@@ -2382,9 +2396,9 @@ function runSerializedSimpleFinSync(
           ...(options.accountId ? { accountId: options.accountId } : {}),
         });
         debugLog.record(
-          r.warnings.length > 0 ? 'warn' : 'info',
+          r.connectionFailed ? 'error' : r.warnings.length > 0 ? 'warn' : 'info',
           'sync',
-          `SimpleFIN sync (${kind}) ok for ${conn.label}`,
+          `SimpleFIN sync (${kind}) ${r.connectionFailed ? 'failed' : 'ok'} for ${conn.label}`,
           {
             accounts: r.accountsSynced,
             transactions: r.transactionsSynced,
@@ -2451,7 +2465,7 @@ async function runAutoSyncIfDue(throwOnError = false): Promise<void> {
     const freq = store.getAutoSyncFrequency();
     if (activeSyncPromise || freq === 'off') return;
     const conns = store.getSimpleFinConnections();
-    if (conns.length === 0) return;
+    const unreadable = throwOnError ? getDecryptFailureResults().length : 0;
 
     const intervalMs = freq === 'daily' ? DAILY_SYNC_MS : WEEKLY_SYNC_MS;
 
@@ -2472,15 +2486,13 @@ async function runAutoSyncIfDue(throwOnError = false): Promise<void> {
       if (failedAt !== undefined && now - failedAt < AUTO_SYNC_FAILURE_BACKOFF_MS) return false;
       return !Number.isFinite(lastMs) || now - lastMs >= intervalMs;
     });
-    if (dueConns.length === 0) return;
-
-    await runSerializedSimpleFinSync(
-      dueConns,
-      {
-        daysWindow: store.getSyncDaysWindow(),
-      },
-      freq,
-    );
+    const results = dueConns.length
+      ? await runSerializedSimpleFinSync(dueConns, { daysWindow: store.getSyncDaysWindow() }, freq)
+      : [];
+    const failures = unreadable + results.filter(result => !result.ok).length;
+    if (throwOnError && failures) {
+      throw new Error(`Auto-sync failed for ${failures} connection(s). Check the dashboard for details.`);
+    }
   } catch (err) {
     const msg = redactUrlCredentials((err as Error).message || String(err));
     console.error('[personal-finance] Auto-sync error:', msg);

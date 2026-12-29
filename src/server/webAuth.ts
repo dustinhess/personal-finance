@@ -147,7 +147,13 @@ export function parseCookies(header: string | undefined): Record<string, string>
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
     const val = part.slice(idx + 1).trim();
-    if (key) result[key] = decodeURIComponent(val);
+    if (key) {
+      try {
+        result[key] = decodeURIComponent(val);
+      } catch {
+        // A malformed cookie from another app must not break sign-in.
+      }
+    }
   }
   return result;
 }
@@ -287,26 +293,16 @@ export class WebAuthManager {
   public getSessionInfo(req: IncomingMessage, res?: ServerResponse): SessionInfo {
     const cookies = parseCookies(req.headers.cookie);
     const payload = this.verifySessionToken(cookies[SESSION_COOKIE_NAME]);
-    if (!payload) return { authenticated: false };
+    if (!payload?.cid) return { authenticated: false };
+    const cred = this.store.getWebAuthnCredential(payload.cid);
+    if (!cred) return { authenticated: false };
+    const { role, credentialId } = cred;
 
-    let role: PasskeyRole = payload.role === 'readonly' ? 'readonly' : 'owner';
-    let credentialId: string | null = null;
-
-    if (payload.cid) {
-      const cred = this.store.getWebAuthnCredential(payload.cid);
-      if (!cred) return { authenticated: false };
-      role = cred.role;
-      credentialId = cred.credentialId;
-    }
-
-    if (res && !res.headersSent && Date.now() - payload.iat >= ROLLING_REFRESH_AFTER_MS) {
+    if (res && !res.headersSent && Date.now() - payload.iat >= Math.min(ROLLING_REFRESH_AFTER_MS, this.sessionTtlMs / 2)) {
       res.setHeader(
         'Set-Cookie',
         this.formatSessionSetCookie(
-          this.signSessionCookie(Date.now(), {
-            ...(credentialId ? { credentialId } : {}),
-            role,
-          }),
+          this.signSessionCookie(Date.now(), { credentialId, role }),
         ),
       );
     }
@@ -460,10 +456,6 @@ export class WebAuthManager {
   ):
     | { ok: true; role: PasskeyRole; inviteId?: string; defaultLabel?: string; firstRun?: boolean }
     | { ok: false; status: number; error: string } {
-    if (!this.hasPasskeys()) {
-      return { ok: true, role: 'owner', firstRun: true };
-    }
-
     if (opts?.inviteToken) {
       const invite = this.inspectInvite(opts.inviteToken);
       if (!invite.ok) return invite;
@@ -473,6 +465,10 @@ export class WebAuthManager {
         inviteId: invite.inviteId,
         defaultLabel: invite.label,
       };
+    }
+
+    if (!this.hasPasskeys()) {
+      return { ok: true, role: 'owner', firstRun: true };
     }
 
     const session = this.getSessionInfo(req);
@@ -530,6 +526,7 @@ export class WebAuthManager {
   }
 
   public async finishRegistration(
+    req: IncomingMessage,
     challengeId: string | undefined,
     response: RegistrationResponseJSON,
     labelOverride?: string,
@@ -580,6 +577,11 @@ export class WebAuthManager {
         return { ok: false as const, status: 403, error: 'Passkey registration is already locked.' };
       }
     } else {
+      // The authorizing passkey may have been removed during the device prompt.
+      const session = this.getSessionInfo(req);
+      if (!session.authenticated || session.role !== 'owner') {
+        return { ok: false as const, status: 403, error: 'Owner access is required to add a passkey.' };
+      }
       this.store.saveWebAuthnCredential(credRecord);
     }
 

@@ -214,3 +214,24 @@ test('an error-only SimpleFIN answer is reported as a failed connection, a norma
   t.mock.method(globalThis, 'fetch', async () => Response.json({ accounts: [{ id: 'a', name: 'Checking', balance: '10' }] }));
   assert.equal((await syncSimpleFinConnection(store, 'item', url)).connectionFailed, false);
 });
+
+test('--sync-if-due reports failed connections even with remote client settings present', async t => {
+  const { execFileSync } = await import('node:child_process');
+  const store = await createStore(t);
+  store.setAutoSyncFrequency('daily');
+  store.upsertConnection({ itemId: 'sample', label: 'Test', provider: 'simplefin', accessToken: url });
+  const run = () => execFileSync(process.execPath, [
+    '--import', new URL('./e2e/offline.mjs', import.meta.url).href,
+    'dist/server.mjs', '--sync-if-due', '--data-dir=' + store.dataDir,
+  ], {
+    env: { ...process.env, PF_REMOTE_URL: 'https://unused.example.org', PF_MCP_TOKEN: '' },
+    stdio: 'pipe', timeout: 10_000,
+  });
+  assert.throws(run, /Auto-sync failed for 1 connection/);
+  assert.ok(store.getSetting('autosync_failed_sample'));
+  run(); // Normal backoff, no request due.
+  store.upsertConnection({ itemId: 'sample', label: 'Test', provider: 'simplefin', accessToken: null });
+  assert.throws(run, /Auto-sync failed for 1 connection/);
+  store.setAutoSyncFrequency('off');
+  run();
+});

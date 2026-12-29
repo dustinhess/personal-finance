@@ -15,7 +15,7 @@ umask 077
 # -----------------------------------------------------------------------------
 # Defaults & CLI Argument Parsing
 # -----------------------------------------------------------------------------
-DEFAULT_DATA_DIR="${PERSONAL_FINANCE_DATA_DIR:-$HOME/.gemini/antigravity/plugin_data/personal-finance}"
+DEFAULT_DATA_DIR="${PF_DATA_DIR:-${PERSONAL_FINANCE_DATA_DIR:-$HOME/.gemini/antigravity/plugin_data/personal-finance}}"
 DATA_DIR="$DEFAULT_DATA_DIR"
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 OUT_PATH="$HOME/Backups/personal-finance/personal-finance-backup-${TIMESTAMP}.tar.gz"

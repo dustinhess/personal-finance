@@ -94,3 +94,17 @@ test('restore without sqlite3 captures uncheckpointed writes in its safety backu
     saved.close();
   }
 });
+
+test('backup and restore honor the same PF_DATA_DIR override as the container', async t => {
+  const store = await createStore(t);
+  const dir = store.dataDir;
+  const archive = join(dir, 'archive.tar.gz');
+  const dest = join(dir, 'recovered');
+  const env = { ...process.env, HOME: dir, PERSONAL_FINANCE_DATA_DIR: join(dir, 'unused') };
+  store.setSetting('test', 'container');
+  execFileSync('bash', ['backup.sh', '--out', archive, '--no-key'], { env: { ...env, PF_DATA_DIR: dir } });
+  execFileSync('bash', ['restore.sh', archive, '--yes', '--skip-key'], { env: { ...env, PF_DATA_DIR: dest } });
+  const db = new DatabaseSync(join(dest, 'finance.db'), { readOnly: true });
+  t.after(() => db.close());
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'test'").get().value, 'container');
+});

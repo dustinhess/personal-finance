@@ -1,13 +1,13 @@
-.git
-.github
-node_modules
-tests
-scripts
-skills
-data
-src
-bin
-*.bak
-*.log
-*.md
-.DS_Store
+# Only ship the runtime bundle and the three public PWA icons.
+**
+!Containerfile
+!package.json
+!dist/
+dist/*
+!dist/app.html
+!dist/server.mjs
+!assets/
+assets/*
+!assets/logo.svg
+!assets/apple-touch-icon.png
+!assets/icon-512.png

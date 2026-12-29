@@ -28,6 +28,7 @@ import { oneOf, usePersistedState } from '../uiPrefs.js';
 import { DebugLogsPanel } from './DebugLogsPanel.js';
 
 interface AlertsTabProps {
+  viewOnly: boolean;
   alerts: FinancialAlert[];
   busy: boolean;
   onUpdateStatus: (alertIds: string[], status: AlertStatus) => Promise<void>;
@@ -61,6 +62,7 @@ function fmtTimestamp(iso?: string | null): string | null {
 
 export const AlertsTab: React.FC<AlertsTabProps> = ({
   alerts,
+  viewOnly,
   busy,
   onUpdateStatus,
   onNavigateTab,
@@ -131,7 +133,7 @@ export const AlertsTab: React.FC<AlertsTabProps> = ({
     </div>
   );
 
-  if (view === 'debug') {
+  if (!viewOnly && view === 'debug') {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {subMenu}
@@ -142,7 +144,7 @@ export const AlertsTab: React.FC<AlertsTabProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {subMenu}
+      {!viewOnly && subMenu}
       {/* Summary & Bulk Actions */}
       <section className="pf-card">
         <div className="pf-alerts-toolbar">
@@ -167,7 +169,7 @@ export const AlertsTab: React.FC<AlertsTabProps> = ({
             <button
               type="button"
               className="pf-btn pf-btn-sm"
-              disabled={busy || unreadIds.length === 0}
+              disabled={viewOnly || busy || unreadIds.length === 0}
               onClick={() => void onUpdateStatus(unreadIds, 'read')}
             >
               <CheckCheck size={13} /> {filtered ? 'Mark Shown Read' : 'Mark All Read'}
@@ -286,13 +288,13 @@ export const AlertsTab: React.FC<AlertsTabProps> = ({
                 </div>
 
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0, flexWrap: 'wrap' }}>
-                  {a.actionTab && (
+                  {a.actionTab && !(viewOnly && a.actionTab === 'connections') && (
                     <button
                       type="button"
                       className="pf-btn pf-btn-sm pf-btn-primary"
                       disabled={busy}
                       onClick={() => {
-                        if (isUnread) {
+                        if (!viewOnly && isUnread) {
                           void onUpdateStatus([a.id], 'read');
                         }
                         onNavigateTab(a.actionTab!);
@@ -305,7 +307,7 @@ export const AlertsTab: React.FC<AlertsTabProps> = ({
                   <button
                     type="button"
                     className="pf-btn pf-btn-sm"
-                    disabled={busy}
+                    disabled={viewOnly || busy}
                     title={isUnread ? 'Mark as read' : 'Mark as unread'}
                     onClick={() =>
                       void onUpdateStatus([a.id], isUnread ? 'read' : 'unread')

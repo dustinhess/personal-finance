@@ -168516,8 +168516,12 @@ var FinanceStore = class {
     return Number(result.changes) > 0;
   }
   clearWebAuthnCredentials() {
-    const result = this.db.prepare("DELETE FROM webauthn_credentials").run();
-    return Number(result.changes);
+    return this.runInTransaction(() => {
+      this.db.exec("DELETE FROM webauthn_invites");
+      const result = this.db.prepare("DELETE FROM webauthn_credentials").run();
+      this.setSetting("web_session_epoch", String(Number(this.getSetting("web_session_epoch") || 0) + 1));
+      return Number(result.changes);
+    });
   }
   createWebAuthnInvite(invite) {
     const safeLabel = invite.label.trim().slice(0, 80) || "Passkey";
@@ -170193,6 +170197,9 @@ ${shown.join("\n")}`,
   };
   const withApproval = async (args, { signal }, run) => {
     if (!args.confirm) return run(args);
+    if (deps.previewOnly) {
+      return textResult("Remote access supports previews only. Make changes in the web app.", { ok: false, applied: false });
+    }
     const current = run({ ...args, confirm: false });
     const preview = previews.get(current);
     if (!preview) return current;
@@ -178969,7 +178976,12 @@ function parseCookies(header) {
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
     const val = part.slice(idx + 1).trim();
-    if (key) result[key] = decodeURIComponent(val);
+    if (key) {
+      try {
+        result[key] = decodeURIComponent(val);
+      } catch {
+      }
+    }
   }
   return result;
 }
@@ -179088,23 +179100,15 @@ var WebAuthManager = class {
   getSessionInfo(req, res) {
     const cookies = parseCookies(req.headers.cookie);
     const payload = this.verifySessionToken(cookies[SESSION_COOKIE_NAME]);
-    if (!payload) return { authenticated: false };
-    let role = payload.role === "readonly" ? "readonly" : "owner";
-    let credentialId = null;
-    if (payload.cid) {
-      const cred = this.store.getWebAuthnCredential(payload.cid);
-      if (!cred) return { authenticated: false };
-      role = cred.role;
-      credentialId = cred.credentialId;
-    }
-    if (res && !res.headersSent && Date.now() - payload.iat >= ROLLING_REFRESH_AFTER_MS) {
+    if (!payload?.cid) return { authenticated: false };
+    const cred = this.store.getWebAuthnCredential(payload.cid);
+    if (!cred) return { authenticated: false };
+    const { role, credentialId } = cred;
+    if (res && !res.headersSent && Date.now() - payload.iat >= Math.min(ROLLING_REFRESH_AFTER_MS, this.sessionTtlMs / 2)) {
       res.setHeader(
         "Set-Cookie",
         this.formatSessionSetCookie(
-          this.signSessionCookie(Date.now(), {
-            ...credentialId ? { credentialId } : {},
-            role
-          })
+          this.signSessionCookie(Date.now(), { credentialId, role })
         )
       );
     }
@@ -179231,9 +179235,6 @@ var WebAuthManager = class {
    * - Otherwise requires an authenticated `owner` session.
    */
   canRegister(req, opts) {
-    if (!this.hasPasskeys()) {
-      return { ok: true, role: "owner", firstRun: true };
-    }
     if (opts?.inviteToken) {
       const invite = this.inspectInvite(opts.inviteToken);
       if (!invite.ok) return invite;
@@ -179243,6 +179244,9 @@ var WebAuthManager = class {
         inviteId: invite.inviteId,
         defaultLabel: invite.label
       };
+    }
+    if (!this.hasPasskeys()) {
+      return { ok: true, role: "owner", firstRun: true };
     }
     const session = this.getSessionInfo(req);
     if (session.authenticated && session.role === "owner") {
@@ -179286,7 +179290,7 @@ var WebAuthManager = class {
     });
     return { challengeId, options, role, label: safeLabel };
   }
-  async finishRegistration(challengeId, response, labelOverride) {
+  async finishRegistration(req, challengeId, response, labelOverride) {
     const pending = this.consumeChallenge(challengeId, "registration");
     if (!pending) {
       return { ok: false, status: 400, error: "Registration challenge expired or invalid. Please try again." };
@@ -179329,6 +179333,10 @@ var WebAuthManager = class {
         return { ok: false, status: 403, error: "Passkey registration is already locked." };
       }
     } else {
+      const session = this.getSessionInfo(req);
+      if (!session.authenticated || session.role !== "owner") {
+        return { ok: false, status: 403, error: "Owner access is required to add a passkey." };
+      }
       this.store.saveWebAuthnCredential(credRecord);
     }
     const sessionToken = this.signSessionCookie(Date.now(), { credentialId: credential.id, role });
@@ -180314,6 +180322,11 @@ function buildPwaHostHtml() {
             if (currentStatus.authenticated) {
               showApp(currentStatus);
             } else {
+              accountModal.classList.remove('visible');
+              inviteResult.classList.remove('visible');
+              inviteUrl.value = '';
+              passkeyList.replaceChildren();
+              inviteList.replaceChildren();
               frameLoaded = false;
               loadedRole = null;
               appFrame.src = 'about:blank';
@@ -180334,7 +180347,7 @@ function buildPwaHostHtml() {
 
         // Minimal MCP Apps postMessage host shim for the dashboard iframe.
         window.addEventListener('message', async (event) => {
-          if (event.source !== appFrame.contentWindow) return;
+          if (!frameLoaded || event.origin !== location.origin || event.source !== appFrame.contentWindow) return;
           const msg = event.data;
           if (msg && typeof msg === 'object' && msg.type === 'pf:open-passkeys') {
             openPasskeysModal();
@@ -180367,13 +180380,13 @@ function buildPwaHostHtml() {
               }
               result = await res.json();
             }
-            event.source.postMessage({ jsonrpc: '2.0', id: msg.id, result }, '*');
+            event.source.postMessage({ jsonrpc: '2.0', id: msg.id, result }, location.origin);
           } catch (err) {
             event.source.postMessage({
               jsonrpc: '2.0',
               id: msg.id,
               error: { code: -32000, message: err.message || 'Tool call failed' },
-            }, '*');
+            }, location.origin);
           }
         });
 
@@ -180383,7 +180396,7 @@ function buildPwaHostHtml() {
               jsonrpc: '2.0',
               method: 'ui/notifications/host-context-changed',
               params: { theme: currentTheme() },
-            }, '*');
+            }, location.origin);
           }
         });
 
@@ -180497,7 +180510,7 @@ async function startHttpServer(options) {
   };
   const webAuth = new WebAuthManager(options.store, mergedAuth, options.logStartup);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const internalServer = options.createMcpServer();
+  const internalServer = options.createMcpServer("local");
   const internalClient = new Client({ name: "personal-finance-pwa", version: APP_VERSION });
   await Promise.all([internalServer.connect(serverTransport), internalClient.connect(clientTransport)]);
   const manifestJson = JSON.stringify(buildManifest(), null, 2);
@@ -180531,6 +180544,8 @@ async function startHttpServer(options) {
         return;
       }
       if (method === "GET" && pathname === "/") {
+        res.setHeader("Content-Security-Policy", "frame-ancestors 'none'; frame-src 'self'");
+        res.setHeader("Referrer-Policy", "no-referrer");
         sendText(res, 200, pwaHostHtml, "text/html; charset=utf-8", "no-store");
         return;
       }
@@ -180543,6 +180558,7 @@ async function startHttpServer(options) {
           sendJson(res, 500, { error: "UI bundle not found. Run npm run build." });
           return;
         }
+        res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
         sendText(res, 200, fs6.readFileSync(options.appHtmlPath, "utf8"), "text/html; charset=utf-8", "no-store");
         return;
       }
@@ -180633,7 +180649,7 @@ async function startHttpServer(options) {
           sendJson(res, 400, { error: "Missing registration response." });
           return;
         }
-        const verified = await webAuth.finishRegistration(body.challengeId, body.response, body.label);
+        const verified = await webAuth.finishRegistration(req, body.challengeId, body.response, body.label);
         if (!verified.ok) {
           sendJson(res, verified.status, { error: verified.error });
           return;
@@ -180765,7 +180781,7 @@ async function startHttpServer(options) {
           sessionIdGenerator: void 0,
           enableJsonResponse: true
         });
-        const mcpServer = options.createMcpServer();
+        const mcpServer = options.createMcpServer("remote");
         res.on("close", () => {
           void transport.close();
           void mcpServer.close();
@@ -180834,7 +180850,13 @@ function loadRemoteConfig(cliUrl) {
           );
         }
       }
-      const parsed = JSON.parse(fs7.readFileSync(configPath, "utf8"));
+      let parsed;
+      try {
+        parsed = JSON.parse(fs7.readFileSync(configPath, "utf8"));
+        if (!parsed || typeof parsed !== "object") throw new Error();
+      } catch {
+        throw new Error(`Cannot read remote configuration at ${configPath}. Expected a JSON object.`);
+      }
       if (!url2 && typeof parsed.url === "string") url2 = parsed.url.trim();
       if (!token && typeof parsed.token === "string") token = parsed.token.trim();
     }
@@ -180891,9 +180913,8 @@ async function forwardJsonRpcLine(line, config2, fetchImpl = fetch) {
     return [makeRpcError(null, "Invalid JSON-RPC request received by remote proxy.")];
   }
   const hasId = parsed !== null && typeof parsed === "object" && "id" in parsed && parsed.id !== void 0;
-  let res;
   try {
-    res = await fetchImpl(config2.url, {
+    const res = await fetchImpl(config2.url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${config2.token}`,
@@ -180902,27 +180923,21 @@ async function forwardJsonRpcLine(line, config2, fetchImpl = fetch) {
       },
       body: line
     });
-  } catch (err) {
+    const bodyText = await res.text();
     if (!hasId) return [];
-    const detail = err.message || "Network error";
-    return [makeRpcError(parsed.id, `Failed to reach remote Personal Finance server: ${detail}`)];
-  }
-  if (res.status === 202 || res.status === 204) {
-    return [];
-  }
-  const contentType3 = res.headers.get("content-type") ?? "";
-  const bodyText = await res.text();
-  if (!res.ok) {
+    if (!res.ok) {
+      return [makeRpcError(parsed.id, `Remote Personal Finance server returned HTTP ${res.status}.`)];
+    }
+    const messages = extractJsonRpcMessages(res.headers.get("content-type") ?? "", bodyText);
+    const replies = messages.map((message) => JSON.parse(message));
+    if (!replies.some((reply) => reply?.jsonrpc === "2.0" && reply.id === parsed.id && ("result" in reply || "error" in reply))) {
+      return [makeRpcError(parsed.id, "Missing response from remote Personal Finance server.")];
+    }
+    return replies.map((reply) => JSON.stringify(reply));
+  } catch {
     if (!hasId) return [];
-    const preview = bodyText.trim().slice(0, 300);
-    return [
-      makeRpcError(
-        parsed.id,
-        `Remote Personal Finance server returned HTTP ${res.status}${preview ? `: ${preview}` : ""}`
-      )
-    ];
+    return [makeRpcError(parsed.id, "Failed to reach remote Personal Finance server or read its response.")];
   }
-  return extractJsonRpcMessages(contentType3, bodyText);
 }
 async function runRemoteProxy(cliUrl) {
   const config2 = loadRemoteConfig(cliUrl);
@@ -180997,6 +181012,9 @@ function resolveDataDir() {
   return path8.resolve(__dirname, "../data");
 }
 function resolveRemoteUrl() {
+  if (process.env.PF_LOCAL_ONLY === "1" || process.env.PF_HTTP_PORT?.trim() || ["--http", "--backfill", "--sync-if-due", "--reset-passkeys"].some((flag) => process.argv.includes(flag))) {
+    return void 0;
+  }
   for (let i = 2; i < process.argv.length; i++) {
     const arg = process.argv[i];
     if (arg.startsWith("--remote-url=")) {
@@ -181009,8 +181027,6 @@ function resolveRemoteUrl() {
   }
   const envUrl = process.env.PF_REMOTE_URL?.trim();
   if (envUrl) return envUrl;
-  const isLocalSubMode = process.argv.includes("--http") || process.argv.includes("--backfill") || process.argv.includes("--sync-if-due") || process.argv.includes("--reset-passkeys") || Boolean(process.env.PF_HTTP_PORT?.trim());
-  if (isLocalSubMode || process.env.PF_LOCAL_ONLY === "1") return void 0;
   if (isTempDataDir(resolveDataDir())) return void 0;
   const cfgPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultRemoteConfigPath();
   if (fs8.existsSync(cfgPath)) {
@@ -181116,7 +181132,15 @@ async function ensureInvestmentHistoryFresh(mode, accountId, forceRefresh = fals
     store.saveSymbolPriceHistory(results, "live");
   }
 }
-function createMcpServer() {
+var PREVIEW_TOOLS = /* @__PURE__ */ new Set([
+  "categorize_transactions",
+  "tag_transactions",
+  "set_transaction_note",
+  "set_budget",
+  "categorize_merchants",
+  "reset_bill_decisions"
+]);
+function createMcpServer(access = "local") {
   ensureLocalStore();
   const server = new McpServer(
     {
@@ -181132,6 +181156,14 @@ function createMcpServer() {
     }
   );
   installToolCallLogging(server, debugLog);
+  if (access === "remote") {
+    const register = server.registerTool.bind(server);
+    server.registerTool = (name, config2, callback) => {
+      const tool = register(name, config2, callback);
+      if (!READONLY_ALLOWED_TOOLS.has(name) && !PREVIEW_TOOLS.has(name)) tool.disable();
+      return tool;
+    };
+  }
   server.registerResource(
     "personal-finance-app",
     APP_URI,
@@ -181177,7 +181209,7 @@ function createMcpServer() {
     },
     async ({ tab, accountId, periodDays }) => {
       const payload = store.getDashboardPayload({
-        tab,
+        tab: access === "remote" && tab === "connections" ? "overview" : tab,
         accountId: accountId ?? null,
         periodDays: periodDays ?? 30
       });
@@ -181454,7 +181486,7 @@ function createMcpServer() {
       });
     }
   );
-  registerAssistantTools(server, store, { formatMoney, buildCappedReadResult });
+  registerAssistantTools(server, store, { formatMoney, buildCappedReadResult, previewOnly: access === "remote" });
   registerReportTools(server, store);
   registerDebugLogTools(server, store, debugLog);
   server.registerTool(
@@ -181558,7 +181590,7 @@ function createMcpServer() {
       });
       return {
         content: [{ type: "text", text: "ok" }],
-        structuredContent: payload
+        structuredContent: access === "remote" ? { ...payload, viewOnly: true } : payload
       };
     }
   );
@@ -182903,9 +182935,9 @@ function runSerializedSimpleFinSync(conns, options, kind = "full") {
           ...options.accountId ? { accountId: options.accountId } : {}
         });
         debugLog.record(
-          r.warnings.length > 0 ? "warn" : "info",
+          r.connectionFailed ? "error" : r.warnings.length > 0 ? "warn" : "info",
           "sync",
-          `SimpleFIN sync (${kind}) ok for ${conn.label}`,
+          `SimpleFIN sync (${kind}) ${r.connectionFailed ? "failed" : "ok"} for ${conn.label}`,
           {
             accounts: r.accountsSynced,
             transactions: r.transactionsSynced,
@@ -182966,7 +182998,7 @@ async function runAutoSyncIfDue(throwOnError = false) {
     const freq = store.getAutoSyncFrequency();
     if (activeSyncPromise || freq === "off") return;
     const conns = store.getSimpleFinConnections();
-    if (conns.length === 0) return;
+    const unreadable = throwOnError ? getDecryptFailureResults().length : 0;
     const intervalMs = freq === "daily" ? DAILY_SYNC_MS : WEEKLY_SYNC_MS;
     const now = Date.now();
     for (const id of store.pruneAutoSyncFailures(conns.map((c) => c.itemId), AUTO_SYNC_FAILURE_BACKOFF_MS, now)) {
@@ -182981,14 +183013,11 @@ async function runAutoSyncIfDue(throwOnError = false) {
       if (failedAt !== void 0 && now - failedAt < AUTO_SYNC_FAILURE_BACKOFF_MS) return false;
       return !Number.isFinite(lastMs) || now - lastMs >= intervalMs;
     });
-    if (dueConns.length === 0) return;
-    await runSerializedSimpleFinSync(
-      dueConns,
-      {
-        daysWindow: store.getSyncDaysWindow()
-      },
-      freq
-    );
+    const results = dueConns.length ? await runSerializedSimpleFinSync(dueConns, { daysWindow: store.getSyncDaysWindow() }, freq) : [];
+    const failures = unreadable + results.filter((result) => !result.ok).length;
+    if (throwOnError && failures) {
+      throw new Error(`Auto-sync failed for ${failures} connection(s). Check the dashboard for details.`);
+    }
   } catch (err) {
     const msg = redactUrlCredentials(err.message || String(err));
     console.error("[personal-finance] Auto-sync error:", msg);

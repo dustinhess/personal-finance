@@ -1,10 +1,10 @@
-FROM node:22-slim
+FROM docker.io/library/node:22-slim
 
 WORKDIR /app
 
 # Copy only the self-contained build artifacts, PWA icons, and package metadata.
 COPY dist/server.mjs dist/app.html ./dist/
-COPY assets/ ./assets/
+COPY assets/logo.svg assets/apple-touch-icon.png assets/icon-512.png ./assets/
 COPY package.json ./
 
 ENV NODE_ENV=production \
@@ -12,7 +12,7 @@ ENV NODE_ENV=production \
     PF_HTTP_HOST=0.0.0.0 \
     PF_HTTP_PORT=3847
 
-RUN mkdir -p /data && chown node:node /data
+RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 
 USER node
 

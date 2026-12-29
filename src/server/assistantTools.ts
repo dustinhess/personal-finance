@@ -30,6 +30,7 @@ type CappedResult = {
 };
 
 export interface AssistantToolDeps {
+  previewOnly?: boolean;
   formatMoney: (n: number) => string;
   buildCappedReadResult: (text: string, structuredContent: Record<string, unknown>) => CappedResult;
 }
@@ -220,6 +221,9 @@ export function registerAssistantTools(
     run: (args: A) => CappedResult,
   ): Promise<CappedResult> => {
     if (!args.confirm) return run(args);
+    if (deps.previewOnly) {
+      return textResult('Remote access supports previews only. Make changes in the web app.', { ok: false, applied: false });
+    }
     const current = run({ ...args, confirm: false });
     const preview = previews.get(current);
     if (!preview) return current; // An error, or nothing to change.

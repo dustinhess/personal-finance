@@ -15,3 +15,16 @@ node_modules/
 backups/
 personal-finance-backup-*.tar.gz
 shots/
+/data/
+*.db-wal
+*.db-shm
+*.db-journal
+.master.key.*
+remote.json
+debug-log.jsonl*
+*.log
+*.ofx
+*.qfx
+*.qbo
+*.csv
+*.pdf

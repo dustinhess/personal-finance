@@ -40,10 +40,14 @@ export function loadRemoteConfig(cliUrl?: string): RemoteConfig {
           );
         }
       }
-      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
-        url?: unknown;
-        token?: unknown;
-      };
+      let parsed: { url?: unknown; token?: unknown };
+      try {
+        parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        if (!parsed || typeof parsed !== 'object') throw new Error();
+      } catch {
+        // JSON.parse errors may echo part of the bearer token.
+        throw new Error(`Cannot read remote configuration at ${configPath}. Expected a JSON object.`);
+      }
       if (!url && typeof parsed.url === 'string') url = parsed.url.trim();
       if (!token && typeof parsed.token === 'string') token = parsed.token.trim();
     }
@@ -118,9 +122,8 @@ export async function forwardJsonRpcLine(
 
   const hasId = parsed !== null && typeof parsed === 'object' && 'id' in parsed && parsed.id !== undefined;
 
-  let res: Response;
   try {
-    res = await fetchImpl(config.url, {
+    const res = await fetchImpl(config.url, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${config.token}`,
@@ -129,31 +132,24 @@ export async function forwardJsonRpcLine(
       },
       body: line,
     });
-  } catch (err) {
+    const bodyText = await res.text();
     if (!hasId) return [];
-    const detail = (err as Error).message || 'Network error';
-    return [makeRpcError(parsed.id, `Failed to reach remote Personal Finance server: ${detail}`)];
-  }
-
-  if (res.status === 202 || res.status === 204) {
-    return [];
-  }
-
-  const contentType = res.headers.get('content-type') ?? '';
-  const bodyText = await res.text();
-
-  if (!res.ok) {
+    if (!res.ok) {
+      return [makeRpcError(parsed.id, `Remote Personal Finance server returned HTTP ${res.status}.`)];
+    }
+    const messages = extractJsonRpcMessages(res.headers.get('content-type') ?? '', bodyText);
+    const replies = messages.map(message => JSON.parse(message));
+    if (!replies.some(reply => reply?.jsonrpc === '2.0' && reply.id === parsed.id &&
+        ('result' in reply || 'error' in reply))) {
+      return [makeRpcError(parsed.id, 'Missing response from remote Personal Finance server.')];
+    }
+    return replies.map(reply => JSON.stringify(reply));
+  } catch {
+    // Dropped connections can also reject while reading the response body.
+    // Never forward a proxy error page, token or partial JSON to the stdio client.
     if (!hasId) return [];
-    const preview = bodyText.trim().slice(0, 300);
-    return [
-      makeRpcError(
-        parsed.id,
-        `Remote Personal Finance server returned HTTP ${res.status}${preview ? `: ${preview}` : ''}`,
-      ),
-    ];
+    return [makeRpcError(parsed.id, 'Failed to reach remote Personal Finance server or read its response.')];
   }
-
-  return extractJsonRpcMessages(contentType, bodyText);
 }
 
 /** Starts the stdio-to-HTTP MCP proxy loop until stdin closes. */

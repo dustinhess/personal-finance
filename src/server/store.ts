@@ -8609,8 +8609,12 @@ export class FinanceStore {
   }
 
   public clearWebAuthnCredentials(): number {
-    const result = this.db.prepare('DELETE FROM webauthn_credentials').run();
-    return Number(result.changes);
+    return this.runInTransaction(() => {
+      this.db.exec('DELETE FROM webauthn_invites');
+      const result = this.db.prepare('DELETE FROM webauthn_credentials').run();
+      this.setSetting('web_session_epoch', String(Number(this.getSetting('web_session_epoch') || 0) + 1));
+      return Number(result.changes);
+    });
   }
 
   public createWebAuthnInvite(invite: {

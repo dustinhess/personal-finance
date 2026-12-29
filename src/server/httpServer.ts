@@ -75,7 +75,7 @@ export const READONLY_ALLOWED_TOOLS = new Set<string>([
 
 export interface HttpServerOptions {
   store: FinanceStore;
-  createMcpServer: () => McpServer;
+  createMcpServer: (access: 'local' | 'remote') => McpServer;
   appHtmlPath: string;
   assetsDir?: string;
   host?: string;
@@ -991,6 +991,11 @@ function buildPwaHostHtml(): string {
             if (currentStatus.authenticated) {
               showApp(currentStatus);
             } else {
+              accountModal.classList.remove('visible');
+              inviteResult.classList.remove('visible');
+              inviteUrl.value = '';
+              passkeyList.replaceChildren();
+              inviteList.replaceChildren();
               frameLoaded = false;
               loadedRole = null;
               appFrame.src = 'about:blank';
@@ -1011,7 +1016,7 @@ function buildPwaHostHtml(): string {
 
         // Minimal MCP Apps postMessage host shim for the dashboard iframe.
         window.addEventListener('message', async (event) => {
-          if (event.source !== appFrame.contentWindow) return;
+          if (!frameLoaded || event.origin !== location.origin || event.source !== appFrame.contentWindow) return;
           const msg = event.data;
           if (msg && typeof msg === 'object' && msg.type === 'pf:open-passkeys') {
             openPasskeysModal();
@@ -1044,13 +1049,13 @@ function buildPwaHostHtml(): string {
               }
               result = await res.json();
             }
-            event.source.postMessage({ jsonrpc: '2.0', id: msg.id, result }, '*');
+            event.source.postMessage({ jsonrpc: '2.0', id: msg.id, result }, location.origin);
           } catch (err) {
             event.source.postMessage({
               jsonrpc: '2.0',
               id: msg.id,
               error: { code: -32000, message: err.message || 'Tool call failed' },
-            }, '*');
+            }, location.origin);
           }
         });
 
@@ -1060,7 +1065,7 @@ function buildPwaHostHtml(): string {
               jsonrpc: '2.0',
               method: 'ui/notifications/host-context-changed',
               params: { theme: currentTheme() },
-            }, '*');
+            }, location.origin);
           }
         });
 
@@ -1178,7 +1183,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
 
   // One internal MCP Client ↔ McpServer pair for the session-authenticated `/api/tool` bridge.
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const internalServer = options.createMcpServer();
+  const internalServer = options.createMcpServer('local');
   const internalClient = new Client({ name: 'personal-finance-pwa', version: APP_VERSION });
   await Promise.all([internalServer.connect(serverTransport), internalClient.connect(clientTransport)]);
 
@@ -1219,6 +1224,8 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
       }
 
       if (method === 'GET' && pathname === '/') {
+        res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; frame-src 'self'");
+        res.setHeader('Referrer-Policy', 'no-referrer');
         sendText(res, 200, pwaHostHtml, 'text/html; charset=utf-8', 'no-store');
         return;
       }
@@ -1232,6 +1239,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sendJson(res, 500, { error: 'UI bundle not found. Run npm run build.' });
           return;
         }
+        res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
         sendText(res, 200, fs.readFileSync(options.appHtmlPath, 'utf8'), 'text/html; charset=utf-8', 'no-store');
         return;
       }
@@ -1341,7 +1349,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sendJson(res, 400, { error: 'Missing registration response.' });
           return;
         }
-        const verified = await webAuth.finishRegistration(body.challengeId, body.response, body.label);
+        const verified = await webAuth.finishRegistration(req, body.challengeId, body.response, body.label);
         if (!verified.ok) {
           sendJson(res, verified.status, { error: verified.error });
           return;
@@ -1491,7 +1499,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sessionIdGenerator: undefined,
           enableJsonResponse: true,
         });
-        const mcpServer = options.createMcpServer();
+        const mcpServer = options.createMcpServer('remote');
         res.on('close', () => {
           void transport.close();
           void mcpServer.close();

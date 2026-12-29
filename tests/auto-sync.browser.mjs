@@ -8,8 +8,8 @@ import {createStore} from './load.mjs';
 const {chromium} = createRequire(import.meta.url)('playwright');
 
 for (const theme of ['light', 'dark']) {
-  for (const [frequency, syncsOnOpen] of [['off', 0], ['daily', 1], ['weekly', 1]]) {
-    test(`auto-sync ${frequency} makes ${syncsOnOpen} syncs when the dashboard opens (${theme})`, async t => {
+  for (const [frequency, syncsOnOpen, viewer] of [['off', 0], ['daily', 1], ['weekly', 1], ['daily', 0, 'passkey'], ['weekly', 0, 'proxy']]) {
+    test(`auto-sync ${frequency} ${viewer ?? 'owner'} makes ${syncsOnOpen} syncs when the dashboard opens (${theme})`, async t => {
       const store = await createStore(t);
       store.setAutoSyncFrequency(frequency);
       const dashboard = store.getDashboardPayload({periodDays:30});
@@ -25,7 +25,7 @@ for (const theme of ['light', 'dark']) {
       await page.route('**/*', route => route.abort());
       const errors = [];
       page.on('pageerror', err => errors.push(err.message));
-      await page.evaluate(({html, dashboard, theme}) => {
+      await page.evaluate(({html, dashboard, theme, viewer}) => {
         window.syncs = 0;
         window.addEventListener('message', event => {
           const {method, id, params} = event.data;
@@ -33,9 +33,9 @@ for (const theme of ['light', 'dark']) {
           const result = {content:[], structuredContent:{}};
           if (method === 'ui/initialize') {
             Object.assign(result, {protocolVersion:params.protocolVersion, hostInfo:{name:'test',version:'1'},
-              hostCapabilities:{}, hostContext:{theme}});
+              hostCapabilities:{}, hostContext:{theme, pwaRole: viewer === 'passkey' ? 'readonly' : undefined}});
           } else if (params?.name === 'app_get_dashboard') {
-            result.structuredContent = dashboard;
+            result.structuredContent = {...dashboard, viewOnly: viewer === 'proxy'};
           } else if (params?.name === 'app_sync_simplefin') {
             window.syncs++;
             result.structuredContent = {dashboard, results:[]};
@@ -47,11 +47,17 @@ for (const theme of ['light', 'dark']) {
         frame.height = 900;
         frame.srcdoc = html;
         document.body.append(frame);
-      }, {html:readFileSync('dist/app.html','utf8'), dashboard, theme});
+      }, {html:readFileSync('dist/app.html','utf8'), dashboard, theme, viewer});
 
       // The sync on opening starts before the button can be used, so once a manual sync
       // has finished, any other sync has been counted too.
       const f = page.frameLocator('iframe');
+      if (viewer) {
+        await f.getByText('View Only', {exact:true}).waitFor();
+        assert.equal(await page.evaluate(() => window.syncs), 0);
+        assert.deepEqual(errors, []);
+        return;
+      }
       await f.getByRole('button', {name:'Sync', exact:true}).first().click();
       await f.getByText('Refreshed SimpleFIN dashboard.', {exact:true}).first().waitFor();
       assert.equal(await page.evaluate(() => window.syncs), syncsOnOpen + 1);

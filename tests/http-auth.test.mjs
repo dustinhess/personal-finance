@@ -403,3 +403,44 @@ test('WebAuthManager expires old sessions and remoteProxy parses SSE', async (t)
   );
   assert.deepEqual(sseMsgs, ['{"jsonrpc":"2.0","id":1,"result":{"ok":true}}']);
 });
+
+test('reset revokes outstanding invites and sessions, including during subsequent setup', async t => {
+  const store = await createStore(t);
+  const auth = new WebAuthManager(store, {
+    rpId: 'localhost', origin: 'http://localhost', sessionDays: 1,
+  }, () => {});
+  const owner = { credentialId: 'owner', label: 'Owner', counter: 0, publicKey: 'test', transports: [] };
+  store.saveWebAuthnCredential(owner);
+  const invite = auth.createInvite('Guest', 'readonly');
+  const inviteToken = new URL(invite.url).searchParams.get('enroll');
+  const session = auth.signSessionCookie(Date.now() - 13 * 3600_000, { credentialId: 'owner' });
+  const req = { headers: { cookie: `other=%; pf_session=${session}` } };
+  let renewed;
+  assert.equal(auth.getSessionInfo(req, { setHeader: (_, value) => { renewed = value; } }).authenticated, true);
+  assert.match(renewed, /Max-Age=86400/);
+  assert.equal(auth.getSessionInfo({ headers: { cookie: 'pf_session=' + auth.signSessionCookie() } }).authenticated, false);
+  assert.equal(store.clearWebAuthnCredentials(), 1);
+  assert.equal(auth.canRegister(req, { inviteToken }).ok, false);
+  assert.equal(auth.canRegister(req).firstRun, true);
+  store.saveWebAuthnCredential(owner);
+  assert.equal(auth.getSessionInfo(req).authenticated, false);
+  assert.equal(auth.inspectInvite(inviteToken).ok, false);
+});
+
+test('proxy returns a correlated error after a dropped response or invalid gateway reply', async () => {
+  const config = { url: 'https://finance.example.org/mcp', token: randomBytes(32).toString('hex') };
+  const request = JSON.stringify({ jsonrpc: '2.0', method: 'tools/list', id: 17 });
+  for (const response of [
+    { text: async () => { throw new Error(config.token); } },
+    new Response(config.token, { status: 502 }),
+    new Response('<html>Unavailable</html>'),
+    new Response(null, { status: 204 }),
+  ]) {
+    const [line] = await forwardJsonRpcLine(request, config, async () => response);
+    assert.equal(JSON.parse(line).id, 17);
+    assert.ok(JSON.parse(line).error);
+    assert.ok(!line.includes(config.token));
+  }
+  assert.deepEqual(await forwardJsonRpcLine('{"jsonrpc":"2.0","method":"notifications/initialized"}',
+    config, async () => new Response(null, { status: 202 })), []);
+});

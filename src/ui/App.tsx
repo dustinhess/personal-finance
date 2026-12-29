@@ -1015,15 +1015,6 @@ export const AppView: React.FC = () => {
         const roleFromHost = (ctx as { pwaRole?: string } | undefined)?.pwaRole;
         const resolvedRole = roleFromHost === 'readonly' ? 'readonly' : roleFromHost === 'owner' ? 'owner' : null;
         setCanManagePasskeys(Boolean((ctx as { pwaPasskeys?: boolean } | undefined)?.pwaPasskeys));
-        setPwaRole(resolvedRole);
-        if (resolvedRole !== 'readonly') {
-          setUiPrefSender((key, value) =>
-            callServerTool('app_set_ui_pref', {
-              key,
-              valueJson: value === undefined ? null : JSON.stringify(value),
-            }),
-          );
-        }
         if (ctx?.theme) applyDocumentTheme(ctx.theme);
         else if (typeof window.matchMedia === 'function') {
           const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -1044,8 +1035,18 @@ export const AppView: React.FC = () => {
         dashboardReqIdRef.current += 1;
         const initialPayload = (await callServerTool('app_get_dashboard', {
           periodDays: periodDaysRef.current,
-        })) as unknown as DashboardPayload;
+        })) as unknown as DashboardPayload & { viewOnly?: boolean };
         if (disposed) return;
+        const viewOnly = resolvedRole === 'readonly' || initialPayload?.viewOnly === true;
+        setPwaRole(viewOnly ? 'readonly' : resolvedRole);
+        if (!viewOnly) {
+          setUiPrefSender((key, value) =>
+            callServerTool('app_set_ui_pref', {
+              key,
+              valueJson: value === undefined ? null : JSON.stringify(value),
+            }),
+          );
+        }
         if (initialPayload?.summary) setData((prev) => prev ?? initialPayload);
 
         // Automatically refresh live SimpleFIN connections on startup only if
@@ -1057,6 +1058,7 @@ export const AppView: React.FC = () => {
           !Number.isFinite(lastSyncMs) || Date.now() - lastSyncMs >= STARTUP_SYNC_COOLDOWN_MS;
 
         if (
+          !viewOnly &&
           initialPayload?.mode === 'live' &&
           initialPayload.simplefin.connected &&
           initialPayload.simplefin.autoSyncFrequency !== 'off' &&
@@ -2318,7 +2320,7 @@ export const AppView: React.FC = () => {
             <button
               key={tabId}
               type="button"
-              draggable
+              draggable={!isViewOnly}
               aria-current={activeTab === tabId ? 'page' : undefined}
               className={[
                 'pf-tab',
@@ -2329,7 +2331,7 @@ export const AppView: React.FC = () => {
               ]
                 .filter(Boolean)
                 .join(' ')}
-              title="Drag to reorder tabs"
+              title={isViewOnly ? undefined : 'Drag to reorder tabs'}
               onClick={() => setActiveTab(tabId)}
               onDragStart={(e) => {
                 setDraggedTab(tabId);
@@ -2505,7 +2507,7 @@ export const AppView: React.FC = () => {
                 )
               </h2>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                {data.mode === 'live' && (data.allAccounts?.length ?? 0) > 0 && (
+                {!isViewOnly && data.mode === 'live' && (data.allAccounts?.length ?? 0) > 0 && (
                   <button
                     className={`pf-btn pf-btn-sm ${showHiddenAccounts ? 'pf-btn-primary' : ''}`}
                     onClick={() => setShowHiddenAccounts((v) => !v)}
@@ -2535,12 +2537,14 @@ export const AppView: React.FC = () => {
             {groupedAccounts.length === 0 ? (
               <div className="pf-empty">
                 <p style={{ marginBottom: 12 }}>No live accounts connected yet.</p>
-                <button
-                  className="pf-btn pf-btn-primary"
-                  onClick={() => setActiveTab('connections')}
-                >
-                  <Plus size={14} /> Connect SimpleFIN Bridge
-                </button>
+                {!isViewOnly && (
+                  <button
+                    className="pf-btn pf-btn-primary"
+                    onClick={() => setActiveTab('connections')}
+                  >
+                    <Plus size={14} /> Connect SimpleFIN Bridge
+                  </button>
+                )}
               </div>
             ) : (
               groupedAccounts.map((group) => (
@@ -2853,7 +2857,7 @@ export const AppView: React.FC = () => {
           data={data}
           canMessage={canMessage}
           busy={busy}
-          onRefreshPrices={async () => {
+          onRefreshPrices={isViewOnly ? undefined : async () => {
             try {
               const res = await callServerTool('app_refresh_prices', { periodDays });
               if (res.dashboard) applyDashboardUpdate(res.dashboard as DashboardPayload);
@@ -3079,6 +3083,7 @@ export const AppView: React.FC = () => {
             )}
             <button
               className="pf-btn pf-btn-sm"
+              disabled={isViewOnly}
               onClick={() => setShowPatternRules((v) => !v)}
             >
               Pattern rules
@@ -3086,6 +3091,7 @@ export const AppView: React.FC = () => {
             <button
               className="pf-btn pf-btn-sm"
               title="Re-run automatic categorization over all transactions, keeping what you set yourself"
+              disabled={isViewOnly}
               onClick={() => setShowRecategorize((v) => !v)}
             >
               Re-evaluate categories
@@ -3118,6 +3124,7 @@ export const AppView: React.FC = () => {
                   {r.merchantKey} → {r.category}{r.excludeFromSpending ? ' (Excluded)' : ''}
                   <button
                     style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', padding: 0 }}
+                    disabled={isViewOnly}
                     title="Delete rule"
                     onClick={async () => {
                       const res = await callServerTool('app_delete_cat_rule', {
@@ -3144,7 +3151,7 @@ export const AppView: React.FC = () => {
             />
           )}
 
-          {showPatternRules && (
+          {!isViewOnly && showPatternRules && (
             <PatternRulesPanel
               callServerTool={callServerTool}
               categories={allCategories}
@@ -4225,6 +4232,7 @@ export const AppView: React.FC = () => {
 
       {activeTab === 'alerts' && (
         <AlertsTab
+          viewOnly={isViewOnly}
           alerts={data.alerts ?? []}
           busy={busy}
           onUpdateStatus={handleUpdateAlertStatus}
