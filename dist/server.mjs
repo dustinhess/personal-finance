@@ -161714,6 +161714,17 @@ var MIGRATIONS = [
         expires_at INTEGER NOT NULL
       );
     `)
+  },
+  {
+    version: 7,
+    name: "session activity and passkey verification history",
+    up: (db) => db.exec(`
+      CREATE TABLE IF NOT EXISTS session_activity (
+        session_id TEXT PRIMARY KEY,
+        last_active INTEGER NOT NULL
+      );
+      ALTER TABLE webauthn_credentials ADD COLUMN last_uv INTEGER;
+    `)
   }
 ];
 var userVersion = (db) => Number(db.prepare("PRAGMA user_version").get().user_version);
@@ -168424,7 +168435,7 @@ var FinanceStore = class {
   // -------------------------------------------------------------------------
   listWebAuthnCredentials() {
     const rows = this.db.prepare(
-      `SELECT credential_id, public_key, counter, transports, label, role, created_at, last_used_at
+      `SELECT credential_id, public_key, counter, transports, label, role, created_at, last_used_at, last_uv
          FROM webauthn_credentials
          ORDER BY created_at ASC`
     ).all();
@@ -168448,7 +168459,8 @@ var FinanceStore = class {
         label: row.label,
         role: row.role === "readonly" ? "readonly" : "owner",
         createdAt: row.created_at,
-        lastUsedAt: row.last_used_at
+        lastUsedAt: row.last_used_at,
+        lastVerified: row.last_uv === null || row.last_uv === void 0 ? null : Number(row.last_uv) === 1
       };
     });
   }
@@ -168530,18 +168542,27 @@ var FinanceStore = class {
       throw err;
     }
   }
-  updateWebAuthnCounter(credentialId, counter) {
+  updateWebAuthnCounter(credentialId, counter, userVerified) {
     const now = (/* @__PURE__ */ new Date()).toISOString();
     this.db.prepare(
       `UPDATE webauthn_credentials
-         SET counter = ?, last_used_at = ?
+         SET counter = ?, last_used_at = ?, last_uv = COALESCE(?, last_uv)
          WHERE credential_id = ?`
-    ).run(Math.max(0, Math.trunc(counter)), now, credentialId);
+    ).run(Math.max(0, Math.trunc(counter)), now, userVerified === void 0 ? null : userVerified ? 1 : 0, credentialId);
+  }
+  /** Records that a person used this web session just now (not a background refresh). */
+  touchWebSession(sessionId, atMs = Date.now()) {
+    this.db.prepare("INSERT OR REPLACE INTO session_activity (session_id, last_active) VALUES (?, ?)").run(sessionId, Math.trunc(atMs));
+  }
+  getWebSessionActivity(sessionId) {
+    const row = this.db.prepare("SELECT last_active FROM session_activity WHERE session_id = ?").get(sessionId);
+    return row ? Number(row.last_active) : null;
   }
   /** Marks a web session id as signed out until its cookie would have expired anyway. */
   revokeWebSession(sessionId, expiresAtMs) {
     const now = Date.now();
     this.db.prepare("DELETE FROM revoked_sessions WHERE expires_at <= ?").run(now);
+    this.db.prepare("DELETE FROM session_activity WHERE session_id = ? OR last_active < ?").run(sessionId, now - 120 * 864e5);
     this.db.prepare("INSERT OR REPLACE INTO revoked_sessions (session_id, expires_at) VALUES (?, ?)").run(sessionId, Math.max(expiresAtMs, now + 1e3));
   }
   isWebSessionRevoked(sessionId) {
@@ -178974,6 +178995,9 @@ var SESSION_COOKIE_NAME = "pf_session";
 var SESSION_SECRET_SETTING = "web_session_secret";
 var SESSION_EPOCH_SETTING = "web_session_epoch";
 var REQUIRE_UV_SETTING = "require_user_verification";
+var IDLE_LOCK_SETTING = "idle_lock_minutes";
+var IDLE_LOCK_CHOICES = [5, 15, 30];
+var ACTIVITY_WRITE_EVERY_MS = 1e4;
 var CHALLENGE_TTL_MS = 5 * 6e4;
 var ROLLING_REFRESH_AFTER_MS = 24 * 60 * 6e4;
 function hashInviteToken(rawToken) {
@@ -179079,11 +179103,13 @@ var WebAuthManager = class {
     return originHeader.replace(/\/+$/, "") === this.origin;
   }
   signSessionCookie(now = Date.now(), meta3) {
+    const sid = meta3?.sid ?? crypto5.randomBytes(16).toString("base64url");
+    if (!meta3?.sid) this.store.touchWebSession(sid, now);
     const payload = {
       iat: now,
       exp: meta3?.exp ?? now + this.sessionTtlMs,
       v: this.getSessionEpoch(),
-      sid: meta3?.sid ?? crypto5.randomBytes(16).toString("base64url"),
+      sid,
       ...meta3?.credentialId ? { cid: meta3.credentialId } : {},
       ...meta3?.role ? { role: meta3.role } : {}
     };
@@ -179156,7 +179182,35 @@ var WebAuthManager = class {
         )
       );
     }
-    return { authenticated: true, role, credentialId, sid: payload.sid, iat: payload.iat, exp: payload.exp };
+    const lock = this.lockState(payload.sid, payload.iat);
+    return { authenticated: true, role, credentialId, sid: payload.sid, iat: payload.iat, exp: payload.exp, ...lock };
+  }
+  getIdleLockMinutes() {
+    const minutes = Number(this.store.getSetting(IDLE_LOCK_SETTING));
+    return IDLE_LOCK_CHOICES.includes(minutes) ? minutes : 0;
+  }
+  disableIdleLock() {
+    this.store.setSetting(IDLE_LOCK_SETTING, "0");
+  }
+  /** The server decides when a session is locked, so calling the API directly cannot skip the lock. */
+  lockState(sid, iat, now = Date.now()) {
+    const minutes = this.getIdleLockMinutes();
+    if (!minutes) return { locked: false, secondsUntilLock: null };
+    const lastActive = this.store.getWebSessionActivity(sid) ?? iat;
+    const remainingMs = lastActive + minutes * 6e4 - now;
+    return { locked: remainingMs <= 0, secondsUntilLock: Math.max(0, Math.ceil(remainingMs / 1e3)) };
+  }
+  lastActivityWrite = /* @__PURE__ */ new Map();
+  /** Called only for real use of the app (taps, keys, scrolling), never for background refreshes. */
+  recordActivity(session) {
+    const now = Date.now();
+    if (!this.getIdleLockMinutes()) return { secondsUntilLock: null };
+    if (now - (this.lastActivityWrite.get(session.sid) ?? 0) >= ACTIVITY_WRITE_EVERY_MS) {
+      this.store.touchWebSession(session.sid, now);
+      this.lastActivityWrite.set(session.sid, now);
+      if (this.lastActivityWrite.size > 500) this.lastActivityWrite.clear();
+    }
+    return { secondsUntilLock: this.lockState(session.sid, session.iat, now).secondsUntilLock };
   }
   /** Signs out the presented session on the server, so a copied cookie stops working too. */
   revokeSession(req) {
@@ -179169,28 +179223,42 @@ var WebAuthManager = class {
   disableUserVerification() {
     this.store.setSetting(REQUIRE_UV_SETTING, "false");
   }
-  /** Challenge for the "turn on" test: only the signed-in owner's own passkey, with the check required. */
-  async beginUserVerificationTest(credentialId) {
-    const stored = this.store.getWebAuthnCredential(credentialId);
+  /**
+   * Challenge that makes the signed-in passkey prove it can confirm fingerprint, face or PIN
+   * (the browser maps this to Face ID, Touch ID, Android biometrics, Windows Hello or a device PIN).
+   * `signin` and `idle` only switch their setting on after the proof, so turning them on can never
+   * lock out the person doing it. `unlock` ends an idle lock.
+   */
+  async beginStepUp(session, target, minutes) {
+    const stored = this.store.getWebAuthnCredential(session.credentialId);
     if (!stored) return null;
+    let uvMinutes;
+    if (target === "idle") {
+      const n = Number(minutes);
+      if (!IDLE_LOCK_CHOICES.includes(n)) {
+        return { error: `Choose ${IDLE_LOCK_CHOICES.join(", ")} minutes.` };
+      }
+      uvMinutes = n;
+    }
     const options = await generateAuthenticationOptions({
       rpID: this.rpId,
       userVerification: "required",
       allowCredentials: [{ id: stored.credentialId, transports: stored.transports }]
     });
-    const challengeId = this.saveChallenge("authentication", options.challenge, { uvTestCredentialId: stored.credentialId });
+    const challengeId = this.saveChallenge("authentication", options.challenge, {
+      uvTestCredentialId: stored.credentialId,
+      uvTarget: target,
+      uvMinutes,
+      uvSid: session.sid
+    });
     return { challengeId, options };
   }
-  /**
-   * Turns the setting on only after this owner's passkey proved it can confirm fingerprint,
-   * face or PIN, so enabling it can never lock out the person enabling it.
-   */
-  async finishUserVerificationTest(credentialId, challengeId, response) {
+  async finishStepUp(session, challengeId, response) {
     const pending = this.consumeChallenge(challengeId, "authentication");
-    if (!pending || pending.uvTestCredentialId !== credentialId || response.id !== credentialId) {
+    if (!pending || !pending.uvTarget || pending.uvTestCredentialId !== session.credentialId || pending.uvSid !== session.sid || response.id !== session.credentialId) {
       return { ok: false, status: 400, error: "The check expired or does not match this passkey. Please try again." };
     }
-    const stored = this.store.getWebAuthnCredential(credentialId);
+    const stored = this.store.getWebAuthnCredential(session.credentialId);
     if (!stored) return { ok: false, status: 404, error: "Passkey not found." };
     try {
       const verification = await verifyAuthenticationResponse({
@@ -179207,16 +179275,19 @@ var WebAuthManager = class {
         }
       });
       if (!verification.verified) throw new Error("not verified");
-      this.store.updateWebAuthnCounter(stored.credentialId, verification.authenticationInfo.newCounter);
+      this.store.updateWebAuthnCounter(stored.credentialId, verification.authenticationInfo.newCounter, true);
     } catch {
       return {
         ok: false,
         status: 400,
-        error: "This passkey or device did not confirm a fingerprint, face or PIN, so the setting was left off. Try a passkey that asks for one, or keep the setting off."
+        error: pending.uvTarget === "unlock" ? "That did not confirm a fingerprint, face or PIN. Try again, or sign out and sign in." : "This passkey or device did not confirm a fingerprint, face or PIN, so the setting was left off. Try a passkey that asks for one, or keep the setting off."
       };
     }
-    this.store.setSetting(REQUIRE_UV_SETTING, "true");
-    return { ok: true };
+    if (pending.uvTarget === "signin") this.store.setSetting(REQUIRE_UV_SETTING, "true");
+    if (pending.uvTarget === "idle") this.store.setSetting(IDLE_LOCK_SETTING, String(pending.uvMinutes ?? 5));
+    this.store.touchWebSession(session.sid, Date.now());
+    this.lastActivityWrite.delete(session.sid);
+    return { ok: true, target: pending.uvTarget };
   }
   checkSession(req, res) {
     return this.getSessionInfo(req, res).authenticated;
@@ -179233,7 +179304,10 @@ var WebAuthManager = class {
     };
     if (session.authenticated) {
       status.role = session.role;
-      if (session.role === "owner") {
+      status.idleLockMinutes = this.getIdleLockMinutes();
+      status.locked = session.locked;
+      status.secondsUntilLock = session.secondsUntilLock;
+      if (session.role === "owner" && !session.locked) {
         status.requireUserVerification = this.getRequireUserVerification();
         status.passkeys = creds.map((c) => ({
           credentialId: c.credentialId,
@@ -179241,7 +179315,8 @@ var WebAuthManager = class {
           role: c.role,
           transports: c.transports,
           createdAt: c.createdAt,
-          lastUsedAt: c.lastUsedAt
+          lastUsedAt: c.lastUsedAt,
+          lastVerified: c.lastVerified
         }));
         status.invites = this.store.listPendingWebAuthnInvites();
       }
@@ -179322,6 +179397,9 @@ var WebAuthManager = class {
       inviteId: extra?.inviteId,
       firstRun: extra?.firstRun,
       uvTestCredentialId: extra?.uvTestCredentialId,
+      uvTarget: extra?.uvTarget,
+      uvMinutes: extra?.uvMinutes,
+      uvSid: extra?.uvSid,
       expiresAt: Date.now() + CHALLENGE_TTL_MS
     });
     return id;
@@ -179355,7 +179433,7 @@ var WebAuthManager = class {
       return { ok: true, role: "owner", firstRun: true };
     }
     const session = this.getSessionInfo(req);
-    if (session.authenticated && session.role === "owner") {
+    if (session.authenticated && session.role === "owner" && !session.locked) {
       return { ok: true, role: normalizePasskeyRole(opts?.role, "owner") };
     }
     return {
@@ -179440,7 +179518,7 @@ var WebAuthManager = class {
       }
     } else {
       const session = this.getSessionInfo(req);
-      if (!session.authenticated || session.role !== "owner") {
+      if (!session.authenticated || session.role !== "owner" || session.locked) {
         return { ok: false, status: 403, error: "Owner access is required to add a passkey." };
       }
       this.store.saveWebAuthnCredential(credRecord);
@@ -179497,7 +179575,11 @@ var WebAuthManager = class {
     if (!verification.verified) {
       return { ok: false, status: 401, error: "Passkey sign-in failed." };
     }
-    this.store.updateWebAuthnCounter(stored.credentialId, verification.authenticationInfo.newCounter);
+    this.store.updateWebAuthnCounter(
+      stored.credentialId,
+      verification.authenticationInfo.newCounter,
+      verification.authenticationInfo.userVerified
+    );
     const sessionToken = this.signSessionCookie(Date.now(), {
       credentialId: stored.credentialId,
       role: stored.role
@@ -179532,6 +179614,7 @@ var MAX_MCP_BODY_BYTES = 20 * 1024 * 1024;
 var MIN_MCP_TOKEN_CHARS = 32;
 var MCP_FAIL_WINDOW_MS = 6e4;
 var MCP_FAIL_LIMIT = 20;
+var LOCKED_BODY = { error: "Locked. Confirm with fingerprint, face or PIN to continue.", locked: true };
 var READONLY_ALLOWED_TOOLS = /* @__PURE__ */ new Set([
   "app_get_dashboard",
   "app_query_transactions",
@@ -179872,6 +179955,9 @@ function buildPwaHostHtml() {
           calc(env(safe-area-inset-left, 0px) + 12px);
       }
       .backdrop.visible { display: flex; }
+      /* The lock screen hides everything behind it: no translucent backdrop. */
+      .backdrop.lock { background: var(--bg); z-index: 80; }
+      #app-shell.veiled { visibility: hidden; }
       .list-row {
         display: flex;
         align-items: center;
@@ -180035,11 +180121,19 @@ function buildPwaHostHtml() {
             <div id="mcp-status-text" class="toggle-sub">Disabled.</div>
           </div>
 
-          <div class="section-sep">Sign-in check</div>
+          <div class="section-sep">Sign-in security</div>
           <div class="mcp-box">
-            <div id="uv-title" style="font-size:13px;font-weight:500">Require fingerprint, face or PIN</div>
+            <div id="uv-title" style="font-size:13px;font-weight:500">Require fingerprint, face or PIN to sign in</div>
             <div id="uv-status-text" class="toggle-sub">Off.</div>
             <button id="uv-toggle-btn" class="secondary" type="button">Turn on</button>
+            <label for="idle-lock-select" style="margin-top:16px">Lock when idle</label>
+            <select id="idle-lock-select" aria-label="Lock when idle">
+              <option value="0">Off</option>
+              <option value="5">After 5 minutes</option>
+              <option value="15">After 15 minutes</option>
+              <option value="30">After 30 minutes</option>
+            </select>
+            <div id="idle-status-text" class="toggle-sub">Off.</div>
           </div>
 
           <div class="section-sep">Registered passkeys</div>
@@ -180098,6 +180192,20 @@ function buildPwaHostHtml() {
       </section>
     </div>
 
+    <div id="lock-view" class="backdrop lock" role="dialog" aria-modal="true" aria-labelledby="lock-title">
+      <section class="card">
+        <div class="brand">
+          <img src="/icon.svg" alt="" />
+          <div>
+            <h1 id="lock-title">Locked</h1>
+            <p class="sub" id="lock-subtitle">Confirm it is you with your fingerprint, face or device PIN. Everything you were doing is kept.</p>
+          </div>
+        </div>
+        <div id="lock-error" class="error" role="alert"></div>
+        <button id="unlock-btn" class="primary" type="button">Unlock</button>
+        <button id="lock-signout-btn" class="secondary" type="button">Sign out</button>
+      </section>
+    </div>
     <script>
       (() => {
         const authView = document.getElementById('auth-view');
@@ -180115,6 +180223,12 @@ function buildPwaHostHtml() {
         const mcpStatusText = document.getElementById('mcp-status-text');
         const uvStatusText = document.getElementById('uv-status-text');
         const uvToggleBtn = document.getElementById('uv-toggle-btn');
+        const idleLockSelect = document.getElementById('idle-lock-select');
+        const idleStatusText = document.getElementById('idle-status-text');
+        const lockView = document.getElementById('lock-view');
+        const lockError = document.getElementById('lock-error');
+        const unlockBtn = document.getElementById('unlock-btn');
+        const lockSignoutBtn = document.getElementById('lock-signout-btn');
         const passkeyList = document.getElementById('passkey-list');
         const inviteLabel = document.getElementById('invite-label');
         const inviteRole = document.getElementById('invite-role');
@@ -180253,7 +180367,81 @@ function buildPwaHostHtml() {
             loadedRole = status.role || 'owner';
             appFrame.src = '/app';
           }
+          applyLock(status);
         }
+
+        // ---- Idle lock: the server decides when a session is locked; this page only shows the lock screen,
+        // reports real use (taps, keys, scrolling) and asks the server again when the page comes back.
+        let isLocked = false;
+        let lockTimer = null;
+        let lockWaiters = [];
+        let lastActivityPing = 0;
+
+        function scheduleLock(seconds) {
+          clearTimeout(lockTimer);
+          lockTimer = null;
+          if (seconds === null || seconds === undefined) return;
+          lockTimer = setTimeout(() => { refresh(); }, Math.max(1, seconds) * 1000 + 300);
+        }
+
+        function showLock() {
+          if (isLocked) return;
+          isLocked = true;
+          accountModal.classList.remove('visible');
+          appShell.classList.add('veiled');
+          lockView.classList.add('visible');
+          setMsg(lockError, '');
+        }
+
+        function hideLock() {
+          isLocked = false;
+          lockView.classList.remove('visible');
+          appShell.classList.remove('veiled');
+          const waiting = lockWaiters;
+          lockWaiters = [];
+          waiting.forEach((resume) => resume());
+        }
+
+        function applyLock(status) {
+          if (status && status.authenticated && status.locked) {
+            showLock();
+          } else {
+            if (isLocked) hideLock();
+            scheduleLock(status ? status.secondsUntilLock : null);
+          }
+        }
+
+        function waitForUnlock() {
+          showLock();
+          return new Promise((resume) => lockWaiters.push(resume));
+        }
+
+        function noteActivity() {
+          if (isLocked || !currentStatus || !currentStatus.authenticated || !currentStatus.idleLockMinutes) return;
+          const now = Date.now();
+          if (now - lastActivityPing < 15000) return;
+          lastActivityPing = now;
+          apiJson('/auth/activity', { method: 'POST', body: '{}' })
+            .then((res) => scheduleLock(res.secondsUntilLock))
+            .catch((err) => { if (/locked/i.test(err.message || '')) refresh(); });
+        }
+
+        for (const type of ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'wheel', 'scroll']) {
+          document.addEventListener(type, noteActivity, { capture: true, passive: true });
+        }
+        // Use inside the dashboard frame counts too (same origin, so the host can listen).
+        appFrame.addEventListener('load', () => {
+          try {
+            for (const type of ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'wheel', 'scroll']) {
+              appFrame.contentWindow.document.addEventListener(type, noteActivity, { capture: true, passive: true });
+            }
+          } catch (err) { /* cross-origin frames cannot be watched */ }
+        });
+        // Phones pause timers in the background, so ask the server again when the page returns.
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && currentStatus && currentStatus.authenticated) refresh();
+        });
+        window.addEventListener('pageshow', () => { if (currentStatus && currentStatus.authenticated) refresh(); });
 
         function showInviteEnroll(token, invite) {
           appShell.classList.remove('visible');
@@ -180401,8 +180589,11 @@ function buildPwaHostHtml() {
             const meta = document.createElement('div');
             meta.className = 'item-meta';
             meta.textContent = pk.lastUsedAt
-              ? 'Last used ' + new Date(pk.lastUsedAt).toLocaleDateString()
-              : 'Added ' + new Date(pk.createdAt).toLocaleDateString();
+              ? 'Last used ' + new Date(pk.lastUsedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) +
+                (pk.lastVerified === true
+                  ? ' \xB7 confirmed with fingerprint, face or PIN'
+                  : pk.lastVerified === false ? ' \xB7 not confirmed with fingerprint, face or PIN' : '')
+              : 'Added ' + new Date(pk.createdAt).toLocaleDateString() + ' \xB7 not used yet';
             info.append(title, meta);
             row.appendChild(info);
             const canDelete = !(pk.role === 'owner' && ownerCount <= 1);
@@ -180488,8 +180679,54 @@ function buildPwaHostHtml() {
           const on = Boolean(currentStatus && currentStatus.requireUserVerification);
           uvStatusText.textContent = on
             ? 'On: every passkey sign-in must be confirmed with a fingerprint, face scan or device PIN. A passkey that cannot do this will not sign in, so remove it and add it again on a device that can. Turning this off is always possible here.'
-            : 'Off: passkeys sign in with whatever your device normally asks for. Turn on to always require a fingerprint, face scan or device PIN (works on iPhone, Android, Mac and Windows). You will confirm once now to prove this passkey can do it.';
+            : 'Off: passkeys sign in with whatever your device normally asks for. Turn on to always insist on a fingerprint, face scan or device PIN (works on iPhone, Android, Mac and Windows). You will confirm once now to prove this passkey can do it.';
           uvToggleBtn.textContent = on ? 'Turn off' : 'Turn on';
+          const minutes = Number((currentStatus && currentStatus.idleLockMinutes) || 0);
+          idleLockSelect.value = String(minutes);
+          idleStatusText.textContent = minutes
+            ? 'The app locks after ' + minutes + ' minutes without use, and when you come back after that long. Unlock with your fingerprint, face or device PIN; what you were doing is kept.'
+            : 'Off. Choose a time to have the app ask for your fingerprint, face or device PIN again after it has been idle. You will confirm once now to prove this passkey can do it.';
+        }
+
+        /** Runs the fingerprint/face/PIN proof for a setting and reports what happened. */
+        async function changeSignInSecurity(target, turningOn, minutes, doneMessage) {
+          setMsg(modalError, '');
+          setMsg(modalNotice, '');
+          uvToggleBtn.disabled = true;
+          idleLockSelect.disabled = true;
+          try {
+            if (turningOn) {
+              // The server only switches this on after this passkey proves it can confirm fingerprint, face or PIN.
+              const { challengeId, options } = await apiJson('/auth/uv/options', {
+                method: 'POST',
+                body: JSON.stringify({ target, minutes }),
+              });
+              let cred;
+              try {
+                cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
+              } catch (err) {
+                throw new Error('This device did not confirm a fingerprint, face or PIN (or the prompt was cancelled), so the setting was left off.');
+              }
+              if (!cred) throw new Error('The check was cancelled, so the setting is still off.');
+              const res = await apiJson('/auth/uv/verify', {
+                method: 'POST',
+                body: JSON.stringify({ challengeId, response: serializeCredential(cred) }),
+              });
+              currentStatus = { ...currentStatus, requireUserVerification: res.requireUserVerification, idleLockMinutes: res.idleLockMinutes };
+            } else {
+              const res = await apiJson('/auth/uv/disable', { method: 'POST', body: JSON.stringify({ target }) });
+              currentStatus = { ...currentStatus, requireUserVerification: res.requireUserVerification, idleLockMinutes: res.idleLockMinutes };
+            }
+            await refresh();
+            renderAccountModal();
+            setMsg(modalNotice, doneMessage);
+          } catch (err) {
+            setMsg(modalError, err.message || 'Could not change this setting.');
+            renderUvState();
+          } finally {
+            uvToggleBtn.disabled = false;
+            idleLockSelect.disabled = false;
+          }
         }
 
         function renderAccountModal() {
@@ -180577,12 +180814,18 @@ function buildPwaHostHtml() {
                 },
               };
             } else if (msg.method === 'tools/call') {
-              const res = await fetch('/api/tool', {
+              const callTool = () => fetch('/api/tool', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(msg.params || {}),
               });
+              let res = await callTool();
+              if (res.status === 423) {
+                // Locked while the dashboard was working: wait for the unlock, then carry on where it left off.
+                await waitForUnlock();
+                res = await callTool();
+              }
               if (res.status === 401) {
                 await refresh();
                 return;
@@ -180729,37 +180972,56 @@ function buildPwaHostHtml() {
           }
         });
 
-        uvToggleBtn.addEventListener('click', async () => {
+        uvToggleBtn.addEventListener('click', () => {
           const turningOn = !(currentStatus && currentStatus.requireUserVerification);
-          setMsg(modalError, '');
-          setMsg(modalNotice, '');
-          uvToggleBtn.disabled = true;
+          changeSignInSecurity(
+            'signin',
+            turningOn,
+            undefined,
+            turningOn ? 'Fingerprint, face or PIN is now required to sign in.' : 'Fingerprint, face or PIN is no longer required to sign in.',
+          );
+        });
+
+        idleLockSelect.addEventListener('change', () => {
+          const minutes = Number(idleLockSelect.value);
+          changeSignInSecurity(
+            'idle',
+            minutes > 0,
+            minutes,
+            minutes > 0 ? 'The app will lock after ' + minutes + ' minutes without use.' : 'The idle lock is off.',
+          );
+        });
+
+        unlockBtn.addEventListener('click', async () => {
+          unlockBtn.disabled = true;
+          setMsg(lockError, '');
           try {
-            if (turningOn) {
-              // The server only switches this on after this passkey proves it can confirm fingerprint, face or PIN.
-              const { challengeId, options } = await apiJson('/auth/uv/options', { method: 'POST', body: '{}' });
-              let cred;
-              try {
-                cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
-              } catch (err) {
-                throw new Error('This device did not confirm a fingerprint, face or PIN (or the prompt was cancelled), so the setting was left off.');
-              }
-              if (!cred) throw new Error('The check was cancelled, so the setting is still off.');
-              await apiJson('/auth/uv/verify', {
-                method: 'POST',
-                body: JSON.stringify({ challengeId, response: serializeCredential(cred) }),
-              });
-            } else {
-              await apiJson('/auth/uv/disable', { method: 'POST', body: '{}' });
+            const { challengeId, options } = await apiJson('/auth/unlock/options', { method: 'POST', body: '{}' });
+            let cred;
+            try {
+              cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
+            } catch (err) {
+              throw new Error('Not confirmed. Try again, or sign out and sign in.');
             }
-            currentStatus = { ...currentStatus, requireUserVerification: turningOn };
-            renderUvState();
-            setMsg(modalNotice, turningOn ? 'Fingerprint, face or PIN is now required to sign in.' : 'Fingerprint, face or PIN is no longer required.');
+            if (!cred) throw new Error('Not confirmed. Try again.');
+            await apiJson('/auth/unlock/verify', {
+              method: 'POST',
+              body: JSON.stringify({ challengeId, response: serializeCredential(cred) }),
+            });
+            await refresh();
           } catch (err) {
-            setMsg(modalError, err.message || 'Could not change this setting.');
+            setMsg(lockError, err.message || 'Could not unlock.');
           } finally {
-            uvToggleBtn.disabled = false;
+            unlockBtn.disabled = false;
           }
+        });
+
+        lockSignoutBtn.addEventListener('click', async () => {
+          try {
+            await apiJson('/auth/logout', { method: 'POST', body: '{}' });
+          } catch (err) { /* the session may already be gone */ }
+          hideLock();
+          await refresh();
         });
 
         refresh();
@@ -180850,7 +181112,7 @@ async function startHttpServer(options) {
       }
       if (method === "GET" && pathname === "/auth/status") {
         const status = webAuth.getStatus(req, res);
-        if (status.authenticated && status.role === "owner") {
+        if (status.authenticated && status.role === "owner" && !status.locked) {
           const mcpMode = options.store.getMcpHttpMode();
           sendJson(res, 200, {
             ...status,
@@ -180892,6 +181154,10 @@ async function startHttpServer(options) {
           sendJson(res, 401, { error: "Authentication required." });
           return;
         }
+        if (session.locked) {
+          sendJson(res, 423, LOCKED_BODY);
+          return;
+        }
         if (session.role !== "owner") {
           sendJson(res, 403, { error: "Owner access is required to create enrollment links." });
           return;
@@ -180908,6 +181174,10 @@ async function startHttpServer(options) {
         const session = webAuth.getSessionInfo(req, res);
         if (!session.authenticated) {
           sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
+        if (session.locked) {
+          sendJson(res, 423, LOCKED_BODY);
           return;
         }
         if (session.role !== "owner") {
@@ -180993,6 +181263,10 @@ async function startHttpServer(options) {
             sendJson(res, 401, { error: "Authentication required." });
             return;
           }
+          if (session.locked) {
+            sendJson(res, 423, LOCKED_BODY);
+            return;
+          }
           if (session.role !== "owner") {
             sendJson(res, 403, { error: "Owner access is required to sign out all devices." });
             return;
@@ -181008,39 +181282,100 @@ async function startHttpServer(options) {
           sendJson(res, 401, { error: "Authentication required." });
           return;
         }
+        if (session.locked) {
+          sendJson(res, 423, LOCKED_BODY);
+          return;
+        }
         if (session.role !== "owner" || !session.credentialId) {
           sendJson(res, 403, { error: "Owner access is required to change this setting." });
           return;
         }
+        const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
+        const target = body.target === "idle" ? "idle" : "signin";
         if (pathname === "/auth/uv/options") {
-          const started = await webAuth.beginUserVerificationTest(session.credentialId);
+          const started = await webAuth.beginStepUp({ credentialId: session.credentialId, sid: session.sid }, target, body.minutes);
           if (!started) {
             sendJson(res, 404, { error: "Passkey not found." });
+            return;
+          }
+          if ("error" in started) {
+            sendJson(res, 400, { error: started.error });
             return;
           }
           sendJson(res, 200, started);
           return;
         }
         if (pathname === "/auth/uv/verify") {
-          const body = await readJsonBody(
-            req,
-            MAX_AUTH_BODY_BYTES
-          );
           if (!body.response) {
             sendJson(res, 400, { error: "Missing authentication response." });
             return;
           }
-          const done = await webAuth.finishUserVerificationTest(session.credentialId, body.challengeId, body.response);
+          const done = await webAuth.finishStepUp(
+            { credentialId: session.credentialId, sid: session.sid },
+            body.challengeId,
+            body.response
+          );
           if (!done.ok) {
             sendJson(res, done.status, { error: done.error });
             return;
           }
-          sendJson(res, 200, { ok: true, requireUserVerification: true });
+          sendJson(res, 200, {
+            ok: true,
+            requireUserVerification: webAuth.getRequireUserVerification(),
+            idleLockMinutes: webAuth.getIdleLockMinutes()
+          });
           return;
         }
         if (pathname === "/auth/uv/disable") {
-          webAuth.disableUserVerification();
-          sendJson(res, 200, { ok: true, requireUserVerification: false });
+          if (target === "idle") webAuth.disableIdleLock();
+          else webAuth.disableUserVerification();
+          sendJson(res, 200, {
+            ok: true,
+            requireUserVerification: webAuth.getRequireUserVerification(),
+            idleLockMinutes: webAuth.getIdleLockMinutes()
+          });
+          return;
+        }
+      }
+      if (method === "POST" && (pathname === "/auth/activity" || pathname.startsWith("/auth/unlock/"))) {
+        const session = webAuth.getSessionInfo(req, res);
+        if (!session.authenticated || !session.credentialId) {
+          sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
+        if (pathname === "/auth/activity") {
+          if (session.locked) {
+            sendJson(res, 423, LOCKED_BODY);
+            return;
+          }
+          sendJson(res, 200, { ok: true, ...webAuth.recordActivity(session) });
+          return;
+        }
+        const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
+        if (pathname === "/auth/unlock/options") {
+          const started = await webAuth.beginStepUp({ credentialId: session.credentialId, sid: session.sid }, "unlock");
+          if (!started || "error" in started) {
+            sendJson(res, 404, { error: "Passkey not found." });
+            return;
+          }
+          sendJson(res, 200, started);
+          return;
+        }
+        if (pathname === "/auth/unlock/verify") {
+          if (!body.response) {
+            sendJson(res, 400, { error: "Missing authentication response." });
+            return;
+          }
+          const done = await webAuth.finishStepUp(
+            { credentialId: session.credentialId, sid: session.sid },
+            body.challengeId,
+            body.response
+          );
+          if (!done.ok || done.target !== "unlock") {
+            sendJson(res, done.ok ? 400 : done.status, { error: done.ok ? "Wrong kind of check." : done.error });
+            return;
+          }
+          sendJson(res, 200, { ok: true, secondsUntilLock: webAuth.recordActivity({ ...session, locked: false }).secondsUntilLock });
           return;
         }
       }
@@ -181048,6 +181383,10 @@ async function startHttpServer(options) {
         const session = webAuth.getSessionInfo(req, res);
         if (!session.authenticated) {
           sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
+        if (session.locked) {
+          sendJson(res, 423, LOCKED_BODY);
           return;
         }
         if (session.role !== "owner") {
@@ -181071,6 +181410,10 @@ async function startHttpServer(options) {
         const session = webAuth.getSessionInfo(req, res);
         if (!session.authenticated) {
           sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
+        if (session.locked) {
+          sendJson(res, 423, LOCKED_BODY);
           return;
         }
         const body = await readJsonBody(
@@ -181101,6 +181444,10 @@ async function startHttpServer(options) {
         const session = webAuth.getSessionInfo(req, res);
         if (!session.authenticated) {
           sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
+        if (session.locked) {
+          sendJson(res, 423, LOCKED_BODY);
           return;
         }
         if (session.role !== "owner") {
@@ -183498,7 +183845,8 @@ async function main() {
   }
   if (process.argv.includes("--disable-user-verification")) {
     store.setSetting("require_user_verification", "false");
-    console.error("[personal-finance] Fingerprint, face or PIN is no longer required to sign in.");
+    store.setSetting("idle_lock_minutes", "0");
+    console.error("[personal-finance] Fingerprint, face or PIN is no longer required to sign in, and the idle lock is off.");
     return;
   }
   if (process.argv.includes("--backfill")) {

@@ -405,6 +405,17 @@ export const MIGRATIONS: Migration[] = [
       );
     `),
   },
+  {
+    version: 7,
+    name: 'session activity and passkey verification history',
+    up: db => db.exec(`
+      CREATE TABLE IF NOT EXISTS session_activity (
+        session_id TEXT PRIMARY KEY,
+        last_active INTEGER NOT NULL
+      );
+      ALTER TABLE webauthn_credentials ADD COLUMN last_uv INTEGER;
+    `),
+  },
 ];
 
 const userVersion = (db: DatabaseSync): number =>

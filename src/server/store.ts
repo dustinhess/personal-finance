@@ -8450,10 +8450,12 @@ export class FinanceStore {
     role: PasskeyRole;
     createdAt: string;
     lastUsedAt: string | null;
+    /** Whether the last sign-in or unlock was confirmed by fingerprint, face or PIN; null if never used. */
+    lastVerified: boolean | null;
   }> {
     const rows = this.db
       .prepare(
-        `SELECT credential_id, public_key, counter, transports, label, role, created_at, last_used_at
+        `SELECT credential_id, public_key, counter, transports, label, role, created_at, last_used_at, last_uv
          FROM webauthn_credentials
          ORDER BY created_at ASC`,
       )
@@ -8466,6 +8468,7 @@ export class FinanceStore {
       role: string;
       created_at: string;
       last_used_at: string | null;
+      last_uv: number | null;
     }>;
     return rows.map((row) => {
       let transports: string[] = [];
@@ -8488,6 +8491,7 @@ export class FinanceStore {
         role: row.role === 'readonly' ? 'readonly' : 'owner',
         createdAt: row.created_at,
         lastUsedAt: row.last_used_at,
+        lastVerified: row.last_uv === null || row.last_uv === undefined ? null : Number(row.last_uv) === 1,
       };
     });
   }
@@ -8614,21 +8618,36 @@ export class FinanceStore {
     }
   }
 
-  public updateWebAuthnCounter(credentialId: string, counter: number): void {
+  public updateWebAuthnCounter(credentialId: string, counter: number, userVerified?: boolean): void {
     const now = new Date().toISOString();
     this.db
       .prepare(
         `UPDATE webauthn_credentials
-         SET counter = ?, last_used_at = ?
+         SET counter = ?, last_used_at = ?, last_uv = COALESCE(?, last_uv)
          WHERE credential_id = ?`,
       )
-      .run(Math.max(0, Math.trunc(counter)), now, credentialId);
+      .run(Math.max(0, Math.trunc(counter)), now, userVerified === undefined ? null : userVerified ? 1 : 0, credentialId);
+  }
+
+  /** Records that a person used this web session just now (not a background refresh). */
+  public touchWebSession(sessionId: string, atMs = Date.now()): void {
+    this.db
+      .prepare('INSERT OR REPLACE INTO session_activity (session_id, last_active) VALUES (?, ?)')
+      .run(sessionId, Math.trunc(atMs));
+  }
+
+  public getWebSessionActivity(sessionId: string): number | null {
+    const row = this.db.prepare('SELECT last_active FROM session_activity WHERE session_id = ?').get(sessionId) as
+      | { last_active: number }
+      | undefined;
+    return row ? Number(row.last_active) : null;
   }
 
   /** Marks a web session id as signed out until its cookie would have expired anyway. */
   public revokeWebSession(sessionId: string, expiresAtMs: number): void {
     const now = Date.now();
     this.db.prepare('DELETE FROM revoked_sessions WHERE expires_at <= ?').run(now);
+    this.db.prepare('DELETE FROM session_activity WHERE session_id = ? OR last_active < ?').run(sessionId, now - 120 * 86_400_000);
     this.db
       .prepare('INSERT OR REPLACE INTO revoked_sessions (session_id, expires_at) VALUES (?, ?)')
       .run(sessionId, Math.max(expiresAtMs, now + 1000));

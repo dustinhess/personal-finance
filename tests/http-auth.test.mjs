@@ -684,3 +684,124 @@ test('requiring fingerprint, face or PIN is off by default and only turns on aft
   assert.equal((await call('/auth/uv/disable')).status, 200);
   assert.equal(auth.getRequireUserVerification(), false);
 });
+
+test('the idle lock is off by default and the server enforces it once on', async (t) => {
+  const { store, started, base, origin } = await startAuthServer(t);
+  const auth = started.webAuth;
+  const sessionFor = (credentialId, role) => {
+    const token = auth.signSessionCookie(Date.now(), { credentialId, role });
+    return { cookie: `pf_session=${token}`, sid: auth.verifySessionToken(token).sid };
+  };
+  const call = (session, path, init = {}) =>
+    fetch(`${base}${path}`, {
+      method: 'POST',
+      body: '{}',
+      ...init,
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: session.cookie, ...init.headers },
+    });
+  const owner = sessionFor('owner', 'owner');
+  const aged = (session, minutes) => store.touchWebSession(session.sid, Date.now() - minutes * 60_000);
+
+  // Off by default: even a very old session is never locked.
+  aged(owner, 600);
+  assert.equal((await call(owner, '/api/tool', { body: JSON.stringify({ name: 'get_accounts_overview' }) })).status, 200);
+
+  store.setSetting('idle_lock_minutes', '5');
+  assert.equal(auth.getIdleLockMinutes(), 5);
+  // Used 4 minutes ago: still open, and the status says how long is left.
+  aged(owner, 4);
+  const open = await (await fetch(`${base}/auth/status`, { headers: { Cookie: owner.cookie } })).json();
+  assert.equal(open.locked, false);
+  assert.ok(open.secondsUntilLock > 0 && open.secondsUntilLock <= 60);
+  assert.equal(open.idleLockMinutes, 5);
+
+  // Tool calls are not "use": a background refresh must not keep a session open.
+  const before = store.getWebSessionActivity(owner.sid);
+  assert.equal((await call(owner, '/api/tool', { body: JSON.stringify({ name: 'get_accounts_overview' }) })).status, 200);
+  assert.equal(store.getWebSessionActivity(owner.sid), before);
+
+  // A real-use heartbeat postpones the lock.
+  const beat = await (await call(owner, '/auth/activity')).json();
+  assert.ok(beat.secondsUntilLock > 290);
+
+  // Idle for 6 minutes: every data and admin route refuses, status reveals nothing, sign-out still works.
+  aged(owner, 6);
+  const tool = await call(owner, '/api/tool', { body: JSON.stringify({ name: 'get_accounts_overview' }) });
+  assert.equal(tool.status, 423);
+  assert.equal((await tool.json()).locked, true);
+  for (const [path, init] of [
+    ['/auth/invites', {}],
+    ['/auth/mcp', { body: JSON.stringify({ mode: 'readwrite' }) }],
+    ['/auth/activity', {}],
+    ['/auth/uv/options', {}],
+    ['/auth/logout', { body: JSON.stringify({ all: true }) }],
+    ['/auth/register/options', { body: JSON.stringify({ label: 'sneaky' }) }],
+  ]) {
+    assert.equal((await call(owner, path, init)).status, path === '/auth/register/options' ? 403 : 423, path);
+  }
+  assert.equal((await fetch(`${base}/auth/passkeys/viewer`, { method: 'DELETE', headers: { Cookie: owner.cookie, Origin: origin } })).status, 423);
+  const lockedStatus = await (await fetch(`${base}/auth/status`, { headers: { Cookie: owner.cookie } })).json();
+  assert.equal(lockedStatus.locked, true);
+  assert.equal(lockedStatus.authenticated, true);
+  for (const key of ['passkeys', 'invites', 'mcpMode', 'mcpConfigured', 'requireUserVerification']) {
+    assert.equal(key in lockedStatus, false, `${key} must stay hidden while locked`);
+  }
+  assert.equal((await fetch(`${base}/app`, { headers: { Cookie: owner.cookie } })).status, 200);
+
+  // Read-only sessions lock too.
+  store.saveWebAuthnCredential({ credentialId: 'viewer', label: 'Viewer', counter: 0, publicKey: 'test', transports: [], role: 'readonly' });
+  const viewer = sessionFor('viewer', 'readonly');
+  aged(viewer, 6);
+  assert.equal((await call(viewer, '/api/tool', { body: JSON.stringify({ name: 'get_accounts_overview' }) })).status, 423);
+
+  // Unlocking needs fingerprint, face or PIN; a response that does not prove it changes nothing.
+  const opts = await (await call(owner, '/auth/unlock/options')).json();
+  assert.equal(opts.options.userVerification, 'required');
+  assert.deepEqual(opts.options.allowCredentials.map((c) => c.id), ['owner']);
+  const bad = await call(owner, '/auth/unlock/verify', {
+    body: JSON.stringify({ challengeId: opts.challengeId, response: { id: 'owner', rawId: 'owner', type: 'public-key', response: {}, clientExtensionResults: {} } }),
+  });
+  assert.equal(bad.status, 400);
+  assert.equal((await call(owner, '/api/tool', { body: JSON.stringify({ name: 'get_accounts_overview' }) })).status, 423);
+  // A proof made for one session cannot unlock another.
+  const other = sessionFor('owner', 'owner');
+  aged(other, 6);
+  const otherOpts = await (await call(other, '/auth/unlock/options')).json();
+  const crossed = await auth.finishStepUp({ credentialId: 'owner', sid: owner.sid }, otherOpts.challengeId, { id: 'owner' });
+  assert.equal(crossed.ok, false);
+
+  // Signing out works while locked, and the cookie is dead afterwards.
+  assert.equal((await call(owner, '/auth/logout')).status, 200);
+  assert.equal((await call(owner, '/api/tool', { body: JSON.stringify({ name: 'get_accounts_overview' }) })).status, 401);
+});
+
+test('the idle lock never affects bearer-token /mcp clients', async (t) => {
+  const token = randomBytes(32).toString('hex');
+  const { store, base } = await startAuthServer(t, { mcpToken: token });
+  store.setMcpHttpMode('readonly');
+  store.setSetting('idle_lock_minutes', '5');
+  const res = await fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  });
+  assert.equal(res.status, 200);
+});
+
+test('the passkey list reports when each passkey was last used and whether it was confirmed', async (t) => {
+  const { store, started, base } = await startAuthServer(t);
+  const cookie = `pf_session=${started.webAuth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' })}`;
+  const list = async () => (await (await fetch(`${base}/auth/status`, { headers: { Cookie: cookie } })).json()).passkeys;
+  assert.deepEqual([(await list())[0].lastUsedAt, (await list())[0].lastVerified], [null, null]);
+  store.updateWebAuthnCounter('owner', 1, true);
+  let [pk] = await list();
+  assert.ok(pk.lastUsedAt);
+  assert.equal(pk.lastVerified, true);
+  store.updateWebAuthnCounter('owner', 2, false);
+  [pk] = await list();
+  assert.equal(pk.lastVerified, false);
+  // A use that does not say (older code paths) keeps the last known answer.
+  store.updateWebAuthnCounter('owner', 3);
+  [pk] = await list();
+  assert.equal(pk.lastVerified, false);
+});

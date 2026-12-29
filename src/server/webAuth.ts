@@ -42,6 +42,13 @@ const SESSION_COOKIE_NAME = 'pf_session';
 const SESSION_SECRET_SETTING = 'web_session_secret';
 const SESSION_EPOCH_SETTING = 'web_session_epoch';
 const REQUIRE_UV_SETTING = 'require_user_verification';
+const IDLE_LOCK_SETTING = 'idle_lock_minutes';
+/** Idle-lock choices offered in the app; the setting is 0 (off) or one of these. */
+export const IDLE_LOCK_CHOICES = [5, 15, 30] as const;
+/** How often a session's "last used" time is written, so busy pages don't hammer SQLite. */
+const ACTIVITY_WRITE_EVERY_MS = 10_000;
+
+export type StepUpTarget = 'signin' | 'idle' | 'unlock';
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const ROLLING_REFRESH_AFTER_MS = 24 * 60 * 60_000;
 
@@ -55,8 +62,11 @@ export interface WebAuthConfig {
 interface PendingChallenge {
   challenge: string;
   kind: 'registration' | 'authentication';
-  /** Set for the "turn on fingerprint/face/PIN check" test: only this passkey may answer it. */
+  /** Set for a fingerprint/face/PIN proof: only this passkey may answer it, and `uvTarget` says what it unlocks. */
   uvTestCredentialId?: string;
+  uvTarget?: StepUpTarget;
+  uvMinutes?: number;
+  uvSid?: string;
   label?: string;
   role?: PasskeyRole;
   inviteId?: string;
@@ -75,7 +85,18 @@ interface SessionPayload {
 }
 
 export type SessionInfo =
-  | { authenticated: true; role: PasskeyRole; credentialId: string | null; sid: string; iat: number; exp: number }
+  | {
+      authenticated: true;
+      role: PasskeyRole;
+      credentialId: string | null;
+      sid: string;
+      iat: number;
+      exp: number;
+      /** True once the idle-lock window has passed: the session must be unlocked with fingerprint, face or PIN. */
+      locked: boolean;
+      /** Seconds until the idle lock engages; null when the idle lock is off. */
+      secondsUntilLock: number | null;
+    }
   | { authenticated: false };
 
 export interface PasskeySummary {
@@ -85,6 +106,7 @@ export interface PasskeySummary {
   transports: string[];
   createdAt: string;
   lastUsedAt: string | null;
+  lastVerified: boolean | null;
 }
 
 export interface PendingInviteSummary {
@@ -102,6 +124,10 @@ export interface WebAuthStatus {
   rpId: string;
   role?: PasskeyRole;
   requireUserVerification?: boolean;
+  /** 0 when the idle lock is off. */
+  idleLockMinutes?: number;
+  locked?: boolean;
+  secondsUntilLock?: number | null;
   passkeys?: PasskeySummary[];
   invites?: PendingInviteSummary[];
 }
@@ -231,11 +257,14 @@ export class WebAuthManager {
     now = Date.now(),
     meta?: { credentialId?: string; role?: PasskeyRole; sid?: string; exp?: number },
   ): string {
+    const sid = meta?.sid ?? crypto.randomBytes(16).toString('base64url');
+    // A brand-new sign-in counts as use, so it starts with a full idle window.
+    if (!meta?.sid) this.store.touchWebSession(sid, now);
     const payload: SessionPayload = {
       iat: now,
       exp: meta?.exp ?? now + this.sessionTtlMs,
       v: this.getSessionEpoch(),
-      sid: meta?.sid ?? crypto.randomBytes(16).toString('base64url'),
+      sid,
       ...(meta?.credentialId ? { cid: meta.credentialId } : {}),
       ...(meta?.role ? { role: meta.role } : {}),
     };
@@ -322,7 +351,40 @@ export class WebAuthManager {
       );
     }
 
-    return { authenticated: true, role, credentialId, sid: payload.sid, iat: payload.iat, exp: payload.exp };
+    const lock = this.lockState(payload.sid, payload.iat);
+    return { authenticated: true, role, credentialId, sid: payload.sid, iat: payload.iat, exp: payload.exp, ...lock };
+  }
+
+  public getIdleLockMinutes(): number {
+    const minutes = Number(this.store.getSetting(IDLE_LOCK_SETTING));
+    return (IDLE_LOCK_CHOICES as readonly number[]).includes(minutes) ? minutes : 0;
+  }
+
+  public disableIdleLock(): void {
+    this.store.setSetting(IDLE_LOCK_SETTING, '0');
+  }
+
+  /** The server decides when a session is locked, so calling the API directly cannot skip the lock. */
+  private lockState(sid: string, iat: number, now = Date.now()): { locked: boolean; secondsUntilLock: number | null } {
+    const minutes = this.getIdleLockMinutes();
+    if (!minutes) return { locked: false, secondsUntilLock: null };
+    const lastActive = this.store.getWebSessionActivity(sid) ?? iat;
+    const remainingMs = lastActive + minutes * 60_000 - now;
+    return { locked: remainingMs <= 0, secondsUntilLock: Math.max(0, Math.ceil(remainingMs / 1000)) };
+  }
+
+  private lastActivityWrite = new Map<string, number>();
+
+  /** Called only for real use of the app (taps, keys, scrolling), never for background refreshes. */
+  public recordActivity(session: Extract<SessionInfo, { authenticated: true }>): { secondsUntilLock: number | null } {
+    const now = Date.now();
+    if (!this.getIdleLockMinutes()) return { secondsUntilLock: null };
+    if (now - (this.lastActivityWrite.get(session.sid) ?? 0) >= ACTIVITY_WRITE_EVERY_MS) {
+      this.store.touchWebSession(session.sid, now);
+      this.lastActivityWrite.set(session.sid, now);
+      if (this.lastActivityWrite.size > 500) this.lastActivityWrite.clear();
+    }
+    return { secondsUntilLock: this.lockState(session.sid, session.iat, now).secondsUntilLock };
   }
 
   /** Signs out the presented session on the server, so a copied cookie stops working too. */
@@ -339,33 +401,57 @@ export class WebAuthManager {
     this.store.setSetting(REQUIRE_UV_SETTING, 'false');
   }
 
-  /** Challenge for the "turn on" test: only the signed-in owner's own passkey, with the check required. */
-  public async beginUserVerificationTest(credentialId: string) {
-    const stored = this.store.getWebAuthnCredential(credentialId);
+  /**
+   * Challenge that makes the signed-in passkey prove it can confirm fingerprint, face or PIN
+   * (the browser maps this to Face ID, Touch ID, Android biometrics, Windows Hello or a device PIN).
+   * `signin` and `idle` only switch their setting on after the proof, so turning them on can never
+   * lock out the person doing it. `unlock` ends an idle lock.
+   */
+  public async beginStepUp(
+    session: { credentialId: string; sid: string },
+    target: StepUpTarget,
+    minutes?: unknown,
+  ) {
+    const stored = this.store.getWebAuthnCredential(session.credentialId);
     if (!stored) return null;
+    let uvMinutes: number | undefined;
+    if (target === 'idle') {
+      const n = Number(minutes);
+      if (!(IDLE_LOCK_CHOICES as readonly number[]).includes(n)) {
+        return { error: `Choose ${IDLE_LOCK_CHOICES.join(', ')} minutes.` } as const;
+      }
+      uvMinutes = n;
+    }
     const options = await generateAuthenticationOptions({
       rpID: this.rpId,
       userVerification: 'required',
       allowCredentials: [{ id: stored.credentialId, transports: stored.transports as AuthenticatorTransport[] }],
     });
-    const challengeId = this.saveChallenge('authentication', options.challenge, { uvTestCredentialId: stored.credentialId });
+    const challengeId = this.saveChallenge('authentication', options.challenge, {
+      uvTestCredentialId: stored.credentialId,
+      uvTarget: target,
+      uvMinutes,
+      uvSid: session.sid,
+    });
     return { challengeId, options };
   }
 
-  /**
-   * Turns the setting on only after this owner's passkey proved it can confirm fingerprint,
-   * face or PIN, so enabling it can never lock out the person enabling it.
-   */
-  public async finishUserVerificationTest(
-    credentialId: string,
+  public async finishStepUp(
+    session: { credentialId: string; sid: string },
     challengeId: string | undefined,
     response: AuthenticationResponseJSON,
   ) {
     const pending = this.consumeChallenge(challengeId, 'authentication');
-    if (!pending || pending.uvTestCredentialId !== credentialId || response.id !== credentialId) {
+    if (
+      !pending ||
+      !pending.uvTarget ||
+      pending.uvTestCredentialId !== session.credentialId ||
+      pending.uvSid !== session.sid ||
+      response.id !== session.credentialId
+    ) {
       return { ok: false as const, status: 400, error: 'The check expired or does not match this passkey. Please try again.' };
     }
-    const stored = this.store.getWebAuthnCredential(credentialId);
+    const stored = this.store.getWebAuthnCredential(session.credentialId);
     if (!stored) return { ok: false as const, status: 404, error: 'Passkey not found.' };
     try {
       const verification = await verifyAuthenticationResponse({
@@ -382,17 +468,23 @@ export class WebAuthManager {
         },
       });
       if (!verification.verified) throw new Error('not verified');
-      this.store.updateWebAuthnCounter(stored.credentialId, verification.authenticationInfo.newCounter);
+      this.store.updateWebAuthnCounter(stored.credentialId, verification.authenticationInfo.newCounter, true);
     } catch {
       return {
         ok: false as const,
         status: 400,
         error:
-          'This passkey or device did not confirm a fingerprint, face or PIN, so the setting was left off. Try a passkey that asks for one, or keep the setting off.',
+          pending.uvTarget === 'unlock'
+            ? 'That did not confirm a fingerprint, face or PIN. Try again, or sign out and sign in.'
+            : 'This passkey or device did not confirm a fingerprint, face or PIN, so the setting was left off. Try a passkey that asks for one, or keep the setting off.',
       };
     }
-    this.store.setSetting(REQUIRE_UV_SETTING, 'true');
-    return { ok: true as const };
+    if (pending.uvTarget === 'signin') this.store.setSetting(REQUIRE_UV_SETTING, 'true');
+    if (pending.uvTarget === 'idle') this.store.setSetting(IDLE_LOCK_SETTING, String(pending.uvMinutes ?? 5));
+    // Proving it is you also counts as use, for unlocking and for turning the lock on.
+    this.store.touchWebSession(session.sid, Date.now());
+    this.lastActivityWrite.delete(session.sid);
+    return { ok: true as const, target: pending.uvTarget };
   }
 
   public checkSession(req: IncomingMessage, res?: ServerResponse): boolean {
@@ -411,7 +503,11 @@ export class WebAuthManager {
     };
     if (session.authenticated) {
       status.role = session.role;
-      if (session.role === 'owner') {
+      status.idleLockMinutes = this.getIdleLockMinutes();
+      status.locked = session.locked;
+      status.secondsUntilLock = session.secondsUntilLock;
+      // A locked session sees nothing but the fact that it is locked.
+      if (session.role === 'owner' && !session.locked) {
         status.requireUserVerification = this.getRequireUserVerification();
         status.passkeys = creds.map((c) => ({
           credentialId: c.credentialId,
@@ -420,6 +516,7 @@ export class WebAuthManager {
           transports: c.transports,
           createdAt: c.createdAt,
           lastUsedAt: c.lastUsedAt,
+          lastVerified: c.lastVerified,
         }));
         status.invites = this.store.listPendingWebAuthnInvites();
       }
@@ -505,7 +602,7 @@ export class WebAuthManager {
   private saveChallenge(
     kind: 'registration' | 'authentication',
     challenge: string,
-    extra?: { label?: string; role?: PasskeyRole; inviteId?: string; firstRun?: boolean; uvTestCredentialId?: string },
+    extra?: { label?: string; role?: PasskeyRole; inviteId?: string; firstRun?: boolean; uvTestCredentialId?: string; uvTarget?: StepUpTarget; uvMinutes?: number; uvSid?: string },
   ): string {
     this.pruneChallenges();
     const id = crypto.randomBytes(16).toString('base64url');
@@ -517,6 +614,9 @@ export class WebAuthManager {
       inviteId: extra?.inviteId,
       firstRun: extra?.firstRun,
       uvTestCredentialId: extra?.uvTestCredentialId,
+      uvTarget: extra?.uvTarget,
+      uvMinutes: extra?.uvMinutes,
+      uvSid: extra?.uvSid,
       expiresAt: Date.now() + CHALLENGE_TTL_MS,
     });
     return id;
@@ -559,7 +659,7 @@ export class WebAuthManager {
     }
 
     const session = this.getSessionInfo(req);
-    if (session.authenticated && session.role === 'owner') {
+    if (session.authenticated && session.role === 'owner' && !session.locked) {
       return { ok: true, role: normalizePasskeyRole(opts?.role, 'owner') };
     }
 
@@ -666,7 +766,7 @@ export class WebAuthManager {
     } else {
       // The authorizing passkey may have been removed during the device prompt.
       const session = this.getSessionInfo(req);
-      if (!session.authenticated || session.role !== 'owner') {
+      if (!session.authenticated || session.role !== 'owner' || session.locked) {
         return { ok: false as const, status: 403, error: 'Owner access is required to add a passkey.' };
       }
       this.store.saveWebAuthnCredential(credRecord);
@@ -730,7 +830,11 @@ export class WebAuthManager {
       return { ok: false as const, status: 401, error: 'Passkey sign-in failed.' };
     }
 
-    this.store.updateWebAuthnCounter(stored.credentialId, verification.authenticationInfo.newCounter);
+    this.store.updateWebAuthnCounter(
+      stored.credentialId,
+      verification.authenticationInfo.newCounter,
+      verification.authenticationInfo.userVerified,
+    );
     const sessionToken = this.signSessionCookie(Date.now(), {
       credentialId: stored.credentialId,
       role: stored.role,

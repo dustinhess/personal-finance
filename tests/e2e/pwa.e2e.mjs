@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { chromium } from 'playwright';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -50,7 +51,7 @@ async function startServer(t, extraEnv = {}) {
     });
     serverProc.once('exit', (code) => { clearTimeout(timer); rejectPort(new Error(`Server exited early (${code}): ${stderr}`)); });
   });
-  return `http://localhost:${port}`;
+  return { origin: `http://localhost:${port}`, dataDir };
 }
 
 for (const theme of ['light', 'dark']) {
@@ -266,7 +267,7 @@ for (const theme of ['light', 'dark']) {
     await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
     await accessBtn.click();
     await page.getByRole('button', { name: 'Turn off' }).click();
-    await page.getByText('Fingerprint, face or PIN is no longer required.').waitFor();
+    await page.getByText('Fingerprint, face or PIN is no longer required to sign in.').waitFor();
     await page.getByRole('button', { name: 'Done' }).click();
 
     // Switching back to Disabled turns /mcp off again.
@@ -292,7 +293,7 @@ for (const theme of ['light', 'dark']) {
 
 for (const theme of ['light', 'dark']) {
   test(`a passkey that cannot confirm fingerprint, face or PIN cannot switch the requirement on (${theme})`, async (t) => {
-    const origin = await startServer(t);
+    const { origin } = await startServer(t);
     const browser = await chromium.launch({ channel: 'chrome', headless: true });
     t.after(() => browser.close());
     const context = await browser.newContext({ colorScheme: theme, viewport: { width: 1280, height: 900 } });
@@ -318,7 +319,7 @@ for (const theme of ['light', 'dark']) {
 
 for (const theme of ['light', 'dark']) {
   test(`the Access panel's Done button stays reachable on an iPhone with a Dynamic Island (${theme})`, async (t) => {
-    const origin = await startServer(t);
+    const { origin } = await startServer(t);
     const browser = await chromium.launch({ channel: 'chrome', headless: true });
     t.after(() => browser.close());
     const context = await browser.newContext({
@@ -352,5 +353,125 @@ for (const theme of ['light', 'dark']) {
     assert.ok(fits, 'The panel must fit between the notch and the home indicator');
     await page.screenshot({ path: join(SHOTS, `pwa-access-notch-${theme}.png`) });
     await done.click();
+  });
+}
+
+/** Pretends the signed-in session was last used `minutes` ago, as if that much time had passed. */
+function ageSessions(dataDir, minutes) {
+  const db = new DatabaseSync(join(dataDir, 'finance.db'));
+  try {
+    db.prepare('UPDATE session_activity SET last_active = ?').run(Date.now() - minutes * 60_000);
+  } finally {
+    db.close();
+  }
+}
+
+function readActivity(dataDir) {
+  const db = new DatabaseSync(join(dataDir, 'finance.db'));
+  try {
+    return Number(db.prepare('SELECT MAX(last_active) AS t FROM session_activity').get().t);
+  } finally {
+    db.close();
+  }
+}
+
+async function expectPoll(check, message) {
+  for (let i = 0; i < 40; i++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.fail(message);
+}
+
+for (const theme of ['light', 'dark']) {
+  for (const device of [
+    { name: 'phone', viewport: { width: 390, height: 844 }, isMobile: true },
+    { name: 'desktop', viewport: { width: 1280, height: 900 }, isMobile: false },
+  ]) {
+    test(`idle lock: asks for fingerprint, face or PIN again and keeps your place (${device.name}, ${theme})`, async (t) => {
+      const { origin, dataDir } = await startServer(t);
+      const browser = await chromium.launch({ channel: 'chrome', headless: true });
+      t.after(() => browser.close());
+      const context = await browser.newContext({
+        colorScheme: theme, viewport: device.viewport, isMobile: device.isMobile, hasTouch: device.isMobile,
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(10_000);
+      const errors = [];
+      page.on('pageerror', (err) => errors.push(err.message));
+      page.on('console', (msg) => { if (/Content Security Policy|Refused to/i.test(msg.text())) errors.push(msg.text()); });
+      await page.goto(origin);
+      await addAuthenticator(page);
+      await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
+      const frame = page.frameLocator('#app-frame');
+      await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
+
+      // Off by default: an old session is never locked.
+      ageSessions(dataDir, 600);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator('#lock-view.visible').count(), 0);
+      assert.equal((await page.evaluate(() => fetch('/api/tool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'get_accounts_overview' }) }).then((r) => r.status))), 200);
+
+      // Turn it on (the passkey proves it can confirm fingerprint, face or PIN), then pick a place in the dashboard.
+      await frame.getByRole('button', { name: 'Access' }).click();
+      await page.getByLabel('Lock when idle').selectOption('5');
+      await page.getByText('The app will lock after 5 minutes without use.').waitFor();
+      await page.getByRole('button', { name: 'Done' }).click();
+      const startText = await frame.locator('body').innerText();
+      await frame.locator('.pf-tab').filter({ hasText: 'Investments' }).click();
+      await page.waitForTimeout(300);
+      const placeBefore = await frame.locator('body').innerText();
+      assert.notEqual(placeBefore, startText, 'the Investments tab should be showing');
+
+      // Real use inside the dashboard (a tap) reaches the server and postpones the lock...
+      if (device.name === 'desktop' && theme === 'light') {
+        // (The page reports use at most every 15 seconds, so wait past that once per run.)
+        await page.waitForTimeout(16_000);
+        ageSessions(dataDir, 4);
+        await frame.locator('.pf-tab').filter({ hasText: 'Investments' }).click();
+        await expectPoll(() => Date.now() - readActivity(dataDir) < 20_000, 'a tap in the dashboard should postpone the lock');
+      }
+
+      // ...but after five quiet minutes, coming back to the page must show the lock and hide the data.
+      ageSessions(dataDir, 6);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.locator('#lock-view.visible').waitFor();
+      await page.getByRole('heading', { name: 'Locked' }).waitFor();
+      assert.equal(await page.locator('#app-shell').evaluate((el) => getComputedStyle(el).visibility), 'hidden');
+      const direct = await page.evaluate(() => fetch('/api/tool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'get_accounts_overview' }) }).then((r) => r.status));
+      assert.equal(direct, 423, 'calling the API directly must not get past the lock');
+      await page.screenshot({ path: join(SHOTS, `pwa-locked-${device.name}-${theme}.png`) });
+
+      // Unlock with the (simulated) fingerprint/face/PIN: the same dashboard comes back, still where it was.
+      await page.getByRole('button', { name: 'Unlock' }).click();
+      await page.locator('#lock-view.visible').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#app-shell').evaluate((el) => getComputedStyle(el).visibility), 'visible');
+      assert.equal(await frame.locator('body').innerText(), placeBefore);
+      assert.equal((await page.evaluate(() => fetch('/api/tool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'get_accounts_overview' }) }).then((r) => r.status))), 200);
+
+      // A device that cannot confirm the check is refused, with a clear reason.
+      await frame.getByRole('button', { name: 'Access' }).click();
+      await page.getByText(/confirmed with fingerprint, face or PIN/).waitFor();
+      await page.screenshot({ path: join(SHOTS, `pwa-passkey-history-${device.name}-${theme}.png`) });
+      await page.getByLabel('Lock when idle').selectOption('0');
+      await page.getByText('The idle lock is off.').waitFor();
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  test(`idle lock: a passkey that cannot confirm the check cannot switch it on (${theme})`, async (t) => {
+    const { origin } = await startServer(t);
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    t.after(() => browser.close());
+    const page = await (await browser.newContext({ colorScheme: theme, viewport: { width: 1280, height: 900 } })).newPage();
+    page.setDefaultTimeout(10_000);
+    await page.goto(origin);
+    await addAuthenticator(page, { canVerifyUser: false });
+    await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
+    await page.frameLocator('#app-frame').getByRole('button', { name: 'Access' }).click();
+    await page.getByLabel('Lock when idle').selectOption('5');
+    await page.getByText(/did not confirm a fingerprint, face or PIN.*so the setting was left off/).waitFor();
+    assert.equal(await page.getByLabel('Lock when idle').inputValue(), '0');
   });
 }
