@@ -228,9 +228,9 @@ EOT
 
 </details>
 
-## License
+## License and disclaimer
 
-[MIT](LICENSE)
+[MIT](LICENSE). This software is provided as is, with no warranty. It is a personal tracking tool, not financial, tax or investment advice, and its figures may be wrong or out of date: check them against your bank. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Development
 
