@@ -403,7 +403,7 @@ export class WebAuthManager {
 
   /**
    * Challenge that makes the signed-in passkey prove it can confirm fingerprint, face or PIN
-   * (the browser maps this to Face ID, Touch ID, Android biometrics, Windows Hello or a device PIN).
+   * (the passkey provider decides whether that shows a prompt; an unlocked password manager may not).
    * `signin` and `idle` only switch their setting on after the proof, so turning them on can never
    * lock out the person doing it. `unlock` ends an idle lock.
    */
@@ -475,8 +475,8 @@ export class WebAuthManager {
         status: 400,
         error:
           pending.uvTarget === 'unlock'
-            ? 'That did not confirm a fingerprint, face or PIN. Try again, or sign out and sign in.'
-            : 'This passkey or device did not confirm a fingerprint, face or PIN, so the setting was left off. Try a passkey that asks for one, or keep the setting off.',
+            ? 'The passkey did not verify you. Try again, or sign out and sign in.'
+            : 'This passkey did not report verifying you, so the setting was left off. Try another passkey, or keep the setting off.',
       };
     }
     if (pending.uvTarget === 'signin') this.store.setSetting(REQUIRE_UV_SETTING, 'true');

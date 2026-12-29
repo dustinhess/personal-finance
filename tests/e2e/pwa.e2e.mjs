@@ -251,11 +251,11 @@ for (const theme of ['light', 'dark']) {
     // Optional "require fingerprint, face or PIN": off by default, on only after this passkey proves it can.
     await accessBtn.click();
     await page.getByRole('heading', { name: 'Access' }).waitFor();
-    await page.getByText('Require fingerprint, face or PIN').waitFor();
+    await page.getByText('Require passkey verification').waitFor();
     await page.getByText(/^Off: passkeys sign in with whatever/).waitFor();
     await page.getByRole('button', { name: 'Turn on' }).click();
-    await page.getByText('Fingerprint, face or PIN is now required to sign in.').waitFor();
-    await page.getByText(/^On: every passkey sign-in must be confirmed/).waitFor();
+    await page.getByText('Passkey verification is now required to sign in.').waitFor();
+    await page.getByText(/^On: a sign-in is accepted only if the passkey reports/).waitFor();
     const modalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(modalOverflow <= 2, `Expected no horizontal overflow in the Access screen, got ${modalOverflow}px`);
     await page.screenshot({ path: join(SHOTS, `pwa-uv-on-${theme}.png`) });
@@ -267,7 +267,7 @@ for (const theme of ['light', 'dark']) {
     await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
     await accessBtn.click();
     await page.getByRole('button', { name: 'Turn off' }).click();
-    await page.getByText('Fingerprint, face or PIN is no longer required to sign in.').waitFor();
+    await page.getByText('Passkey verification is no longer required to sign in.').waitFor();
     await page.getByRole('button', { name: 'Done' }).click();
 
     // Switching back to Disabled turns /mcp off again.
@@ -305,7 +305,7 @@ for (const theme of ['light', 'dark']) {
     const frame = page.frameLocator('#app-frame');
     await frame.getByRole('button', { name: 'Access' }).click();
     await page.getByRole('button', { name: 'Turn on' }).click();
-    await page.getByText(/did not confirm a fingerprint, face or PIN.*so the setting was left off/).waitFor();
+    await page.getByText(/did not (report verifying|verify) you.*so the setting was left off/).waitFor();
     await page.getByText(/^Off: passkeys sign in with whatever/).waitFor();
     await page.screenshot({ path: join(SHOTS, `pwa-uv-refused-${theme}.png`) });
     // Still signed in and still able to sign in again: nothing was locked.
@@ -452,7 +452,7 @@ for (const theme of ['light', 'dark']) {
 
       // A device that cannot confirm the check is refused, with a clear reason.
       await frame.getByRole('button', { name: 'Access' }).click();
-      await page.getByText(/confirmed with fingerprint, face or PIN/).waitFor();
+      await page.getByText(/passkey reported it verified you/).waitFor();
       await page.screenshot({ path: join(SHOTS, `pwa-passkey-history-${device.name}-${theme}.png`) });
       await page.getByLabel('Lock when idle').selectOption('0');
       await page.getByText('The idle lock is off.').waitFor();
@@ -471,7 +471,7 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
     await page.frameLocator('#app-frame').getByRole('button', { name: 'Access' }).click();
     await page.getByLabel('Lock when idle').selectOption('5');
-    await page.getByText(/did not confirm a fingerprint, face or PIN.*so the setting was left off/).waitFor();
+    await page.getByText(/did not (report verifying|verify) you.*so the setting was left off/).waitFor();
     assert.equal(await page.getByLabel('Lock when idle').inputValue(), '0');
   });
 }
