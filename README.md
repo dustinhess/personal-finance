@@ -8,7 +8,7 @@ The app starts with synthetic demo data. You can import statements, add manual a
 
 Use a private LAN or VPN. **Restrict access to yourself until you enroll the first owner passkey.** Anyone who can reach the initial setup page can claim ownership. Keep the service off the public internet.
 
-From a checkout with the committed `dist/` files, run the following commands with Podman or substitute `docker` for `podman` and omit `--format docker`. Set `TZ` to your local time zone so evening transactions and report boundaries use your calendar.
+From a checkout with the committed `dist/` files, run the following commands with Podman or substitute `docker` for `podman` and omit `--format docker`. Prebuilt images are also published to the [GitHub Container Registry](https://github.com/dustinhess/personal-finance/pkgs/container/personal-finance) (`ghcr.io/dustinhess/personal-finance:latest`). Set `TZ` to your local time zone so evening transactions and report boundaries use your calendar.
 
 ```bash
 podman build --format docker --file Containerfile --tag personal-finance .
@@ -131,7 +131,7 @@ Run `./backup.sh --help` or `./restore.sh --help` for `--data-dir`, `--out`, `--
 
 You can run Personal Finance in a container (see [Containerfile](Containerfile)) to use the dashboard as an iOS, Android, or desktop Home Screen PWA.
 
-- **Image builds:** Tag releases pushed to GitHub build and publish `ghcr.io/<owner>/<repo>:latest` and `:<version>` via `.github/workflows/container.yml`.
+- **Image builds:** Tag releases pushed to GitHub build and publish to the [GitHub Container Registry](https://github.com/dustinhess/personal-finance/pkgs/container/personal-finance) (`ghcr.io/dustinhess/personal-finance:latest` and `:<version>`) via `.github/workflows/container.yml`.
 - **Environment variables:**
   - `TZ` sets the server calendar for reports and bank timestamps.
   - `PF_DATA_DIR` (default `/data`): directory holding `finance.db` and `.master.key`.

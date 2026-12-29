@@ -1932,8 +1932,9 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
           </strong>
           <div style={{ marginTop: 3 }}>
             <Lock size={11} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-            Your SimpleFIN Access URL is encrypted at rest with AES-256-GCM (master key stored in
-            macOS Keychain) and handled only by <code>app</code>-only tools—the AI model never sees
+            Your SimpleFIN Access URL is encrypted at rest with AES-256-GCM (using a local master key
+            file in the data directory) and handled only by <code>app</code>-only tools—the AI model
+            never sees
             your token or bank logins. SimpleFIN is strictly read-only and cannot move money.
           </div>
         </div>

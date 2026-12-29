@@ -14,6 +14,9 @@
 
 import { canDeleteCategory } from '../categories.js';
 import { APP_VERSION } from '../version.js';
+
+const CONTAINER_REGISTRY_URL =
+  'https://github.com/dustinhess/personal-finance/pkgs/container/personal-finance';
 import { householdRunway, needsDashboardRefresh, netWorthPoints } from './financialViews.js';
 import { csvCell } from '../csv.js';
 import { downloadCsv, localDateStamp, transactionCsv } from './transactionCsv.js';
@@ -2158,7 +2161,22 @@ export const AppView: React.FC = () => {
               <Wallet size={18} />
             </div>
             <div className="pf-brand-text">
-              <h1>Personal Finance</h1>
+              <div className="pf-brand-title-row">
+                <h1>Personal Finance</h1>
+                <a
+                  className="pf-version-link"
+                  href={CONTAINER_REGISTRY_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Version ${APP_VERSION} — view container registry`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void openExternalLink(CONTAINER_REGISTRY_URL);
+                  }}
+                >
+                  v{APP_VERSION}
+                </a>
+              </div>
               <div className="pf-brand-meta">
                 <span
                   className={`pf-badge ${data.mode === 'demo' ? 'pf-badge-demo' : 'pf-badge-live'}`}

@@ -101,6 +101,13 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
     const frame = page.frameLocator('#app-frame');
     await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
+    const versionLink = frame.locator('.pf-version-link');
+    await versionLink.waitFor();
+    assert.equal(
+      await versionLink.getAttribute('href'),
+      'https://github.com/dustinhess/personal-finance/pkgs/container/personal-finance',
+    );
+    assert.match((await versionLink.textContent()) ?? '', /^v\d{4}\.\d{2}\.\d{2}\.\d+$/);
     const accessBtn = frame.getByRole('button', { name: 'Access' });
     await accessBtn.waitFor();
 
