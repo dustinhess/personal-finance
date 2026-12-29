@@ -92,6 +92,7 @@ import { SafeToPayCard } from './components/SafeToPayCard.js';
 import { SubscriptionsTab } from './components/SubscriptionsTab.js';
 import { IncomeTab } from './components/IncomeTab.js';
 import { BudgetsCard } from './components/BudgetsCard.js';
+import appIcon from '../../assets/logo.svg';
 import {
   hydrateUiPrefs,
   isBool,
@@ -2236,7 +2237,7 @@ export const AppView: React.FC = () => {
         <div className="pf-header-main">
           <div className="pf-brand">
             <div className="pf-brand-icon">
-              <Wallet size={18} />
+              <img src={appIcon} alt="" />
             </div>
             <div className="pf-brand-text">
               <div className="pf-brand-title-row">

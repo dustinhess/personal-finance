@@ -1,11 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Personal Finance">
-  <!-- High-contrast emerald badge with ~10% margin for light and dark themes -->
+  <!-- Source for every app icon. The PNGs are renders of this file; the solid square behind
+       the badge is what launchers crop to their own shape (maskable safe area). -->
   <defs>
     <linearGradient id="pf-grad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#10b981"/>
       <stop offset="100%" stop-color="#0f766e"/>
     </linearGradient>
   </defs>
+  <rect width="128" height="128" fill="#0f766e"/>
   <rect x="13" y="13" width="102" height="102" rx="26" fill="url(#pf-grad)"/>
   <!-- Wallet & upward trend motif -->
   <rect x="33" y="42" width="62" height="46" rx="10" fill="none" stroke="#ffffff" stroke-width="6"/>
