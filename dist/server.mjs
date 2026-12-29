@@ -179836,6 +179836,7 @@ function buildManifest() {
     ]
   };
 }
+var ENV_TOKEN_USED_SETTING = "mcp_env_token_last_used";
 function buildPwaHostHtml() {
   return `<!doctype html>
 <html lang="en">
@@ -180212,6 +180213,11 @@ function buildPwaHostHtml() {
         font-weight: 500;
         color: var(--text);
       }
+      .env-key {
+        padding: 9px 0;
+        border-bottom: 1px solid var(--border);
+      }
+      .env-key select { margin-top: 8px; }
       .code-box {
         margin: 6px 0 0;
         font-size: 11px;
@@ -180325,10 +180331,9 @@ function buildPwaHostHtml() {
 
           <div>
           <div class="section-sep">AI tools: MCP keys</div>
-          <div id="mcp-key-list"></div>
-
-          <div id="mcp-env-box" class="mcp-box" style="display:none;margin-top:8px">
-            <label for="mcp-mode-select">Token from the container settings (PF_MCP_TOKEN)</label>
+          <div id="mcp-env-box" class="env-key" style="display:none">
+            <div class="item-title"><span>Container token (PF_MCP_TOKEN)</span><span id="mcp-env-badge" class="role-badge"></span></div>
+            <div id="mcp-env-meta" class="item-meta"></div>
             <select id="mcp-mode-select" aria-label="Remote MCP access">
               <option value="disabled">Disabled</option>
               <option value="readonly">Read-only (previews only)</option>
@@ -180336,6 +180341,7 @@ function buildPwaHostHtml() {
             </select>
             <div id="mcp-status-text" class="toggle-sub">Disabled.</div>
           </div>
+          <div id="mcp-key-list"></div>
 
           <label for="mcp-key-label">Name for a new key</label>
           <input id="mcp-key-label" type="text" placeholder="e.g. Laptop assistant" maxlength="80" />
@@ -180411,6 +180417,8 @@ function buildPwaHostHtml() {
         const mcpModeSelect = document.getElementById('mcp-mode-select');
         const mcpStatusText = document.getElementById('mcp-status-text');
         const mcpEnvBox = document.getElementById('mcp-env-box');
+        const mcpEnvBadge = document.getElementById('mcp-env-badge');
+        const mcpEnvMeta = document.getElementById('mcp-env-meta');
         const mcpKeyList = document.getElementById('mcp-key-list');
         const mcpKeyLabel = document.getElementById('mcp-key-label');
         const mcpKeyMode = document.getElementById('mcp-key-mode');
@@ -180914,6 +180922,13 @@ function buildPwaHostHtml() {
           mcpEnvBox.style.display = configured || tooShort ? '' : 'none';
           mcpModeSelect.value = mode;
           mcpModeSelect.disabled = !configured;
+          const shown = configured ? mode : 'disabled';
+          mcpEnvBadge.className = 'role-badge ' + (shown === 'readwrite' ? 'role-owner' : 'role-readonly');
+          mcpEnvBadge.textContent = shown === 'readwrite' ? 'Read / Write' : shown === 'readonly' ? 'Read-only' : 'Off';
+          const usedAt = currentStatus && currentStatus.mcpTokenLastUsedAt;
+          mcpEnvMeta.textContent = 'Set in the container settings \xB7 ' + (usedAt
+            ? 'last used ' + new Date(usedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+            : 'no use recorded');
           if (tooShort) {
             mcpStatusText.textContent = 'PF_MCP_TOKEN is shorter than ' + currentStatus.mcpMinTokenChars + ' characters, so it is ignored. Remove it and create a key below, or set a longer one and restart the container.';
             return;
@@ -181554,6 +181569,7 @@ async function startHttpServer(options) {
             mcpMode,
             mcpEnabled: mcpMode !== "disabled",
             mcpKeys: options.store.listMcpKeys(),
+            mcpTokenLastUsedAt: options.store.getSetting(ENV_TOKEN_USED_SETTING),
             mcpUrl: `${webAuth.origin}/mcp`
           });
           return;
@@ -181968,6 +181984,9 @@ async function startHttpServer(options) {
         if (mcpMode === "disabled") {
           sendJson(res, 503, { error: "MCP HTTP endpoint is disabled in Access settings." });
           return;
+        }
+        if (isEnvToken && now - Date.parse(options.store.getSetting(ENV_TOKEN_USED_SETTING) || "1970-01-01") >= 6e4) {
+          options.store.setSetting(ENV_TOKEN_USED_SETTING, new Date(now).toISOString());
         }
         if (method !== "POST") {
           res.writeHead(405, { "Content-Type": "application/json", Allow: "POST" });

@@ -167,6 +167,11 @@ for (const theme of ['light', 'dark']) {
     const mcpSelect = page.getByLabel('Remote MCP access');
     await mcpSelect.waitFor();
     assert.equal(await mcpSelect.inputValue(), 'disabled');
+    // A token from the container settings is listed with the keys, with its access and how to remove it.
+    const envKey = page.locator('#mcp-env-box');
+    await envKey.getByText('Container token (PF_MCP_TOKEN)').waitFor();
+    assert.equal(await page.locator('#mcp-env-badge').textContent(), 'Off');
+    assert.match(await envKey.textContent(), /delete PF_MCP_TOKEN/);
     await mcpSelect.selectOption('readonly');
     await page.getByText('Remote MCP access set to Read-only.').waitFor();
     assert.equal(await mcpSelect.inputValue(), 'readonly');

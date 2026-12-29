@@ -308,7 +308,7 @@ You do not need to set anything up at install time. Create a key in the app when
 
 The same list shows when each key was last used, and **Revoke** cuts it off at once.
 
-**Alternative: a token in the container settings.** If you would rather manage it there, start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`; shorter than 32 characters is ignored). It appears under **Access**, where you must also set it to **Read-only** or **Read / Write** because it starts disabled. To remove it, delete the setting and restart.
+**Alternative: a token in the container settings.** If you would rather manage it there, start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`; shorter than 32 characters is ignored). It is listed under **Access** as **Container token**, with its access level and when it was last used. You must set it to **Read-only** or **Read / Write** because it starts disabled. To remove it, delete the setting and restart.
 
 Edits are always previewed first (`previewId`) and applied only with `confirm: true`.
 

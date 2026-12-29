@@ -884,6 +884,10 @@ test('MCP keys work alongside PF_MCP_TOKEN, each with its own access', async (t)
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
   modes.length = 0;
+  const cookie = `pf_session=${started.started.webAuth.signSessionCookie(Date.now(), { credentialId: 'owner' })}`;
+  const status = async () => (await fetch(`${started.base}/auth/status`, { headers: { Cookie: cookie } })).json();
+  assert.equal((await status()).mcpConfigured, true);
+  assert.equal((await status()).mcpTokenLastUsedAt, null);
   assert.equal((await rpc(rw.key)).status, 200);
   assert.equal((await rpc(ro.key)).status, 200);
   // The switch in Access governs only the container token.
@@ -891,4 +895,5 @@ test('MCP keys work alongside PF_MCP_TOKEN, each with its own access', async (t)
   store.setMcpHttpMode('readonly');
   assert.equal((await rpc(token)).status, 200);
   assert.deepEqual(modes, ['remote-rw', 'remote', 'remote']);
+  assert.ok((await status()).mcpTokenLastUsedAt);
 });
