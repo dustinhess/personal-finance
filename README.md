@@ -123,10 +123,23 @@ podman exec personal-finance node dist/server.mjs --disable-user-verification --
 
 Signing out revokes that session on the server, so a copied session cookie stops working too. **Sign out all devices** revokes every session.
 
-If you lose every passkey, revoke them all and enroll a new owner right away:
+### Locked out? Reset sign-in
+
+If you lost every passkey (or want to start sign-in over), run this on the host while the container is running. Use `docker` instead of `podman` if that is what you use, and change `personal-finance` if you named the container differently:
 
 ```bash
 podman exec personal-finance node dist/server.mjs --reset-passkeys --data-dir=/data
+```
+
+- **Removes:** every registered passkey, every pending enrollment link and every signed-in session on every device.
+- **Keeps:** all your financial data, SimpleFIN connection, budgets, MCP setting and the sign-in security options.
+- **No restart needed.** The running server notices straight away.
+- **Then:** the server is back in its first-run state, so the next person to open it can create the owner passkey. Open it yourself right away (on a trusted network or `http://localhost:3847`) and create the new owner passkey before anyone else can.
+
+If you can still sign in but a passkey will not sign in because **Require fingerprint, face or PIN** is on, turn the sign-in security options off from the host instead (this keeps your passkeys):
+
+```bash
+podman exec personal-finance node dist/server.mjs --disable-user-verification --data-dir=/data
 ```
 
 ## Backup and restore
