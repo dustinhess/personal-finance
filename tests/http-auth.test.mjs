@@ -27,7 +27,7 @@ function makeTestMcpServer(store) {
 
 test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP bearer token', async (t) => {
   const store = await createStore(t);
-  const mcpToken = randomBytes(16).toString('hex');
+  const { key: mcpToken, keyId } = createMcpKey(store, 'Journey', 'readonly');
   const sessionSecret = randomBytes(32).toString('hex');
 
   const started = await startHttpServer({
@@ -37,7 +37,6 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
     assetsDir: join(root, 'assets'),
     host: '127.0.0.1',
     port: 0,
-    mcpToken,
     authConfig: {
       rpId: 'localhost',
       origin: 'http://localhost:3847',
@@ -272,19 +271,7 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   assert.equal(viewerStatus.role, 'readonly');
   assert.equal(viewerStatus.passkeys, undefined);
   assert.equal(viewerStatus.invites, undefined);
-  assert.equal(viewerStatus.mcpConfigured, undefined);
-  assert.equal(viewerStatus.mcpMode, undefined);
-  assert.equal(viewerStatus.mcpEnabled, undefined);
-  assert.equal(
-    (
-      await fetch(`${base}/auth/mcp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: viewerCookie },
-        body: JSON.stringify({ mode: 'readwrite' }),
-      })
-    ).status,
-    403,
-  );
+  assert.equal(viewerStatus.mcpKeys, undefined);
 
   assert.equal(
     (
@@ -357,63 +344,6 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   );
   assert.equal((await fetch(`${base}/app`, { headers: { Cookie: viewerCookie } })).status, 401);
 
-  // Owner /auth/status reports MCP configured but disabled by default.
-  const ownerStatusBefore = await (
-    await fetch(`${base}/auth/status`, { headers: { Cookie: ownerCookie } })
-  ).json();
-  assert.equal(ownerStatusBefore.mcpConfigured, true);
-  assert.equal(ownerStatusBefore.mcpMode, 'disabled');
-  assert.equal(ownerStatusBefore.mcpEnabled, false);
-
-  // Invalid mode is rejected with 400.
-  assert.equal(
-    (
-      await fetch(`${base}/auth/mcp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: ownerCookie },
-        body: JSON.stringify({ mode: 'invalid' }),
-      })
-    ).status,
-    400,
-  );
-
-  // /mcp returns 503 while disabled even with a valid bearer token.
-  assert.equal(
-    (
-      await fetch(`${base}/mcp`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
-          Authorization: `Bearer ${mcpToken}`,
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
-      })
-    ).status,
-    503,
-  );
-
-  // Owner enables /mcp in readonly mode, then switches to readwrite.
-  const roRes = await fetch(`${base}/auth/mcp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: ownerCookie },
-    body: JSON.stringify({ mode: 'readonly' }),
-  });
-  assert.equal(roRes.status, 200);
-  const roJson = await roRes.json();
-  assert.equal(roJson.mcpMode, 'readonly');
-  assert.equal(roJson.mcpEnabled, true);
-
-  const rwRes = await fetch(`${base}/auth/mcp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: ownerCookie },
-    body: JSON.stringify({ mode: 'readwrite' }),
-  });
-  assert.equal(rwRes.status, 200);
-  const rwJson = await rwRes.json();
-  assert.equal(rwJson.mcpMode, 'readwrite');
-  assert.equal(rwJson.mcpEnabled, true);
-
   // Owner can sign out all devices via logout { all: true }.
   assert.equal(
     (
@@ -454,19 +384,8 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   );
   assert.equal(JSON.parse(initLines[0]).result.serverInfo.name, 'pf-http-test');
 
-  // Owner can disable /mcp again, returning it to 503.
-  const freshOwnerCookie = `pf_session=${encodeURIComponent(
-    started.webAuth.signSessionCookie(Date.now(), { credentialId: 'owner-1', role: 'owner' }),
-  )}`;
-  const disableRes = await fetch(`${base}/auth/mcp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: freshOwnerCookie },
-    body: JSON.stringify({ mode: 'disabled' }),
-  });
-  assert.equal(disableRes.status, 200);
-  const disableJson = await disableRes.json();
-  assert.equal(disableJson.mcpMode, 'disabled');
-  assert.equal(disableJson.mcpEnabled, false);
+  // Revoking the only key turns /mcp off again.
+  store.deleteMcpKey(keyId);
   assert.equal(
     (
       await fetch(`${base}/mcp`, {
@@ -619,32 +538,20 @@ test('responses carry hash-based CSP and security headers; HSTS only for https o
   assert.match((await fetch(`${secure.base}/healthz`)).headers.get('strict-transport-security'), /max-age=31536000/);
 });
 
-test('/mcp refuses short tokens, answers bad tokens before revealing mode, and throttles guessing', async (t) => {
-  const short = await startAuthServer(t, { mcpToken: 'short-token' });
-  const ownerCookie = `pf_session=${short.started.webAuth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' })}`;
-  const rpc = (base, token) =>
+test('/mcp answers bad keys before anything else and throttles guessing', async (t) => {
+  const { store, base } = await startAuthServer(t);
+  const { key } = createMcpKey(store, 'Real', 'readonly');
+  const rpc = (token) =>
     fetch(`${base}/mcp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
-  const tooShort = await rpc(short.base, 'short-token');
-  assert.equal(tooShort.status, 503);
-  assert.match((await tooShort.json()).error, /at least 32 characters/);
-  const status = await (await fetch(`${short.base}/auth/status`, { headers: { Cookie: ownerCookie } })).json();
-  assert.equal(status.mcpConfigured, false);
-  assert.equal(status.mcpTokenTooShort, true);
-
-  const token = randomBytes(32).toString('hex');
-  const good = await startAuthServer(t, { mcpToken: token });
-  // MCP is still switched off: an unauthenticated caller learns nothing about that.
-  assert.equal((await rpc(good.base, 'wrong')).status, 401);
-  assert.equal((await rpc(good.base, token)).status, 503);
-  good.store.setMcpHttpMode('readonly');
-  assert.equal((await rpc(good.base, token)).status, 200);
-  for (let i = 0; i < 25; i++) await rpc(good.base, `guess-${i}`);
-  assert.equal((await rpc(good.base, 'guess-final')).status, 429);
-  assert.equal((await rpc(good.base, token)).status, 200, 'the real token keeps working while guesses are throttled');
+  assert.equal((await rpc('wrong')).status, 401);
+  assert.equal((await rpc(key)).status, 200);
+  for (let i = 0; i < 25; i++) await rpc(`guess-${i}`);
+  assert.equal((await rpc('guess-final')).status, 429);
+  assert.equal((await rpc(key)).status, 200, 'a real key keeps working while guesses are throttled');
 });
 
 test('sign-in never demands verification, even with the setting an older version saved', async (t) => {
@@ -711,7 +618,7 @@ test('the idle lock is off by default and the server enforces it once on', async
   assert.equal((await tool.json()).locked, true);
   for (const [path, init] of [
     ['/auth/invites', {}],
-    ['/auth/mcp', { body: JSON.stringify({ mode: 'readwrite' }) }],
+    ['/auth/mcp/keys', { body: JSON.stringify({ label: 'sneaky', mode: 'readwrite' }) }],
     ['/auth/activity', {}],
     ['/auth/uv/options', {}],
     ['/auth/logout', { body: JSON.stringify({ all: true }) }],
@@ -723,7 +630,7 @@ test('the idle lock is off by default and the server enforces it once on', async
   const lockedStatus = await (await fetch(`${base}/auth/status`, { headers: { Cookie: owner.cookie } })).json();
   assert.equal(lockedStatus.locked, true);
   assert.equal(lockedStatus.authenticated, true);
-  for (const key of ['passkeys', 'invites', 'mcpMode', 'mcpConfigured']) {
+  for (const key of ['passkeys', 'invites', 'mcpKeys', 'mcpUrl']) {
     assert.equal(key in lockedStatus, false, `${key} must stay hidden while locked`);
   }
   assert.equal((await fetch(`${base}/app`, { headers: { Cookie: owner.cookie } })).status, 200);
@@ -756,9 +663,8 @@ test('the idle lock is off by default and the server enforces it once on', async
 });
 
 test('the idle lock never affects bearer-token /mcp clients', async (t) => {
-  const token = randomBytes(32).toString('hex');
-  const { store, base } = await startAuthServer(t, { mcpToken: token });
-  store.setMcpHttpMode('readonly');
+  const { store, base } = await startAuthServer(t);
+  const { key: token } = createMcpKey(store, 'Idle', 'readonly');
   store.setSetting('idle_lock_minutes', '5');
   const res = await fetch(`${base}/mcp`, {
     method: 'POST',
@@ -787,7 +693,7 @@ test('the passkey list reports when each passkey was last used and whether it wa
 });
 
 test('MCP keys: owner-only, shown once, stored hashed, scoped, and dead once revoked', async (t) => {
-  const { store, started, base, origin } = await startAuthServer(t, { mcpToken: '' });
+  const { store, started, base, origin } = await startAuthServer(t);
   const auth = started.webAuth;
   store.saveWebAuthnCredential({ credentialId: 'viewer', label: 'Viewer', counter: 0, publicKey: 'test', transports: [], role: 'readonly' });
   const cookieFor = (id) => `pf_session=${auth.signSessionCookie(Date.now(), { credentialId: id })}`;
@@ -845,34 +751,51 @@ test('MCP keys: owner-only, shown once, stored hashed, scoped, and dead once rev
   assert.equal((await rpc(other.key)).status, 503);
 });
 
-test('MCP keys work alongside PF_MCP_TOKEN, each with its own access', async (t) => {
-  const token = randomBytes(32).toString('hex');
+test('each MCP key keeps its own access level', async (t) => {
   const modes = [];
   let store;
   const started = await startAuthServer(t, {
-    mcpToken: token,
     createMcpServer: (mode) => { modes.push(mode); return makeTestMcpServer(store); },
   });
   store = started.store;
   const rw = createMcpKey(store, 'Writer', 'readwrite');
   const ro = createMcpKey(store, 'Reader', 'readonly');
-  const rpc = (bearer) =>
-    fetch(`${started.base}/mcp`, {
+  // A switch saved by an earlier version no longer affects anything.
+  store.setSetting('mcp_http_mode', 'disabled');
+  modes.length = 0;
+  for (const { key } of [rw, ro]) {
+    const res = await fetch(`${started.base}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${bearer}` },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${key}` },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
-  modes.length = 0;
-  const cookie = `pf_session=${started.started.webAuth.signSessionCookie(Date.now(), { credentialId: 'owner' })}`;
-  const status = async () => (await fetch(`${started.base}/auth/status`, { headers: { Cookie: cookie } })).json();
-  assert.equal((await status()).mcpConfigured, true);
-  assert.equal((await status()).mcpTokenLastUsedAt, null);
-  assert.equal((await rpc(rw.key)).status, 200);
-  assert.equal((await rpc(ro.key)).status, 200);
-  // The switch in Manage Access governs only the container token.
-  assert.equal((await rpc(token)).status, 503);
-  store.setMcpHttpMode('readonly');
-  assert.equal((await rpc(token)).status, 200);
-  assert.deepEqual(modes, ['remote-rw', 'remote', 'remote']);
-  assert.ok((await status()).mcpTokenLastUsedAt);
+    assert.equal(res.status, 200);
+  }
+  assert.deepEqual(modes, ['remote-rw', 'remote']);
+});
+
+test('a leftover PF_MCP_TOKEN is refused and logged once without its value', async (t) => {
+  const token = randomBytes(32).toString('hex');
+  const before = process.env.PF_MCP_TOKEN;
+  process.env.PF_MCP_TOKEN = token;
+  t.after(() => {
+    if (before === undefined) delete process.env.PF_MCP_TOKEN;
+    else process.env.PF_MCP_TOKEN = before;
+  });
+  const logs = [];
+  const { store, base } = await startAuthServer(t, { logStartup: (line) => logs.push(line) });
+  store.setSetting('mcp_http_mode', 'readwrite');
+  const rpc = () =>
+    fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+  assert.equal((await rpc()).status, 503, '/mcp stays off without app keys');
+  createMcpKey(store, 'App', 'readonly');
+  assert.equal((await rpc()).status, 401);
+  const about = logs.filter((line) => line.includes('PF_MCP_TOKEN'));
+  assert.equal(about.length, 1);
+  assert.match(about[0], /no longer used.*Manage Access/);
+  assert.ok(!logs.join('\n').includes(token));
 });

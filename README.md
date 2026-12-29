@@ -178,7 +178,6 @@ Set these with `--env` on `podman run`.
 | `PF_HTTP_HOST` / `PF_HTTP_PORT` | `0.0.0.0` / `3847` | Listen address inside the container. |
 | `PF_SESSION_DAYS` | `90` | Rolling session lifetime. |
 | `PF_SESSION_SECRET` | generated | Optional session signing secret. Otherwise one is stored in SQLite. |
-| `PF_MCP_TOKEN` | unset | Optional. A bearer token (at least 32 characters) for `/mcp`, if you prefer container settings to creating keys in the app. |
 
 A bind mount instead of a named volume must be writable by the container user (UID 1000).
 
@@ -201,7 +200,7 @@ podman exec personal-finance node dist/server.mjs --reset-passkeys --data-dir=/d
 ```
 
 - **Removes:** every registered passkey, every pending enrollment link, every MCP key created in the app and every signed-in session on every device.
-- **Keeps:** all your financial data, SimpleFIN connection, budgets, the container token's MCP setting and the idle lock setting.
+- **Keeps:** all your financial data, SimpleFIN connection, budgets and the idle lock setting.
 - **No restart needed.** The running server notices straight away.
 - **Then:** the server is back in its first-run state, so the next person to open it can create the owner passkey. Open it yourself right away (on a trusted network or `http://localhost:3847`) and create the new owner passkey before anyone else can.
 
@@ -266,7 +265,7 @@ The archive is **not encrypted**. Anyone who has it can read your financial reco
 
 - **Read-only:** SimpleFIN Bridge and this app cannot transfer money or modify bank accounts.
 - **Storage:** the SimpleFIN access URL is encrypted with AES-256-GCM using `/data/.master.key`. The SQLite records are readable by anyone with file access, so protect the whole data volume and every backup.
-- **AI access:** `/mcp` is off until an owner creates a key under **Manage Access → Tool Access** (or you set `PF_MCP_TOKEN`). Each key is shown once, stored only as a hash, is **Read-only** or **Read / Write**, and stops working as soon as you revoke it. After 20 wrong guesses in a minute, further wrong tokens get `429 Too Many Requests` until the minute passes (a correct one keeps working). Treat a key as access to your financial records. Restoring an older backup also restores the keys it held, so check the list afterward.
+- **AI access:** `/mcp` is off until an owner creates a key under **Manage Access → Tool Access**. Each key is shown once, stored only as a hash, is **Read-only** or **Read / Write**, and stops working as soon as you revoke it. After 20 wrong guesses in a minute, further wrong keys get `429 Too Many Requests` until the minute passes (a correct key keeps working). Treat a key as access to your financial records. Restoring an older backup also restores the keys it held, so check the list afterward.
 - **Your own data stays yours:** share only synthetic examples in issues and pull requests. Keep statements, exports, backups, debug logs, enrollment links and screenshots of live data out of Git, and keep query strings out of reverse proxy logs.
 
 ## AI assistants (optional)
@@ -295,8 +294,6 @@ You do not need to set anything up at install time. Create a key in the app when
 
 The same list shows when each key was last used, and **Revoke** cuts it off at once.
 
-**Alternative: a token in the container settings.** If you would rather manage it there, start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`; shorter than 32 characters is ignored). It is listed under **Manage Access → Tool Access** as **Container token**, with its access level and when it was last used. You must set it to **Read-only** or **Read / Write** because it starts disabled. To remove it, delete `PF_MCP_TOKEN` from your `podman run` command or systemd unit, then recreate or restart the container (a plain restart of an existing container keeps its old settings).
-
 Edits are always previewed first (`previewId`) and applied only with `confirm: true`.
 
 ### Example prompts
@@ -309,7 +306,7 @@ Edits are always previewed first (`previewId`) and applied only with `confirm: t
 <details>
 <summary>Alternatives: command-line skill or stdio proxy</summary>
 
-Both accept a key from the app (or your container token): set `PF_REMOTE_URL` plus `PF_MCP_TOKEN` on the client machine, or a mode-`0600` `~/.config/personal-finance/remote.json` (they refuse group- or world-readable files):
+Both use a key from the app: set `PF_REMOTE_URL` plus `PF_MCP_KEY` on the client machine, or a mode-`0600` `~/.config/personal-finance/remote.json` (they refuse group- or world-readable files):
 
 ```bash
 (

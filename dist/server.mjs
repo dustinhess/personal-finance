@@ -162909,23 +162909,6 @@ var FinanceStore = class {
   setDataMode(mode) {
     this.setSetting("data_mode", mode);
   }
-  getMcpHttpMode() {
-    const mode = this.getSetting("mcp_http_mode");
-    if (mode === "disabled" || mode === "readonly" || mode === "readwrite") {
-      return mode;
-    }
-    return this.getSetting("mcp_http_enabled") === "true" ? "readonly" : "disabled";
-  }
-  setMcpHttpMode(mode) {
-    this.setSetting("mcp_http_mode", mode);
-    this.setSetting("mcp_http_enabled", mode === "disabled" ? "false" : "true");
-  }
-  getMcpHttpEnabled() {
-    return this.getMcpHttpMode() !== "disabled";
-  }
-  setMcpHttpEnabled(enabled) {
-    this.setMcpHttpMode(enabled ? "readonly" : "disabled");
-  }
   getSyncDaysWindow() {
     const parsed = Number(this.getSetting("simplefin_sync_days") ?? "45");
     return Number.isFinite(parsed) && parsed >= 7 ? Math.min(45, Math.round(parsed)) : 45;
@@ -179685,7 +179668,6 @@ function createMcpKey(store2, label, mode) {
 var MAX_TOOL_BODY_BYTES = 20 * 1024 * 1024;
 var MAX_AUTH_BODY_BYTES = 256 * 1024;
 var MAX_MCP_BODY_BYTES = 20 * 1024 * 1024;
-var MIN_MCP_TOKEN_CHARS = 32;
 var MCP_FAIL_WINDOW_MS = 6e4;
 var MCP_FAIL_LIMIT = 20;
 var LOCKED_BODY = { error: "Locked. Confirm with your passkey to continue.", locked: true };
@@ -179827,7 +179809,6 @@ function buildManifest() {
     ]
   };
 }
-var ENV_TOKEN_USED_SETTING = "mcp_env_token_last_used";
 function buildPwaHostHtml() {
   return `<!doctype html>
 <html lang="en">
@@ -180204,11 +180185,6 @@ function buildPwaHostHtml() {
         font-weight: 500;
         color: var(--text);
       }
-      .env-key {
-        padding: 9px 0;
-        border-bottom: 1px solid var(--border);
-      }
-      .env-key select { margin-top: 8px; }
       .code-box {
         margin: 6px 0 0;
         font-size: 11px;
@@ -180319,16 +180295,6 @@ function buildPwaHostHtml() {
 
           <div>
           <h2 class="group-title">Tool Access</h2>
-          <div id="mcp-env-box" class="env-key" style="display:none">
-            <div class="item-title"><span>Container token (PF_MCP_TOKEN)</span><span id="mcp-env-badge" class="role-badge"></span></div>
-            <div id="mcp-env-meta" class="item-meta"></div>
-            <select id="mcp-mode-select" aria-label="Remote MCP access">
-              <option value="disabled">Disabled</option>
-              <option value="readonly">Read-only (previews only)</option>
-              <option value="readwrite">Read / Write</option>
-            </select>
-            <div id="mcp-status-text" class="toggle-sub">Disabled.</div>
-          </div>
           <div id="mcp-key-list"></div>
 
           <label for="mcp-key-label">Name for a new key</label>
@@ -180402,11 +180368,6 @@ function buildPwaHostHtml() {
         const closeModalBtn = document.getElementById('close-modal');
         const ownerPanel = document.getElementById('owner-panel');
         const readonlyPanel = document.getElementById('readonly-panel');
-        const mcpModeSelect = document.getElementById('mcp-mode-select');
-        const mcpStatusText = document.getElementById('mcp-status-text');
-        const mcpEnvBox = document.getElementById('mcp-env-box');
-        const mcpEnvBadge = document.getElementById('mcp-env-badge');
-        const mcpEnvMeta = document.getElementById('mcp-env-meta');
         const mcpKeyList = document.getElementById('mcp-key-list');
         const mcpKeyLabel = document.getElementById('mcp-key-label');
         const mcpKeyMode = document.getElementById('mcp-key-mode');
@@ -180901,40 +180862,12 @@ function buildPwaHostHtml() {
           }
         }
 
-        function renderMcpState() {
-          const configured = Boolean(currentStatus && currentStatus.mcpConfigured);
-          const tooShort = Boolean(currentStatus && currentStatus.mcpTokenTooShort);
-          const mode = (currentStatus && currentStatus.mcpMode) || 'disabled';
-          mcpEnvBox.style.display = configured || tooShort ? '' : 'none';
-          mcpModeSelect.value = mode;
-          mcpModeSelect.disabled = !configured;
-          const shown = configured ? mode : 'disabled';
-          mcpEnvBadge.className = 'role-badge ' + (shown === 'readwrite' ? 'role-owner' : 'role-readonly');
-          mcpEnvBadge.textContent = shown === 'readwrite' ? 'Read / Write' : shown === 'readonly' ? 'Read-only' : 'Off';
-          const usedAt = currentStatus && currentStatus.mcpTokenLastUsedAt;
-          mcpEnvMeta.textContent = 'Set in the container settings \xB7 ' + (usedAt
-            ? 'last used ' + new Date(usedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-            : 'no use recorded');
-          if (tooShort) {
-            mcpStatusText.textContent = 'PF_MCP_TOKEN is shorter than ' + currentStatus.mcpMinTokenChars + ' characters, so it is ignored. Remove it and create a key below, or set a longer one and restart the container.';
-            return;
-          }
-          const does = mode === 'readwrite'
-            ? 'AI clients using it can query data and apply confirmed assistant edits (categories, tags, notes, budgets, bill rules) without an in-app prompt.'
-            : mode === 'readonly'
-              ? 'AI clients using it can query data and preview edits.'
-              : 'It is switched off.';
-          mcpStatusText.textContent = does + ' To remove it, delete PF_MCP_TOKEN from the container settings and restart.';
-        }
-
         function renderMcpKeyList(keys) {
           mcpKeyList.innerHTML = '';
           if (!keys || keys.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'item-meta';
-            empty.textContent = currentStatus.mcpConfigured
-              ? 'No keys created in the app.'
-              : 'No keys yet, so AI tools cannot connect. Create one to allow it.';
+            empty.textContent = 'No keys yet, so AI tools cannot connect. Create one to allow it.';
             mcpKeyList.appendChild(empty);
             return;
           }
@@ -181051,7 +180984,6 @@ function buildPwaHostHtml() {
           ownerPanel.style.display = isOwner ? '' : 'none';
           readonlyPanel.style.display = isOwner ? 'none' : '';
           if (isOwner) {
-            renderMcpState();
             renderIdleState();
             renderPasskeyList(currentStatus.passkeys);
             renderInviteList(currentStatus.invites);
@@ -181325,38 +181257,6 @@ function buildPwaHostHtml() {
         confirmTap(logoutAllBtn, 'Tap again to sign out everywhere', () => doLogout(true, logoutAllBtn));
         roLogoutBtn.addEventListener('click', () => doLogout(false, roLogoutBtn));
 
-        mcpModeSelect.addEventListener('change', async () => {
-          const prev = (currentStatus && currentStatus.mcpMode) || 'disabled';
-          const next = mcpModeSelect.value;
-          setMsg(modalError, '');
-          setMsg(modalNotice, '');
-          mcpModeSelect.disabled = true;
-          try {
-            const res = await apiJson('/auth/mcp', {
-              method: 'POST',
-              body: JSON.stringify({ mode: next }),
-            });
-            currentStatus = {
-              ...currentStatus,
-              mcpConfigured: res.mcpConfigured,
-              mcpMode: res.mcpMode,
-              mcpEnabled: res.mcpEnabled,
-            };
-            renderMcpState();
-            const label =
-              res.mcpMode === 'readwrite'
-                ? 'Remote MCP access set to Read / Write.'
-                : res.mcpMode === 'readonly'
-                  ? 'Remote MCP access set to Read-only.'
-                  : 'Remote MCP access disabled.';
-            setMsg(modalNotice, label);
-          } catch (err) {
-            mcpModeSelect.value = prev;
-            renderMcpState();
-            setMsg(modalError, err.message || 'Failed to update MCP access.');
-          }
-        });
-
         createMcpKeyBtn.addEventListener('click', async () => {
           busy(createMcpKeyBtn, 'Creating\u2026');
           let result = '';
@@ -181444,9 +181344,7 @@ async function startHttpServer(options) {
   const host = options.host ?? process.env.PF_HTTP_HOST?.trim() ?? "127.0.0.1";
   const portRaw = options.port ?? (process.env.PF_HTTP_PORT ? Number(process.env.PF_HTTP_PORT) : 3847);
   const port = Number.isFinite(portRaw) && portRaw >= 0 ? Math.trunc(portRaw) : 3847;
-  const mcpToken = options.mcpToken ?? (process.env.PF_MCP_TOKEN?.trim() || "");
   const assetsDir = resolveAssetsDir(options.appHtmlPath, options.assetsDir);
-  const mcpUsable = mcpToken.length >= MIN_MCP_TOKEN_CHARS;
   let mcpFailures = [];
   const defaultAuth = resolveWebAuthConfig(host, port);
   const mergedAuth = {
@@ -181456,9 +181354,9 @@ async function startHttpServer(options) {
     sessionSecret: options.authConfig?.sessionSecret ?? defaultAuth.sessionSecret
   };
   const webAuth = new WebAuthManager(options.store, mergedAuth, options.logStartup);
-  if (mcpToken && !mcpUsable) {
+  if (process.env.PF_MCP_TOKEN?.trim()) {
     (options.logStartup ?? console.error)(
-      `[personal-finance] PF_MCP_TOKEN is shorter than ${MIN_MCP_TOKEN_CHARS} characters, so /mcp stays disabled. Generate a stronger one with: openssl rand -hex 32`
+      "[personal-finance] PF_MCP_TOKEN is no longer used and is ignored. Create a key in the app under Manage Access, then remove the setting."
     );
   }
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -181522,16 +181420,9 @@ async function startHttpServer(options) {
       if (method === "GET" && pathname === "/auth/status") {
         const status = webAuth.getStatus(req, res);
         if (status.authenticated && status.role === "owner" && !status.locked) {
-          const mcpMode = options.store.getMcpHttpMode();
           sendJson(res, 200, {
             ...status,
-            mcpConfigured: mcpUsable,
-            mcpTokenTooShort: Boolean(mcpToken) && !mcpUsable,
-            mcpMinTokenChars: MIN_MCP_TOKEN_CHARS,
-            mcpMode,
-            mcpEnabled: mcpMode !== "disabled",
             mcpKeys: options.store.listMcpKeys(),
-            mcpTokenLastUsedAt: options.store.getSetting(ENV_TOKEN_USED_SETTING),
             mcpUrl: `${webAuth.origin}/mcp`
           });
           return;
@@ -181883,53 +181774,16 @@ async function startHttpServer(options) {
         sendJson(res, 200, createMcpKey(options.store, body.label, body.mode));
         return;
       }
-      if (method === "POST" && pathname === "/auth/mcp") {
-        const session = webAuth.getSessionInfo(req, res);
-        if (!session.authenticated) {
-          sendJson(res, 401, { error: "Authentication required." });
-          return;
-        }
-        if (session.locked) {
-          sendJson(res, 423, LOCKED_BODY);
-          return;
-        }
-        if (session.role !== "owner") {
-          sendJson(res, 403, { error: "Owner access is required to change MCP settings." });
-          return;
-        }
-        const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
-        let nextMode = null;
-        if (body.mode === "disabled" || body.mode === "readonly" || body.mode === "readwrite") {
-          nextMode = body.mode;
-        } else if (body.mode === void 0 && typeof body.enabled === "boolean") {
-          nextMode = body.enabled ? "readonly" : "disabled";
-        }
-        if (!nextMode) {
-          sendJson(res, 400, { error: 'Expected "mode" ("disabled" | "readonly" | "readwrite").' });
-          return;
-        }
-        options.store.setMcpHttpMode(nextMode);
-        sendJson(res, 200, {
-          ok: true,
-          mcpConfigured: mcpUsable,
-          mcpMode: nextMode,
-          mcpEnabled: nextMode !== "disabled"
-        });
-        return;
-      }
       if (pathname === "/mcp") {
-        if (!mcpUsable && options.store.listMcpKeys().length === 0) {
-          sendJson(res, 503, {
-            error: mcpToken ? `MCP HTTP endpoint disabled: PF_MCP_TOKEN must be at least ${MIN_MCP_TOKEN_CHARS} characters. Create a key in the app under Manage Access instead, or set a longer token.` : "MCP HTTP endpoint disabled: create a key in the app under Manage Access."
-          });
+        if (options.store.listMcpKeys().length === 0) {
+          sendJson(res, 503, { error: "MCP HTTP endpoint disabled: create a key in the app under Manage Access." });
           return;
         }
         const bearer = extractBearerToken(req);
         const now = Date.now();
         mcpFailures = mcpFailures.filter((t) => now - t < MCP_FAIL_WINDOW_MS);
-        const isEnvToken = Boolean(bearer) && mcpUsable && constantTimeEqual(bearer, mcpToken);
-        const keyMode = bearer && !isEnvToken ? options.store.useMcpKey(hashMcpKey(bearer), now) : null;
-        if (!isEnvToken && !keyMode) {
+        const mcpMode = bearer ? options.store.useMcpKey(hashMcpKey(bearer), now) : null;
+        if (!mcpMode) {
           mcpFailures.push(now);
           if (mcpFailures.length > MCP_FAIL_LIMIT) {
             sendJson(res, 429, { error: "Too many failed attempts. Try again in a minute." }, { "Retry-After": "60" });
@@ -181937,14 +181791,6 @@ async function startHttpServer(options) {
           }
           sendJson(res, 401, { error: "Invalid or missing bearer token." });
           return;
-        }
-        const mcpMode = keyMode ?? options.store.getMcpHttpMode();
-        if (mcpMode === "disabled") {
-          sendJson(res, 503, { error: "MCP HTTP endpoint is disabled in Manage Access settings." });
-          return;
-        }
-        if (isEnvToken && now - Date.parse(options.store.getSetting(ENV_TOKEN_USED_SETTING) || "1970-01-01") >= 6e4) {
-          options.store.setSetting(ENV_TOKEN_USED_SETTING, new Date(now).toISOString());
         }
         if (method !== "POST") {
           res.writeHead(405, { "Content-Type": "application/json", Allow: "POST" });
@@ -182019,7 +181865,7 @@ function defaultRemoteConfigPath() {
 }
 function loadRemoteConfig(cliUrl) {
   let url2 = (cliUrl ?? process.env.PF_REMOTE_URL ?? "").trim();
-  let token = (process.env.PF_MCP_TOKEN ?? "").trim();
+  let token = (process.env.PF_MCP_KEY ?? process.env.PF_MCP_TOKEN ?? "").trim();
   if (!url2 || !token) {
     const configPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultRemoteConfigPath();
     if (fs7.existsSync(configPath)) {
@@ -182046,7 +181892,7 @@ function loadRemoteConfig(cliUrl) {
     throw new Error("Remote URL is required (--remote-url=... or PF_REMOTE_URL).");
   }
   if (!token) {
-    throw new Error("Remote MCP bearer token is required (PF_MCP_TOKEN or remote.json token).");
+    throw new Error("Remote MCP bearer token is required (PF_MCP_KEY or remote.json token).");
   }
   const normalizedUrl = url2.replace(/\/+$/, "");
   const mcpUrl = normalizedUrl.endsWith("/mcp") ? normalizedUrl : `${normalizedUrl}/mcp`;

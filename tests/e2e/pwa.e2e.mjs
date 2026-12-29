@@ -61,7 +61,7 @@ for (const theme of ['light', 'dark']) {
     writeFileSync(join(dataDir, '.master.key'), randomBytes(32).toString('hex'), { mode: 0o600 });
 
     const { spawn } = await import('node:child_process');
-    const mcpToken = randomBytes(32).toString('hex');
+    let mcpToken = 'not-a-key';
 
     const serverProc = spawn(
       process.execPath,
@@ -79,7 +79,6 @@ for (const theme of ['light', 'dark']) {
           PF_ORIGIN: '',
           PF_RP_ID: 'localhost',
           PF_REMOTE_URL: 'https://unused.example.org',
-          PF_MCP_TOKEN: mcpToken,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
@@ -150,7 +149,7 @@ for (const theme of ['light', 'dark']) {
     assert.ok(overflow <= 2, `Expected no horizontal overflow at 390px, got ${overflow}px`);
     await page.screenshot({ path: join(SHOTS, `pwa-dashboard-${theme}.png`) });
 
-    // /mcp is disabled by default even with a valid bearer token.
+    // /mcp is off until an owner creates a key.
     const disabledMcp = await fetch(`${origin}/mcp`, {
       method: 'POST',
       headers: {
@@ -164,17 +163,14 @@ for (const theme of ['light', 'dark']) {
 
     await accessBtn.click();
     await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
-    const mcpSelect = page.getByLabel('Remote MCP access');
-    await mcpSelect.waitFor();
-    assert.equal(await mcpSelect.inputValue(), 'disabled');
-    // A token from the container settings is listed with the keys, with its access and how to remove it.
-    const envKey = page.locator('#mcp-env-box');
-    await envKey.getByText('Container token (PF_MCP_TOKEN)').waitFor();
-    assert.equal(await page.locator('#mcp-env-badge').textContent(), 'Off');
-    assert.match(await envKey.textContent(), /delete PF_MCP_TOKEN/);
-    await mcpSelect.selectOption('readonly');
-    await page.getByText('Remote MCP access set to Read-only.').waitFor();
-    assert.equal(await mcpSelect.inputValue(), 'readonly');
+    const createKey = async (name, mode) => {
+      await page.getByLabel('Name for a new key').fill(name);
+      await page.locator('#mcp-key-mode').selectOption(mode);
+      await page.getByRole('button', { name: 'Create key' }).click();
+      await page.locator('#mcp-key-result.visible').waitFor();
+      return page.getByLabel('New MCP key').inputValue();
+    };
+    mcpToken = await createKey('Reader', 'readonly');
 
     await page.getByLabel('Label for new passkey').fill('Spouse iPhone');
     await page.locator('#invite-role').selectOption('readonly');
@@ -188,13 +184,13 @@ for (const theme of ['light', 'dark']) {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await page.getByRole('button', { name: 'Copy link' }).click();
     await page.getByRole('button', { name: 'Copied ✓' }).waitFor();
-    await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await page.locator('#invite-list').getByRole('button', { name: 'Revoke', exact: true }).click();
     const armed = page.getByRole('button', { name: 'Tap again to revoke' });
     assert.match(await armed.getAttribute('class'), /armed/);
     await page.screenshot({ path: join(SHOTS, `pwa-revoke-armed-${theme}.png`) });
     assert.equal(await page.locator('#invite-list .list-row').count(), 1);
     // The invite link is still needed below, so let the question time out.
-    await page.getByRole('button', { name: 'Revoke', exact: true }).waitFor();
+    await page.locator('#invite-list').getByRole('button', { name: 'Revoke', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Done' }).click();
 
     // 3. Opening the one-time link in a fresh context strips ?enroll= and renders the invite card.
@@ -253,11 +249,10 @@ for (const theme of ['light', 'dark']) {
     const denied = await rpc('tools/call', { name: 'set_budget', arguments: { ...budget, previewId, confirm: true } });
     assert.equal(denied.result.structuredContent.applied, false);
 
-    // Switching to Read / Write allows confirmed assistant edits while app_* stays blocked.
+    // A Read / Write key allows confirmed assistant edits while app_* stays blocked.
     await accessBtn.click();
     await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
-    await mcpSelect.selectOption('readwrite');
-    await page.getByText('Remote MCP access set to Read / Write.').waitFor();
+    mcpToken = await createKey('Writer', 'readwrite');
     await page.getByRole('button', { name: 'Done' }).click();
 
     const blockedRw = await rpc('tools/call', { name: 'app_set_mode', arguments: { mode: 'live' } });
@@ -265,13 +260,14 @@ for (const theme of ['light', 'dark']) {
     const appliedRw = await rpc('tools/call', { name: 'set_budget', arguments: { ...budget, previewId, confirm: true } });
     assert.equal(appliedRw.result.structuredContent.applied, true);
 
-    // Switching back to Disabled turns /mcp off again.
+    // Revoking a key cuts it off at once.
     await accessBtn.click();
     await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
-    await mcpSelect.selectOption('disabled');
-    await page.getByText('Remote MCP access disabled.').waitFor();
-    await page.getByRole('button', { name: 'Done' }).click();
-    const reDisabledMcp = await fetch(`${origin}/mcp`, {
+    const writerRow = page.locator('#mcp-key-list .list-row').filter({ hasText: 'Writer' });
+    await writerRow.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await writerRow.getByRole('button', { name: 'Tap again to revoke' }).click();
+    await writerRow.waitFor({ state: 'detached' });
+    const revoked = await fetch(`${origin}/mcp`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${mcpToken}`,
@@ -280,7 +276,7 @@ for (const theme of ['light', 'dark']) {
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
     });
-    assert.equal(reDisabledMcp.status, 503);
+    assert.equal(revoked.status, 401);
 
     assert.deepEqual(errors, []);
   });

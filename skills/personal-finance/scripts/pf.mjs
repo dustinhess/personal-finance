@@ -4,7 +4,7 @@
  * Zero-dependency CLI client for a self-hosted Personal Finance `/mcp` server.
  *
  * Works with any AI tool or shell (Node.js 22+). Reads credentials from
- * `PF_REMOTE_URL` / `PF_MCP_TOKEN`, or `~/.config/personal-finance/remote.json`
+ * `PF_REMOTE_URL` / `PF_MCP_KEY`, or `~/.config/personal-finance/remote.json`
  * (mode `0600` required on POSIX). Never prints tokens.
  */
 
@@ -25,7 +25,8 @@ function defaultConfigPath() {
 
 function loadConfig(cliUrl) {
   let url = (cliUrl ?? process.env.PF_REMOTE_URL ?? '').trim();
-  let token = (process.env.PF_MCP_TOKEN ?? '').trim();
+  // The second name is what earlier versions called it.
+  let token = (process.env.PF_MCP_KEY ?? process.env.PF_MCP_TOKEN ?? '').trim();
 
   if (!url || !token) {
     const cfgPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultConfigPath();
@@ -56,7 +57,7 @@ function loadConfig(cliUrl) {
   }
   if (!token) {
     throw new Error(
-      'Remote MCP bearer token is required. Create a key in the app under Manage Access, then set PF_MCP_TOKEN or add "token" to ~/.config/personal-finance/remote.json.',
+      'Remote MCP bearer token is required. Create a key in the app under Manage Access, then set PF_MCP_KEY or add "token" to ~/.config/personal-finance/remote.json.',
     );
   }
 
@@ -183,7 +184,7 @@ function usage() {
     '  help                                  Show this help message',
     '',
     'Configuration:',
-    '  PF_REMOTE_URL / PF_MCP_TOKEN          Environment overrides',
+    '  PF_REMOTE_URL / PF_MCP_KEY            Environment overrides',
     '  PF_REMOTE_CONFIG                      Override config file path',
     '  ~/.config/personal-finance/remote.json  Default config (mode 0600 on POSIX)',
     '  PF_TIMEOUT_MS                         Request timeout in ms (default: 30000)',

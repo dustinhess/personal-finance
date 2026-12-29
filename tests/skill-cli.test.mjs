@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { createStore, load } from './load.mjs';
 
 const execFileAsync = promisify(execFile);
+const { createMcpKey } = await load('src/server/mcpKeys.ts');
 const { startHttpServer } = await load('src/server/httpServer.ts');
 
 const root = resolve(import.meta.dirname, '..');
@@ -74,8 +75,7 @@ async function runCli(args, env = {}) {
 
 test('standalone skill CLI supports health, tools, schema, read-only calls, and enforces safety guards', async (t) => {
   const store = await createStore(t);
-  store.setMcpHttpEnabled(true);
-  const mcpToken = randomBytes(16).toString('hex');
+  const { key: mcpToken } = createMcpKey(store, 'CLI', 'readonly');
   const sessionSecret = randomBytes(32).toString('hex');
 
   const started = await startHttpServer({
@@ -85,7 +85,6 @@ test('standalone skill CLI supports health, tools, schema, read-only calls, and 
     assetsDir: join(root, 'assets'),
     host: '127.0.0.1',
     port: 0,
-    mcpToken,
     authConfig: {
       rpId: 'localhost',
       origin: 'http://localhost:3847',
@@ -101,7 +100,7 @@ test('standalone skill CLI supports health, tools, schema, read-only calls, and 
   fs.writeFileSync(validConfigPath, JSON.stringify({ url: baseUrl, token: mcpToken }), { mode: 0o600 });
 
   // Clear ambient env overrides so config-file tests remain isolated.
-  const baseEnv = { PF_REMOTE_URL: '', PF_MCP_TOKEN: '', PF_REMOTE_CONFIG: validConfigPath };
+  const baseEnv = { PF_REMOTE_URL: '', PF_MCP_KEY: '', PF_REMOTE_CONFIG: validConfigPath };
 
   // 1. health returns ok/version/url and never leaks token.
   const health = await runCli(['health'], baseEnv);
@@ -171,10 +170,10 @@ test('standalone skill CLI supports health, tools, schema, read-only calls, and 
     assert.match(looseRes.stderr, /chmod 600/);
   }
 
-  // 8. Works with PF_REMOTE_URL + PF_MCP_TOKEN env vars without any remote.json file.
+  // 8. Works with PF_REMOTE_URL + PF_MCP_KEY env vars without any remote.json file.
   const envRes = await runCli(['health'], {
     PF_REMOTE_URL: `${baseUrl}/mcp`,
-    PF_MCP_TOKEN: mcpToken,
+    PF_MCP_KEY: mcpToken,
     PF_REMOTE_CONFIG: join(store.dataDir, 'does-not-exist.json'),
   });
   assert.equal(envRes.code, 0, envRes.stderr);

@@ -224,7 +224,7 @@ test('--sync-if-due reports failed connections even with remote client settings 
     '--import', new URL('./e2e/offline.mjs', import.meta.url).href,
     'dist/server.mjs', '--sync-if-due', '--data-dir=' + store.dataDir,
   ], {
-    env: { ...process.env, PF_REMOTE_URL: 'https://unused.example.org', PF_MCP_TOKEN: '' },
+    env: { ...process.env, PF_REMOTE_URL: 'https://unused.example.org', PF_MCP_KEY: '' },
     stdio: 'pipe', timeout: 10_000,
   });
   assert.throws(run, /Auto-sync failed for 1 connection/);

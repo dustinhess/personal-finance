@@ -27,7 +27,8 @@ export function defaultRemoteConfigPath(): string {
  */
 export function loadRemoteConfig(cliUrl?: string): RemoteConfig {
   let url = (cliUrl ?? process.env.PF_REMOTE_URL ?? '').trim();
-  let token = (process.env.PF_MCP_TOKEN ?? '').trim();
+  // The second name is what earlier versions called it.
+  let token = (process.env.PF_MCP_KEY ?? process.env.PF_MCP_TOKEN ?? '').trim();
 
   if (!url || !token) {
     const configPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultRemoteConfigPath();
@@ -57,7 +58,7 @@ export function loadRemoteConfig(cliUrl?: string): RemoteConfig {
     throw new Error('Remote URL is required (--remote-url=... or PF_REMOTE_URL).');
   }
   if (!token) {
-    throw new Error('Remote MCP bearer token is required (PF_MCP_TOKEN or remote.json token).');
+    throw new Error('Remote MCP bearer token is required (PF_MCP_KEY or remote.json token).');
   }
 
   const normalizedUrl = url.replace(/\/+$/, '');
