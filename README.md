@@ -13,6 +13,12 @@ A self-hosted personal finance dashboard for accounts, net worth, transactions, 
 | --- | --- |
 | ![Spending breakdown and budgets in dark mode](assets/screenshots/spending.png) | ![Recurring bills](assets/screenshots/bills.png) |
 
+On a phone:
+
+| Accounts | Spending and budgets | Recurring bills |
+| :---: | :---: | :---: |
+| <img src="assets/screenshots/phone-overview.jpg" width="250" alt="Net worth and account summary on a phone"> | <img src="assets/screenshots/phone-spending.jpg" width="250" alt="Budgets on a phone in dark mode"> | <img src="assets/screenshots/phone-bills.jpg" width="250" alt="Upcoming bills on a phone"> |
+
 > [!WARNING]
 > Run it on a private LAN or VPN (for example Tailscale). Do not expose it to the public internet. Whoever first reaches the setup page can claim ownership, so keep access restricted to yourself until you have created your passkey.
 
@@ -148,8 +154,15 @@ For a publicly trusted certificate without opening ports 80/443, use a DNS-01 ch
 
 - **DNS:** point the hostname at the proxy host with local DNS or your VPN.
 - **Logs:** do not log full URLs or query strings at the proxy, because one-time passkey invites look like `/?enroll=<token>`.
-- **Install the app:** open the HTTPS address in Safari or Chrome and choose **Add to Home Screen** or **Install**.
 - **Passkey domain:** `PF_RP_ID` defaults to the `PF_ORIGIN` hostname. Set it only if you know you need a parent domain.
+
+### Install it as an app
+
+Open your address and sign in, then:
+
+- **iPhone or iPad:** in Safari, tap **Share**, then **Add to Home Screen**.
+- **Android:** in Chrome, open the **⋮** menu, then tap **Add to home screen** and **Install**.
+- **Desktop:** in Chrome or Edge, click the install icon in the address bar. In Safari on a Mac, choose **File → Add to Dock**.
 
 ## Settings
 
