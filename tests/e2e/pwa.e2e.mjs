@@ -12,15 +12,45 @@ import { chromium } from 'playwright';
 const root = resolve(import.meta.dirname, '../..');
 const SHOTS = process.env.SHOTS_DIR || join(tmpdir(), 'pf-shots', 'e2e');
 
-async function addAuthenticator(page) {
+async function addAuthenticator(page, { canVerifyUser = true } = {}) {
   const session = await page.context().newCDPSession(page);
   await session.send('WebAuthn.enable');
   await session.send('WebAuthn.addVirtualAuthenticator', {
     options: {
       protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
-      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+      hasUserVerification: canVerifyUser, isUserVerified: canVerifyUser, automaticPresenceSimulation: true,
     },
   });
+}
+
+/** Starts the built server (demo data, throwaway data directory) and returns its origin. */
+async function startServer(t, extraEnv = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'pf-pwa-e2e-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  writeFileSync(join(dataDir, '.master.key'), randomBytes(32).toString('hex'), { mode: 0o600 });
+  const { spawn } = await import('node:child_process');
+  const serverProc = spawn(
+    process.execPath,
+    ['--import', pathToFileURL(join(import.meta.dirname, 'offline.mjs')).href,
+      join(root, 'dist/server.mjs'), '--http', '--data-dir=' + dataDir],
+    {
+      env: { ...process.env, PF_HTTP_HOST: 'localhost', PF_HTTP_PORT: '0', PF_ORIGIN: '', PF_RP_ID: 'localhost',
+        PF_REMOTE_URL: 'https://unused.example.org', ...extraEnv },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  t.after(() => serverProc.kill('SIGTERM'));
+  const port = await new Promise((resolvePort, rejectPort) => {
+    let stderr = '';
+    const timer = setTimeout(() => rejectPort(new Error(`Server start timeout: ${stderr}`)), 10_000);
+    serverProc.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+      const match = /listening on http:\/\/localhost:(\d+)/.exec(stderr);
+      if (match) { clearTimeout(timer); resolvePort(Number(match[1])); }
+    });
+    serverProc.once('exit', (code) => { clearTimeout(timer); rejectPort(new Error(`Server exited early (${code}): ${stderr}`)); });
+  });
+  return `http://localhost:${port}`;
 }
 
 for (const theme of ['light', 'dark']) {
@@ -86,6 +116,10 @@ for (const theme of ['light', 'dark']) {
     page.setDefaultTimeout(10_000);
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
+    // The page-level Content-Security-Policy must never block the app's own scripts or styles.
+    page.on('console', (msg) => {
+      if (/Content Security Policy|Refused to/i.test(msg.text())) errors.push(msg.text());
+    });
 
     // 1. Unauthenticated first-run visit opens directly to passkey setup (no setup token required).
     await page.goto(origin);
@@ -213,6 +247,28 @@ for (const theme of ['light', 'dark']) {
     const appliedRw = await rpc('tools/call', { name: 'set_budget', arguments: { ...budget, previewId, confirm: true } });
     assert.equal(appliedRw.result.structuredContent.applied, true);
 
+    // Optional "require fingerprint, face or PIN": off by default, on only after this passkey proves it can.
+    await accessBtn.click();
+    await page.getByRole('heading', { name: 'Access' }).waitFor();
+    await page.getByText('Require fingerprint, face or PIN').waitFor();
+    await page.getByText(/^Off: passkeys sign in with whatever/).waitFor();
+    await page.getByRole('button', { name: 'Turn on' }).click();
+    await page.getByText('Fingerprint, face or PIN is now required to sign in.').waitFor();
+    await page.getByText(/^On: every passkey sign-in must be confirmed/).waitFor();
+    const modalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(modalOverflow <= 2, `Expected no horizontal overflow in the Access screen, got ${modalOverflow}px`);
+    await page.screenshot({ path: join(SHOTS, `pwa-uv-on-${theme}.png`) });
+    await page.getByRole('button', { name: 'Done' }).click();
+    // Signing in again still works because this device confirms the check.
+    await frame.getByRole('button', { name: 'Access' }).click();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.getByRole('button', { name: 'Sign in with passkey' }).click();
+    await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
+    await accessBtn.click();
+    await page.getByRole('button', { name: 'Turn off' }).click();
+    await page.getByText('Fingerprint, face or PIN is no longer required.').waitFor();
+    await page.getByRole('button', { name: 'Done' }).click();
+
     // Switching back to Disabled turns /mcp off again.
     await accessBtn.click();
     await page.getByRole('heading', { name: 'Access' }).waitFor();
@@ -231,5 +287,31 @@ for (const theme of ['light', 'dark']) {
     assert.equal(reDisabledMcp.status, 503);
 
     assert.deepEqual(errors, []);
+  });
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`a passkey that cannot confirm fingerprint, face or PIN cannot switch the requirement on (${theme})`, async (t) => {
+    const origin = await startServer(t);
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    t.after(() => browser.close());
+    const context = await browser.newContext({ colorScheme: theme, viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.goto(origin);
+    await addAuthenticator(page, { canVerifyUser: false });
+    await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
+    const frame = page.frameLocator('#app-frame');
+    await frame.getByRole('button', { name: 'Access' }).click();
+    await page.getByRole('button', { name: 'Turn on' }).click();
+    await page.getByText(/did not confirm a fingerprint, face or PIN.*so the setting was left off/).waitFor();
+    await page.getByText(/^Off: passkeys sign in with whatever/).waitFor();
+    await page.screenshot({ path: join(SHOTS, `pwa-uv-refused-${theme}.png`) });
+    // Still signed in and still able to sign in again: nothing was locked.
+    await page.getByRole('button', { name: 'Done' }).click();
+    await frame.getByRole('button', { name: 'Access' }).click();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.getByRole('button', { name: 'Sign in with passkey' }).click();
+    await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
   });
 }

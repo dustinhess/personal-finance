@@ -41,6 +41,7 @@ import type { FinanceStore, PasskeyRole } from './store.js';
 const SESSION_COOKIE_NAME = 'pf_session';
 const SESSION_SECRET_SETTING = 'web_session_secret';
 const SESSION_EPOCH_SETTING = 'web_session_epoch';
+const REQUIRE_UV_SETTING = 'require_user_verification';
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const ROLLING_REFRESH_AFTER_MS = 24 * 60 * 60_000;
 
@@ -54,6 +55,8 @@ export interface WebAuthConfig {
 interface PendingChallenge {
   challenge: string;
   kind: 'registration' | 'authentication';
+  /** Set for the "turn on fingerprint/face/PIN check" test: only this passkey may answer it. */
+  uvTestCredentialId?: string;
   label?: string;
   role?: PasskeyRole;
   inviteId?: string;
@@ -65,12 +68,14 @@ interface SessionPayload {
   iat: number;
   exp: number;
   v: number;
+  /** Random per-sign-in id so a single session can be revoked on the server at logout. */
+  sid: string;
   cid?: string;
   role?: PasskeyRole;
 }
 
 export type SessionInfo =
-  | { authenticated: true; role: PasskeyRole; credentialId: string | null }
+  | { authenticated: true; role: PasskeyRole; credentialId: string | null; sid: string; iat: number; exp: number }
   | { authenticated: false };
 
 export interface PasskeySummary {
@@ -96,6 +101,7 @@ export interface WebAuthStatus {
   hasPasskeys: boolean;
   rpId: string;
   role?: PasskeyRole;
+  requireUserVerification?: boolean;
   passkeys?: PasskeySummary[];
   invites?: PendingInviteSummary[];
 }
@@ -221,11 +227,15 @@ export class WebAuthManager {
     return originHeader.replace(/\/+$/, '') === this.origin;
   }
 
-  public signSessionCookie(now = Date.now(), meta?: { credentialId?: string; role?: PasskeyRole }): string {
+  public signSessionCookie(
+    now = Date.now(),
+    meta?: { credentialId?: string; role?: PasskeyRole; sid?: string; exp?: number },
+  ): string {
     const payload: SessionPayload = {
       iat: now,
-      exp: now + this.sessionTtlMs,
+      exp: meta?.exp ?? now + this.sessionTtlMs,
       v: this.getSessionEpoch(),
+      sid: meta?.sid ?? crypto.randomBytes(16).toString('base64url'),
       ...(meta?.credentialId ? { cid: meta.credentialId } : {}),
       ...(meta?.role ? { role: meta.role } : {}),
     };
@@ -278,12 +288,15 @@ export class WebAuthManager {
       !payload ||
       typeof payload.iat !== 'number' ||
       typeof payload.exp !== 'number' ||
-      typeof payload.v !== 'number'
+      typeof payload.v !== 'number' ||
+      typeof payload.sid !== 'string' ||
+      !payload.sid
     ) {
       return null;
     }
     if (payload.exp <= now) return null;
     if (payload.v !== this.getSessionEpoch()) return null;
+    if (this.store.isWebSessionRevoked(payload.sid)) return null;
     return payload;
   }
 
@@ -303,12 +316,83 @@ export class WebAuthManager {
       res.setHeader(
         'Set-Cookie',
         this.formatSessionSetCookie(
-          this.signSessionCookie(Date.now(), { credentialId, role }),
+          // Keep the same session id and absolute expiry basis so logout still revokes every copy.
+          this.signSessionCookie(Date.now(), { credentialId, role, sid: payload.sid }),
         ),
       );
     }
 
-    return { authenticated: true, role, credentialId };
+    return { authenticated: true, role, credentialId, sid: payload.sid, iat: payload.iat, exp: payload.exp };
+  }
+
+  /** Signs out the presented session on the server, so a copied cookie stops working too. */
+  public revokeSession(req: IncomingMessage): void {
+    const payload = this.verifySessionToken(parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME]);
+    if (payload) this.store.revokeWebSession(payload.sid, payload.exp + this.sessionTtlMs);
+  }
+
+  public getRequireUserVerification(): boolean {
+    return this.store.getSetting(REQUIRE_UV_SETTING) === 'true';
+  }
+
+  public disableUserVerification(): void {
+    this.store.setSetting(REQUIRE_UV_SETTING, 'false');
+  }
+
+  /** Challenge for the "turn on" test: only the signed-in owner's own passkey, with the check required. */
+  public async beginUserVerificationTest(credentialId: string) {
+    const stored = this.store.getWebAuthnCredential(credentialId);
+    if (!stored) return null;
+    const options = await generateAuthenticationOptions({
+      rpID: this.rpId,
+      userVerification: 'required',
+      allowCredentials: [{ id: stored.credentialId, transports: stored.transports as AuthenticatorTransport[] }],
+    });
+    const challengeId = this.saveChallenge('authentication', options.challenge, { uvTestCredentialId: stored.credentialId });
+    return { challengeId, options };
+  }
+
+  /**
+   * Turns the setting on only after this owner's passkey proved it can confirm fingerprint,
+   * face or PIN, so enabling it can never lock out the person enabling it.
+   */
+  public async finishUserVerificationTest(
+    credentialId: string,
+    challengeId: string | undefined,
+    response: AuthenticationResponseJSON,
+  ) {
+    const pending = this.consumeChallenge(challengeId, 'authentication');
+    if (!pending || pending.uvTestCredentialId !== credentialId || response.id !== credentialId) {
+      return { ok: false as const, status: 400, error: 'The check expired or does not match this passkey. Please try again.' };
+    }
+    const stored = this.store.getWebAuthnCredential(credentialId);
+    if (!stored) return { ok: false as const, status: 404, error: 'Passkey not found.' };
+    try {
+      const verification = await verifyAuthenticationResponse({
+        response,
+        expectedChallenge: pending.challenge,
+        expectedOrigin: this.origin,
+        expectedRPID: this.rpId,
+        requireUserVerification: true,
+        credential: {
+          id: stored.credentialId,
+          publicKey: new Uint8Array(Buffer.from(stored.publicKey, 'base64url')),
+          counter: stored.counter,
+          transports: stored.transports as AuthenticatorTransport[],
+        },
+      });
+      if (!verification.verified) throw new Error('not verified');
+      this.store.updateWebAuthnCounter(stored.credentialId, verification.authenticationInfo.newCounter);
+    } catch {
+      return {
+        ok: false as const,
+        status: 400,
+        error:
+          'This passkey or device did not confirm a fingerprint, face or PIN, so the setting was left off. Try a passkey that asks for one, or keep the setting off.',
+      };
+    }
+    this.store.setSetting(REQUIRE_UV_SETTING, 'true');
+    return { ok: true as const };
   }
 
   public checkSession(req: IncomingMessage, res?: ServerResponse): boolean {
@@ -328,6 +412,7 @@ export class WebAuthManager {
     if (session.authenticated) {
       status.role = session.role;
       if (session.role === 'owner') {
+        status.requireUserVerification = this.getRequireUserVerification();
         status.passkeys = creds.map((c) => ({
           credentialId: c.credentialId,
           label: c.label,
@@ -420,7 +505,7 @@ export class WebAuthManager {
   private saveChallenge(
     kind: 'registration' | 'authentication',
     challenge: string,
-    extra?: { label?: string; role?: PasskeyRole; inviteId?: string; firstRun?: boolean },
+    extra?: { label?: string; role?: PasskeyRole; inviteId?: string; firstRun?: boolean; uvTestCredentialId?: string },
   ): string {
     this.pruneChallenges();
     const id = crypto.randomBytes(16).toString('base64url');
@@ -431,6 +516,7 @@ export class WebAuthManager {
       role: extra?.role,
       inviteId: extra?.inviteId,
       firstRun: extra?.firstRun,
+      uvTestCredentialId: extra?.uvTestCredentialId,
       expiresAt: Date.now() + CHALLENGE_TTL_MS,
     });
     return id;
@@ -514,7 +600,7 @@ export class WebAuthManager {
       authenticatorSelection: {
         residentKey: 'required',
         requireResidentKey: true,
-        userVerification: 'preferred',
+        userVerification: this.getRequireUserVerification() ? 'required' : 'preferred',
       },
     });
     const challengeId = this.saveChallenge('registration', options.challenge, {
@@ -544,7 +630,7 @@ export class WebAuthManager {
         expectedChallenge: pending.challenge,
         expectedOrigin: this.origin,
         expectedRPID: this.rpId,
-        requireUserVerification: false,
+        requireUserVerification: this.getRequireUserVerification(),
       });
     } catch (err) {
       return { ok: false as const, status: 400, error: (err as Error).message || 'Passkey verification failed.' };
@@ -600,7 +686,7 @@ export class WebAuthManager {
     const creds = this.store.listWebAuthnCredentials();
     const options = await generateAuthenticationOptions({
       rpID: this.rpId,
-      userVerification: 'preferred',
+      userVerification: this.getRequireUserVerification() ? 'required' : 'preferred',
       allowCredentials: creds.map((c) => ({
         id: c.credentialId,
         transports: c.transports as AuthenticatorTransport[],
@@ -612,7 +698,7 @@ export class WebAuthManager {
 
   public async finishAuthentication(challengeId: string | undefined, response: AuthenticationResponseJSON) {
     const pending = this.consumeChallenge(challengeId, 'authentication');
-    if (!pending) {
+    if (!pending || pending.uvTestCredentialId) {
       return { ok: false as const, status: 400, error: 'Sign-in challenge expired or invalid. Please try again.' };
     }
 
@@ -628,7 +714,7 @@ export class WebAuthManager {
         expectedChallenge: pending.challenge,
         expectedOrigin: this.origin,
         expectedRPID: this.rpId,
-        requireUserVerification: false,
+        requireUserVerification: this.getRequireUserVerification(),
         credential: {
           id: stored.credentialId,
           publicKey: new Uint8Array(Buffer.from(stored.publicKey, 'base64url')),

@@ -312,6 +312,21 @@ rollback_key() {
   esac
 }
 
+# The app never reads the Keychain for a data directory under the OS temp directory (it uses the
+# keyfile there), so a Keychain restore into one would leave the key where the app does not look.
+is_temp_dir() {
+  local dir tmp
+  dir="$(cd "$1" 2>/dev/null && pwd -P)" || dir="$1"
+  for tmp in /tmp /private/tmp "${TMPDIR:-}"; do
+    [[ -n "$tmp" ]] || continue
+    [[ "$1" == "$tmp" || "$1" == "$tmp"/* ]] && return 0
+    tmp="$(cd "$tmp" 2>/dev/null && pwd -P)" || continue
+    [[ "$dir" == "$tmp" || "$dir" == "$tmp"/* ]] && return 0
+  done
+  [[ "$dir" =~ ^(/private)?/var/folders/[^/]+/[^/]+/T(/|$) ]]
+}
+if is_temp_dir "$DATA_DIR"; then USE_KEYFILE=1; fi
+
 if [[ -n "$KEY_HEX" ]]; then
   if [[ "$USE_KEYFILE" -eq 1 || "$(uname -s)" != "Darwin" ]] || ! command -v security >/dev/null 2>&1; then
     if [[ -f "$KEYFILE_PATH" ]]; then

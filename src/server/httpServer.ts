@@ -19,10 +19,12 @@
  * - POST /auth/register/verify     Finish passkey registration and set session cookie
  * - POST /auth/login/options       Begin passkey sign-in
  * - POST /auth/login/verify        Finish passkey sign-in and set session cookie
- * - POST /auth/logout              Clear session cookie (`all: true` owner only)
+ * - POST /auth/logout              Sign out and revoke this session (`all: true` owner only)
+ * - POST /auth/uv/options|verify|disable  Owner-only switch for requiring fingerprint, face or PIN
  * - DELETE /auth/passkeys/:id      Remove a passkey (owner only; refuses removing last owner)
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -43,6 +45,11 @@ import {
 const MAX_TOOL_BODY_BYTES = 20 * 1024 * 1024; // 20 MiB for PDF statement uploads
 const MAX_AUTH_BODY_BYTES = 256 * 1024;
 const MAX_MCP_BODY_BYTES = 20 * 1024 * 1024;
+
+/** `/mcp` bearer tokens shorter than this are never accepted (`openssl rand -hex 32` makes 64). */
+export const MIN_MCP_TOKEN_CHARS = 32;
+const MCP_FAIL_WINDOW_MS = 60_000;
+const MCP_FAIL_LIMIT = 20;
 
 /**
  * Tools permitted for `readonly` passkey sessions on `/api/tool`.
@@ -92,6 +99,30 @@ export interface StartedHttpServer {
   origin: string;
   webAuth: WebAuthManager;
   close: () => Promise<void>;
+}
+
+/**
+ * Content-Security-Policy for a page that carries its own inline scripts: each inline script is
+ * allowed by hash, so injected script (or an attacker-controlled attribute) cannot run.
+ */
+export function buildCsp(html: string, extra: string[]): string {
+  const hashes: string[] = [];
+  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    if (/\bsrc\s*=/i.test(match[1])) continue;
+    hashes.push(`'sha256-${crypto.createHash('sha256').update(match[2], 'utf8').digest('base64')}'`);
+  }
+  return [
+    "default-src 'none'",
+    `script-src ${hashes.length ? hashes.join(' ') : "'none'"}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "manifest-src 'self'",
+    "base-uri 'none'",
+    "object-src 'none'",
+    ...extra,
+  ].join('; ');
 }
 
 function resolveAssetsDir(appHtmlPath: string, explicit?: string): string {
@@ -562,6 +593,13 @@ function buildPwaHostHtml(): string {
             <div id="mcp-status-text" class="toggle-sub">Disabled.</div>
           </div>
 
+          <div class="section-sep">Sign-in check</div>
+          <div class="mcp-box">
+            <div id="uv-title" style="font-size:13px;font-weight:500">Require fingerprint, face or PIN</div>
+            <div id="uv-status-text" class="toggle-sub">Off.</div>
+            <button id="uv-toggle-btn" class="secondary" type="button">Turn on</button>
+          </div>
+
           <div class="section-sep">Registered passkeys</div>
           <div id="passkey-list"></div>
 
@@ -633,6 +671,8 @@ function buildPwaHostHtml(): string {
         const readonlyPanel = document.getElementById('readonly-panel');
         const mcpModeSelect = document.getElementById('mcp-mode-select');
         const mcpStatusText = document.getElementById('mcp-status-text');
+        const uvStatusText = document.getElementById('uv-status-text');
+        const uvToggleBtn = document.getElementById('uv-toggle-btn');
         const passkeyList = document.getElementById('passkey-list');
         const inviteLabel = document.getElementById('invite-label');
         const inviteRole = document.getElementById('invite-role');
@@ -989,7 +1029,9 @@ function buildPwaHostHtml(): string {
           const mode = (currentStatus && currentStatus.mcpMode) || (currentStatus && currentStatus.mcpEnabled ? 'readonly' : 'disabled');
           mcpModeSelect.value = mode;
           mcpModeSelect.disabled = !configured;
-          if (!configured) {
+          if (currentStatus && currentStatus.mcpTokenTooShort) {
+            mcpStatusText.textContent = 'PF_MCP_TOKEN is shorter than ' + currentStatus.mcpMinTokenChars + ' characters, so /mcp is off. Run "openssl rand -hex 32", set the result as PF_MCP_TOKEN and restart the container.';
+          } else if (!configured) {
             mcpStatusText.textContent = 'PF_MCP_TOKEN is not configured on this server.';
           } else if (mode === 'readwrite') {
             mcpStatusText.textContent = 'Read / Write: AI clients can query data and apply confirmed assistant edits (categories, tags, notes, budgets, bill rules) on /mcp without an in-app prompt.';
@@ -1000,6 +1042,14 @@ function buildPwaHostHtml(): string {
           }
         }
 
+        function renderUvState() {
+          const on = Boolean(currentStatus && currentStatus.requireUserVerification);
+          uvStatusText.textContent = on
+            ? 'On: every passkey sign-in must be confirmed with a fingerprint, face scan or device PIN. A passkey that cannot do this will not sign in, so remove it and add it again on a device that can. Turning this off is always possible here.'
+            : 'Off: passkeys sign in with whatever your device normally asks for. Turn on to always require a fingerprint, face scan or device PIN (works on iPhone, Android, Mac and Windows). You will confirm once now to prove this passkey can do it.';
+          uvToggleBtn.textContent = on ? 'Turn off' : 'Turn on';
+        }
+
         function renderAccountModal() {
           const isOwner = currentStatus && currentStatus.role === 'owner';
           accountTitle.textContent = isOwner ? 'Access' : 'Account';
@@ -1007,6 +1057,7 @@ function buildPwaHostHtml(): string {
           readonlyPanel.style.display = isOwner ? 'none' : '';
           if (isOwner) {
             renderMcpState();
+            renderUvState();
             renderPasskeyList(currentStatus.passkeys);
             renderInviteList(currentStatus.invites);
           }
@@ -1236,6 +1287,39 @@ function buildPwaHostHtml(): string {
           }
         });
 
+        uvToggleBtn.addEventListener('click', async () => {
+          const turningOn = !(currentStatus && currentStatus.requireUserVerification);
+          setMsg(modalError, '');
+          setMsg(modalNotice, '');
+          uvToggleBtn.disabled = true;
+          try {
+            if (turningOn) {
+              // The server only switches this on after this passkey proves it can confirm fingerprint, face or PIN.
+              const { challengeId, options } = await apiJson('/auth/uv/options', { method: 'POST', body: '{}' });
+              let cred;
+              try {
+                cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
+              } catch (err) {
+                throw new Error('This device did not confirm a fingerprint, face or PIN (or the prompt was cancelled), so the setting was left off.');
+              }
+              if (!cred) throw new Error('The check was cancelled, so the setting is still off.');
+              await apiJson('/auth/uv/verify', {
+                method: 'POST',
+                body: JSON.stringify({ challengeId, response: serializeCredential(cred) }),
+              });
+            } else {
+              await apiJson('/auth/uv/disable', { method: 'POST', body: '{}' });
+            }
+            currentStatus = { ...currentStatus, requireUserVerification: turningOn };
+            renderUvState();
+            setMsg(modalNotice, turningOn ? 'Fingerprint, face or PIN is now required to sign in.' : 'Fingerprint, face or PIN is no longer required.');
+          } catch (err) {
+            setMsg(modalError, err.message || 'Could not change this setting.');
+          } finally {
+            uvToggleBtn.disabled = false;
+          }
+        });
+
         refresh();
       })();
     </script>
@@ -1250,6 +1334,8 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
   const port = Number.isFinite(portRaw) && portRaw >= 0 ? Math.trunc(portRaw) : 3847;
   const mcpToken = options.mcpToken ?? (process.env.PF_MCP_TOKEN?.trim() || '');
   const assetsDir = resolveAssetsDir(options.appHtmlPath, options.assetsDir);
+  const mcpUsable = mcpToken.length >= MIN_MCP_TOKEN_CHARS;
+  let mcpFailures: number[] = [];
 
   const defaultAuth = resolveWebAuthConfig(host, port);
   const mergedAuth: WebAuthConfig = {
@@ -1259,6 +1345,11 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
     sessionSecret: options.authConfig?.sessionSecret ?? defaultAuth.sessionSecret,
   };
   const webAuth = new WebAuthManager(options.store, mergedAuth, options.logStartup);
+  if (mcpToken && !mcpUsable) {
+    (options.logStartup ?? console.error)(
+      `[personal-finance] PF_MCP_TOKEN is shorter than ${MIN_MCP_TOKEN_CHARS} characters, so /mcp stays disabled. Generate a stronger one with: openssl rand -hex 32`,
+    );
+  }
 
   // One internal MCP Client ↔ McpServer pair for the session-authenticated `/api/tool` bridge.
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -1268,6 +1359,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
 
   const manifestJson = JSON.stringify(buildManifest(), null, 2);
   const pwaHostHtml = buildPwaHostHtml();
+  const pwaHostCsp = buildCsp(pwaHostHtml, ["frame-src 'self'", "form-action 'self'", "frame-ancestors 'none'"]);
 
   const staticAssets: Record<string, { file: string; contentType: string }> = {
     '/icon.svg': { file: 'logo.svg', contentType: 'image/svg+xml; charset=utf-8' },
@@ -1280,6 +1372,11 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
       const method = (req.method ?? 'GET').toUpperCase();
       const url = new URL(req.url ?? '/', webAuth.origin);
       const pathname = url.pathname;
+
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+      if (webAuth.secureCookie) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
 
       if (method === 'GET' && pathname === '/healthz') {
         sendJson(res, 200, { ok: true, version: APP_VERSION });
@@ -1303,8 +1400,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
       }
 
       if (method === 'GET' && pathname === '/') {
-        res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; frame-src 'self'");
-        res.setHeader('Referrer-Policy', 'no-referrer');
+        res.setHeader('Content-Security-Policy', pwaHostCsp);
         sendText(res, 200, pwaHostHtml, 'text/html; charset=utf-8', 'no-store');
         return;
       }
@@ -1318,8 +1414,9 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sendJson(res, 500, { error: 'UI bundle not found. Run npm run build.' });
           return;
         }
-        res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
-        sendText(res, 200, fs.readFileSync(options.appHtmlPath, 'utf8'), 'text/html; charset=utf-8', 'no-store');
+        const appHtml = fs.readFileSync(options.appHtmlPath, 'utf8');
+        res.setHeader('Content-Security-Policy', buildCsp(appHtml, ["form-action 'none'", "frame-ancestors 'self'"]));
+        sendText(res, 200, appHtml, 'text/html; charset=utf-8', 'no-store');
         return;
       }
 
@@ -1333,7 +1430,9 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           const mcpMode = options.store.getMcpHttpMode();
           sendJson(res, 200, {
             ...status,
-            mcpConfigured: Boolean(mcpToken),
+            mcpConfigured: mcpUsable,
+            mcpTokenTooShort: Boolean(mcpToken) && !mcpUsable,
+            mcpMinTokenChars: MIN_MCP_TOKEN_CHARS,
             mcpMode,
             mcpEnabled: mcpMode !== 'disabled',
           });
@@ -1483,6 +1582,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
 
       if (method === 'POST' && pathname === '/auth/logout') {
         const body = await readJsonBody<{ all?: boolean }>(req, MAX_AUTH_BODY_BYTES);
+        if (!body.all) webAuth.revokeSession(req);
         if (body.all) {
           const session = webAuth.getSessionInfo(req);
           if (!session.authenticated) {
@@ -1497,6 +1597,50 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         }
         sendJson(res, 200, { ok: true }, { 'Set-Cookie': webAuth.formatClearSessionCookie() });
         return;
+      }
+
+      // Optional "require fingerprint, face or PIN" setting (owner only, off by default).
+      if (method === 'POST' && pathname.startsWith('/auth/uv/')) {
+        const session = webAuth.getSessionInfo(req, res);
+        if (!session.authenticated) {
+          sendJson(res, 401, { error: 'Authentication required.' });
+          return;
+        }
+        if (session.role !== 'owner' || !session.credentialId) {
+          sendJson(res, 403, { error: 'Owner access is required to change this setting.' });
+          return;
+        }
+        if (pathname === '/auth/uv/options') {
+          const started = await webAuth.beginUserVerificationTest(session.credentialId);
+          if (!started) {
+            sendJson(res, 404, { error: 'Passkey not found.' });
+            return;
+          }
+          sendJson(res, 200, started);
+          return;
+        }
+        if (pathname === '/auth/uv/verify') {
+          const body = await readJsonBody<{ challengeId?: string; response?: AuthenticationResponseJSON }>(
+            req,
+            MAX_AUTH_BODY_BYTES,
+          );
+          if (!body.response) {
+            sendJson(res, 400, { error: 'Missing authentication response.' });
+            return;
+          }
+          const done = await webAuth.finishUserVerificationTest(session.credentialId, body.challengeId, body.response);
+          if (!done.ok) {
+            sendJson(res, done.status, { error: done.error });
+            return;
+          }
+          sendJson(res, 200, { ok: true, requireUserVerification: true });
+          return;
+        }
+        if (pathname === '/auth/uv/disable') {
+          webAuth.disableUserVerification();
+          sendJson(res, 200, { ok: true, requireUserVerification: false });
+          return;
+        }
       }
 
       if (method === 'DELETE' && pathname.startsWith('/auth/passkeys/')) {
@@ -1582,7 +1726,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         options.store.setMcpHttpMode(nextMode);
         sendJson(res, 200, {
           ok: true,
-          mcpConfigured: Boolean(mcpToken),
+          mcpConfigured: mcpUsable,
           mcpMode: nextMode,
           mcpEnabled: nextMode !== 'disabled',
         });
@@ -1598,14 +1742,28 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sendJson(res, 503, { error: 'MCP HTTP endpoint disabled: PF_MCP_TOKEN is not configured.' });
           return;
         }
-        const mcpMode = options.store.getMcpHttpMode();
-        if (mcpMode === 'disabled') {
-          sendJson(res, 503, { error: 'MCP HTTP endpoint is disabled in Access settings.' });
+        if (!mcpUsable) {
+          sendJson(res, 503, {
+            error: `MCP HTTP endpoint disabled: PF_MCP_TOKEN must be at least ${MIN_MCP_TOKEN_CHARS} characters. Generate one with: openssl rand -hex 32`,
+          });
           return;
         }
         const bearer = extractBearerToken(req);
+        const now = Date.now();
+        mcpFailures = mcpFailures.filter((t) => now - t < MCP_FAIL_WINDOW_MS);
         if (!bearer || !constantTimeEqual(bearer, mcpToken)) {
+          mcpFailures.push(now);
+          if (mcpFailures.length > MCP_FAIL_LIMIT) {
+            sendJson(res, 429, { error: 'Too many failed attempts. Try again in a minute.' }, { 'Retry-After': '60' });
+            return;
+          }
           sendJson(res, 401, { error: 'Invalid or missing bearer token.' });
+          return;
+        }
+        // Only a caller holding the token learns whether MCP access is switched on.
+        const mcpMode = options.store.getMcpHttpMode();
+        if (mcpMode === 'disabled') {
+          sendJson(res, 503, { error: 'MCP HTTP endpoint is disabled in Access settings.' });
           return;
         }
         if (method !== 'POST') {

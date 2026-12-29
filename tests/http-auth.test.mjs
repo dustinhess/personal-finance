@@ -542,3 +542,145 @@ test('proxy returns a correlated error after a dropped response or invalid gatew
   assert.deepEqual(await forwardJsonRpcLine('{"jsonrpc":"2.0","method":"notifications/initialized"}',
     config, async () => new Response(null, { status: 202 })), []);
 });
+
+async function startAuthServer(t, extra = {}) {
+  const store = await createStore(t);
+  const started = await startHttpServer({
+    store,
+    createMcpServer: () => makeTestMcpServer(store),
+    appHtmlPath: join(root, 'dist/app.html'),
+    assetsDir: join(root, 'assets'),
+    host: '127.0.0.1',
+    port: 0,
+    authConfig: { rpId: 'localhost', origin: 'http://localhost:3847', sessionSecret: randomBytes(32).toString('hex'), sessionDays: 90 },
+    logStartup: () => {},
+    ...extra,
+  });
+  t.after(() => started.close());
+  store.saveWebAuthnCredential({ credentialId: 'owner', label: 'Owner', counter: 0, publicKey: 'test', transports: [], role: 'owner' });
+  return { store, started, base: `http://127.0.0.1:${started.port}`, origin: started.origin };
+}
+
+test('logout revokes the session on the server, so a copied cookie stops working', async (t) => {
+  const { started, base, origin } = await startAuthServer(t);
+  const auth = started.webAuth;
+  const cookie = `pf_session=${auth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' })}`;
+  const call = (path, init = {}) =>
+    fetch(`${base}${path}`, { ...init, headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie, ...init.headers } });
+
+  assert.equal((await call('/app')).status, 200);
+  assert.equal((await call('/auth/logout', { method: 'POST', body: '{}' })).status, 200);
+  assert.equal((await call('/app')).status, 401, 'the copied cookie must not outlive logout');
+
+  // Cookies from before session ids existed are refused rather than left unrevocable.
+  const legacy = Buffer.from(JSON.stringify({ iat: Date.now(), exp: Date.now() + 1e6, v: 0, cid: 'owner' })).toString('base64url');
+  const sig = (await import('node:crypto')).createHmac('sha256', Buffer.from('x')).update(legacy).digest('base64url');
+  assert.equal(auth.verifySessionToken(`${legacy}.${sig}`), null);
+});
+
+test('rolling session renewal keeps the session id and revoked ids stay revoked', async (t) => {
+  const { started } = await startAuthServer(t);
+  const auth = started.webAuth;
+  const old = auth.signSessionCookie(Date.now() - 25 * 3600_000, { credentialId: 'owner', role: 'owner' });
+  const sid = auth.verifySessionToken(old).sid;
+  let renewed;
+  assert.equal(auth.getSessionInfo({ headers: { cookie: `pf_session=${old}` } }, { setHeader: (_, v) => { renewed = v; } }).authenticated, true);
+  const renewedToken = decodeURIComponent(/pf_session=([^;]+)/.exec(renewed)[1]);
+  assert.equal(auth.verifySessionToken(renewedToken).sid, sid);
+  auth.revokeSession({ headers: { cookie: `pf_session=${renewedToken}` } });
+  assert.equal(auth.verifySessionToken(old), null);
+  assert.equal(auth.verifySessionToken(renewedToken), null);
+});
+
+test('responses carry hash-based CSP and security headers; HSTS only for https origins', async (t) => {
+  const { started, base } = await startAuthServer(t);
+  const auth = started.webAuth;
+  const cookie = `pf_session=${auth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' })}`;
+  const host = await fetch(`${base}/`);
+  const hostCsp = host.headers.get('content-security-policy');
+  assert.match(hostCsp, /script-src 'sha256-[A-Za-z0-9+/=]+'/);
+  assert.doesNotMatch(hostCsp, /script-src[^;]*unsafe-inline/);
+  assert.match(hostCsp, /frame-ancestors 'none'/);
+  assert.equal(host.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(host.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(host.headers.get('strict-transport-security'), null);
+
+  const app = await fetch(`${base}/app`, { headers: { Cookie: cookie } });
+  const appCsp = app.headers.get('content-security-policy');
+  assert.match(appCsp, /script-src 'sha256-[^;]+'sha256-|script-src 'sha256-/);
+  assert.doesNotMatch(appCsp, /script-src[^;]*unsafe-inline/);
+  assert.match(appCsp, /connect-src 'self'/);
+  assert.match(appCsp, /frame-ancestors 'self'/);
+
+  const secure = await startAuthServer(t, {
+    authConfig: { rpId: 'finance.example.org', origin: 'https://finance.example.org', sessionSecret: randomBytes(32).toString('hex'), sessionDays: 90 },
+  });
+  assert.match((await fetch(`${secure.base}/healthz`)).headers.get('strict-transport-security'), /max-age=31536000/);
+});
+
+test('/mcp refuses short tokens, answers bad tokens before revealing mode, and throttles guessing', async (t) => {
+  const short = await startAuthServer(t, { mcpToken: 'short-token' });
+  const ownerCookie = `pf_session=${short.started.webAuth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' })}`;
+  const rpc = (base, token) =>
+    fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+  const tooShort = await rpc(short.base, 'short-token');
+  assert.equal(tooShort.status, 503);
+  assert.match((await tooShort.json()).error, /at least 32 characters/);
+  const status = await (await fetch(`${short.base}/auth/status`, { headers: { Cookie: ownerCookie } })).json();
+  assert.equal(status.mcpConfigured, false);
+  assert.equal(status.mcpTokenTooShort, true);
+
+  const token = randomBytes(32).toString('hex');
+  const good = await startAuthServer(t, { mcpToken: token });
+  // MCP is still switched off: an unauthenticated caller learns nothing about that.
+  assert.equal((await rpc(good.base, 'wrong')).status, 401);
+  assert.equal((await rpc(good.base, token)).status, 503);
+  good.store.setMcpHttpMode('readonly');
+  assert.equal((await rpc(good.base, token)).status, 200);
+  for (let i = 0; i < 25; i++) await rpc(good.base, `guess-${i}`);
+  assert.equal((await rpc(good.base, 'guess-final')).status, 429);
+  assert.equal((await rpc(good.base, token)).status, 200, 'the real token keeps working while guesses are throttled');
+});
+
+test('requiring fingerprint, face or PIN is off by default and only turns on after a passing check', async (t) => {
+  const { store, started, base, origin } = await startAuthServer(t);
+  const auth = started.webAuth;
+  assert.equal(auth.getRequireUserVerification(), false);
+  const reg0 = await auth.beginRegistration({});
+  assert.equal(reg0.options.authenticatorSelection.userVerification, 'preferred');
+  assert.equal((await auth.beginAuthentication()).options.userVerification, 'preferred');
+
+  const cookie = `pf_session=${auth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' })}`;
+  const call = (path, body, extra = {}) =>
+    fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie, ...extra }, body: JSON.stringify(body ?? {}) });
+
+  // Not signed in, or read-only: refused.
+  assert.equal((await call('/auth/uv/options', {}, { Cookie: '' })).status, 401);
+  store.saveWebAuthnCredential({ credentialId: 'viewer', label: 'Viewer', counter: 0, publicKey: 'test', transports: [], role: 'readonly' });
+  const viewer = `pf_session=${auth.signSessionCookie(Date.now(), { credentialId: 'viewer', role: 'readonly' })}`;
+  assert.equal((await call('/auth/uv/options', {}, { Cookie: viewer })).status, 403);
+  assert.equal((await call('/auth/uv/disable', {}, { Cookie: viewer })).status, 403);
+
+  // A response that does not prove the check leaves the setting off.
+  const opts = await (await call('/auth/uv/options')).json();
+  assert.equal(opts.options.userVerification, 'required');
+  assert.deepEqual(opts.options.allowCredentials.map((c) => c.id), ['owner']);
+  const failed = await call('/auth/uv/verify', { challengeId: opts.challengeId, response: { id: 'owner', rawId: 'owner', type: 'public-key', response: {}, clientExtensionResults: {} } });
+  assert.equal(failed.status, 400);
+  assert.equal(auth.getRequireUserVerification(), false);
+  // The test challenge can never be replayed as a normal sign-in.
+  assert.equal((await auth.finishAuthentication(opts.challengeId, { id: 'owner' })).ok, false);
+
+  // Once on, sign-in and registration both ask for it, and an owner can always turn it off.
+  store.setSetting('require_user_verification', 'true');
+  assert.equal((await auth.beginAuthentication()).options.userVerification, 'required');
+  assert.equal((await auth.beginRegistration({})).options.authenticatorSelection.userVerification, 'required');
+  const status = await (await fetch(`${base}/auth/status`, { headers: { Cookie: cookie } })).json();
+  assert.equal(status.requireUserVerification, true);
+  assert.equal((await call('/auth/uv/disable')).status, 200);
+  assert.equal(auth.getRequireUserVerification(), false);
+});

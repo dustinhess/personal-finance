@@ -395,6 +395,16 @@ export const MIGRATIONS: Migration[] = [
       );
     `),
   },
+  {
+    version: 6,
+    name: 'revoked web sessions',
+    up: db => db.exec(`
+      CREATE TABLE IF NOT EXISTS revoked_sessions (
+        session_id TEXT PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+      );
+    `),
+  },
 ];
 
 const userVersion = (db: DatabaseSync): number =>

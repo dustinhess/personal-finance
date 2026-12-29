@@ -8625,6 +8625,19 @@ export class FinanceStore {
       .run(Math.max(0, Math.trunc(counter)), now, credentialId);
   }
 
+  /** Marks a web session id as signed out until its cookie would have expired anyway. */
+  public revokeWebSession(sessionId: string, expiresAtMs: number): void {
+    const now = Date.now();
+    this.db.prepare('DELETE FROM revoked_sessions WHERE expires_at <= ?').run(now);
+    this.db
+      .prepare('INSERT OR REPLACE INTO revoked_sessions (session_id, expires_at) VALUES (?, ?)')
+      .run(sessionId, Math.max(expiresAtMs, now + 1000));
+  }
+
+  public isWebSessionRevoked(sessionId: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM revoked_sessions WHERE session_id = ?').get(sessionId));
+  }
+
   public deleteWebAuthnCredential(credentialId: string): boolean {
     const result = this.db
       .prepare('DELETE FROM webauthn_credentials WHERE credential_id = ?')

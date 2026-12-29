@@ -102,13 +102,21 @@ Set these with `--env` on `podman run`.
 | `PF_HTTP_HOST` / `PF_HTTP_PORT` | `0.0.0.0` / `3847` | Listen address inside the container. |
 | `PF_SESSION_DAYS` | `90` | Rolling session lifetime. |
 | `PF_SESSION_SECRET` | generated | Optional session signing secret. Otherwise one is stored in SQLite. |
-| `PF_MCP_TOKEN` | unset | Bearer token that makes the optional `/mcp` endpoint available. |
+| `PF_MCP_TOKEN` | unset | Bearer token (at least 32 characters) that makes the optional `/mcp` endpoint available. |
 
 A bind mount instead of a named volume must be writable by the container user (UID 1000).
 
 ### Passkeys and sharing
 
 Under **Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. Deleting a passkey ends its sessions, and the last owner passkey cannot be deleted.
+
+**Require fingerprint, face or PIN (optional, off by default).** Under **Access → Sign-in check**, an owner can require every passkey sign-in to be confirmed with a fingerprint, face scan or device PIN. This works on iPhone, Android, Mac and Windows. Switching it on first asks you to confirm with the passkey you are signed in with, so you cannot lock yourself out by enabling it. A passkey that cannot do this (for example a security key without a PIN) will no longer sign in until you remove it and add one that can. If you are locked out, turn it off from the host:
+
+```bash
+podman exec personal-finance node dist/server.mjs --disable-user-verification --data-dir=/data
+```
+
+Signing out revokes that session on the server, so a copied session cookie stops working too. **Sign out all devices** revokes every session.
 
 If you lose every passkey, revoke them all and enroll a new owner right away:
 
@@ -172,7 +180,7 @@ The archive is **not encrypted**. Anyone who has it can read your financial reco
 
 Any MCP-compatible assistant can query your running server. Everything here is optional.
 
-1. Start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`).
+1. Start the container with `--env PF_MCP_TOKEN=<secret>` (generate one with `openssl rand -hex 32`). Tokens shorter than 32 characters are refused and `/mcp` stays off, so replace a short one before upgrading.
 2. In the web app, open **Access** and set **Remote MCP access** to **Read-only** (queries and edit previews) or **Read / Write** (also allows confirmed edits). Admin, sync and passkey tools stay blocked either way.
 3. Add the server to your MCP client:
 

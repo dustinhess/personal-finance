@@ -124935,11 +124935,11 @@ var require_x509_cjs = __commonJS({
         return this.items[Symbol.iterator]();
       }
       get(key = _CryptoProvider.DEFAULT) {
-        const crypto7 = this.items.get(key.toLowerCase());
-        if (!crypto7) {
+        const crypto8 = this.items.get(key.toLowerCase());
+        if (!crypto8) {
           throw new Error(`Cannot get Crypto by name '${key}'`);
         }
-        return crypto7;
+        return crypto8;
       }
       set(key, value) {
         if (typeof key === "string") {
@@ -124983,9 +124983,9 @@ var require_x509_cjs = __commonJS({
     function normalizeCertificateSerialNumber(input2) {
       return toPositiveIntegerOctets(pvtsutils.BufferSourceConverter.toUint8Array(pvtsutils.Convert.FromHex(input2 || "")));
     }
-    function generateCertificateSerialNumber(input2, crypto7 = cryptoProvider.get()) {
+    function generateCertificateSerialNumber(input2, crypto8 = cryptoProvider.get()) {
       const inputView = pvtsutils.BufferSourceConverter.toUint8Array(pvtsutils.Convert.FromHex(input2 || ""));
-      const serialNumber = inputView.length && inputView.some((o) => o > 0) ? inputView : crypto7.getRandomValues(new Uint8Array(16));
+      const serialNumber = inputView.length && inputView.some((o) => o > 0) ? inputView : crypto8.getRandomValues(new Uint8Array(16));
       return toPositiveIntegerOctets(serialNumber);
     }
     function getCertificateSerialNumber(raw) {
@@ -125240,18 +125240,18 @@ var require_x509_cjs = __commonJS({
         return asn1Schema.AsnConvert.serialize(this.asn);
       }
       async getThumbprint(arg1, arg2) {
-        let crypto7;
+        let crypto8;
         let algorithm = "SHA-1";
         if (arg1) {
           if (typeof arg1 === "object" && "subtle" in arg1) {
-            crypto7 = arg1;
+            crypto8 = arg1;
           } else {
             algorithm = arg1;
-            crypto7 = arg2;
+            crypto8 = arg2;
           }
         }
-        crypto7 !== null && crypto7 !== void 0 ? crypto7 : crypto7 = cryptoProvider.get();
-        return await crypto7.subtle.digest(algorithm, this.toArrayBuffer());
+        crypto8 !== null && crypto8 !== void 0 ? crypto8 : crypto8 = cryptoProvider.get();
+        return await crypto8.subtle.digest(algorithm, this.toArrayBuffer());
       }
     };
     var ERR_GN_CONSTRUCTOR = "Cannot initialize GeneralName from ASN.1 data.";
@@ -125643,14 +125643,14 @@ var require_x509_cjs = __commonJS({
       }
     };
     var PublicKey = class _PublicKey extends PemData {
-      static async create(data, crypto7 = cryptoProvider.get()) {
+      static async create(data, crypto8 = cryptoProvider.get()) {
         if (data instanceof _PublicKey) {
           return data;
         } else if (CryptoProvider.isCryptoKey(data)) {
           if (data.type !== "public") {
             throw new TypeError("Public key is required");
           }
-          const spki = await crypto7.subtle.exportKey("spki", data);
+          const spki = await crypto8.subtle.exportKey("spki", data);
           return new _PublicKey(spki);
         } else if (data.publicKey) {
           return data.publicKey;
@@ -125669,7 +125669,7 @@ var require_x509_cjs = __commonJS({
         this.tag = PemConverter.PublicKeyTag;
       }
       async export(arg1, arg2, arg3) {
-        let crypto7;
+        let crypto8;
         let keyUsages = ["verify"];
         let algorithm = {
           hash: "SHA-256",
@@ -125678,17 +125678,17 @@ var require_x509_cjs = __commonJS({
         if (arg2) {
           algorithm = arg1;
           keyUsages = arg2;
-          crypto7 = arg3;
+          crypto8 = arg3;
         } else {
-          crypto7 = arg1;
+          crypto8 = arg1;
         }
-        crypto7 !== null && crypto7 !== void 0 ? crypto7 : crypto7 = cryptoProvider.get();
+        crypto8 !== null && crypto8 !== void 0 ? crypto8 : crypto8 = cryptoProvider.get();
         let raw = this.rawData;
         const asnSpki = asn1Schema.AsnConvert.parse(this.rawData, asn1X509.SubjectPublicKeyInfo, this.parseOptions);
         if (asnSpki.algorithm.algorithm === asn1Rsa.id_RSASSA_PSS) {
           raw = convertSpkiToRsaPkcs1(asnSpki, raw);
         }
-        return crypto7.subtle.importKey("spki", raw, algorithm, true, keyUsages);
+        return crypto8.subtle.importKey("spki", raw, algorithm, true, keyUsages);
       }
       onInit(asn) {
         const algProv = tsyringe.container.resolve(diAlgorithmProvider);
@@ -125704,33 +125704,33 @@ var require_x509_cjs = __commonJS({
         }
       }
       async getThumbprint(arg1, arg2) {
-        let crypto7;
+        let crypto8;
         let algorithm = "SHA-1";
         if (arg1) {
           if (typeof arg1 === "object" && "subtle" in arg1) {
-            crypto7 = arg1;
+            crypto8 = arg1;
           } else {
             algorithm = arg1;
-            crypto7 = arg2;
+            crypto8 = arg2;
           }
         }
-        crypto7 !== null && crypto7 !== void 0 ? crypto7 : crypto7 = cryptoProvider.get();
-        return await crypto7.subtle.digest(algorithm, this.rawData);
+        crypto8 !== null && crypto8 !== void 0 ? crypto8 : crypto8 = cryptoProvider.get();
+        return await crypto8.subtle.digest(algorithm, this.rawData);
       }
       async getKeyIdentifier(arg1, arg2) {
-        let crypto7;
+        let crypto8;
         let algorithm = "SHA-1";
         if (arg1) {
           if (typeof arg1 === "object" && "subtle" in arg1) {
-            crypto7 = arg1;
+            crypto8 = arg1;
           } else {
             algorithm = arg1;
-            crypto7 = arg2;
+            crypto8 = arg2;
           }
         }
-        crypto7 !== null && crypto7 !== void 0 ? crypto7 : crypto7 = cryptoProvider.get();
+        crypto8 !== null && crypto8 !== void 0 ? crypto8 : crypto8 = cryptoProvider.get();
         const asn = asn1Schema.AsnConvert.parse(this.rawData, asn1X509.SubjectPublicKeyInfo, this.parseOptions);
-        return await crypto7.subtle.digest(algorithm, asn.subjectPublicKey);
+        return await crypto8.subtle.digest(algorithm, asn.subjectPublicKey);
       }
       toTextObject() {
         const obj = this.toTextObjectEmpty();
@@ -125756,12 +125756,12 @@ var require_x509_cjs = __commonJS({
       return raw;
     }
     var AuthorityKeyIdentifierExtension2 = class _AuthorityKeyIdentifierExtension extends Extension {
-      static async create(param, critical = false, crypto7 = cryptoProvider.get()) {
+      static async create(param, critical = false, crypto8 = cryptoProvider.get()) {
         if ("name" in param && "serialNumber" in param) {
           return new _AuthorityKeyIdentifierExtension(param, critical);
         }
-        const key = await PublicKey.create(param, crypto7);
-        const id = await key.getKeyIdentifier(crypto7);
+        const key = await PublicKey.create(param, crypto8);
+        const id = await key.getKeyIdentifier(crypto8);
         return new _AuthorityKeyIdentifierExtension(pvtsutils.Convert.ToHex(id), critical);
       }
       constructor(...args) {
@@ -125901,9 +125901,9 @@ var require_x509_cjs = __commonJS({
     };
     KeyUsagesExtension2.NAME = "Key Usages";
     var SubjectKeyIdentifierExtension2 = class _SubjectKeyIdentifierExtension extends Extension {
-      static async create(publicKey, critical = false, crypto7 = cryptoProvider.get()) {
-        const key = await PublicKey.create(publicKey, crypto7);
-        const id = await key.getKeyIdentifier(crypto7);
+      static async create(publicKey, critical = false, crypto8 = cryptoProvider.get()) {
+        const key = await PublicKey.create(publicKey, crypto8);
+        const id = await key.getKeyIdentifier(crypto8);
         return new _SubjectKeyIdentifierExtension(pvtsutils.Convert.ToHex(id), critical);
       }
       constructor(...args) {
@@ -126761,12 +126761,12 @@ var require_x509_cjs = __commonJS({
       getExtensions(type) {
         return this.extensions.filter((o) => o.type === type);
       }
-      async verify(crypto7 = cryptoProvider.get()) {
+      async verify(crypto8 = cryptoProvider.get()) {
         const algorithm = {
           ...this.publicKey.algorithm,
           ...this.signatureAlgorithm
         };
-        const publicKey = await this.publicKey.export(algorithm, ["verify"], crypto7);
+        const publicKey = await this.publicKey.export(algorithm, ["verify"], crypto8);
         const signatureFormatters = tsyringe.container.resolveAll(diAsnSignatureFormatter).reverse();
         let signature = null;
         for (const signatureFormatter of signatureFormatters) {
@@ -126778,7 +126778,7 @@ var require_x509_cjs = __commonJS({
         if (!signature) {
           throw Error("Cannot convert WebCrypto signature value to ASN.1 format");
         }
-        const ok = await crypto7.subtle.verify(this.signatureAlgorithm, publicKey, signature, this.tbs);
+        const ok = await crypto8.subtle.verify(this.signatureAlgorithm, publicKey, signature, this.tbs);
         return ok;
       }
       toTextObject() {
@@ -126809,14 +126809,14 @@ var require_x509_cjs = __commonJS({
     _Pkcs10CertificateRequest_tbs = /* @__PURE__ */ new WeakMap(), _Pkcs10CertificateRequest_subjectName = /* @__PURE__ */ new WeakMap(), _Pkcs10CertificateRequest_subject = /* @__PURE__ */ new WeakMap(), _Pkcs10CertificateRequest_signatureAlgorithm = /* @__PURE__ */ new WeakMap(), _Pkcs10CertificateRequest_signature = /* @__PURE__ */ new WeakMap(), _Pkcs10CertificateRequest_publicKey = /* @__PURE__ */ new WeakMap(), _Pkcs10CertificateRequest_attributes = /* @__PURE__ */ new WeakMap(), _Pkcs10CertificateRequest_extensions = /* @__PURE__ */ new WeakMap();
     Pkcs10CertificateRequest.NAME = "PKCS#10 Certificate Request";
     var Pkcs10CertificateRequestGenerator = class {
-      static async create(params, crypto7 = cryptoProvider.get()) {
+      static async create(params, crypto8 = cryptoProvider.get()) {
         if (!params.keys.privateKey) {
           throw new Error("Bad field 'keys' in 'params' argument. 'privateKey' is empty");
         }
         if (!params.keys.publicKey) {
           throw new Error("Bad field 'keys' in 'params' argument. 'publicKey' is empty");
         }
-        const spki = await crypto7.subtle.exportKey("spki", params.keys.publicKey);
+        const spki = await crypto8.subtle.exportKey("spki", params.keys.publicKey);
         const asnReq = new asn1Csr.CertificationRequest({
           certificationRequestInfo: new asn1Csr.CertificationRequestInfo({
             subjectPKInfo: asn1Schema.AsnConvert.parse(spki, asn1X509.SubjectPublicKeyInfo, selfProducedParseOptions)
@@ -126847,7 +126847,7 @@ var require_x509_cjs = __commonJS({
         const algProv = tsyringe.container.resolve(diAlgorithmProvider);
         asnReq.signatureAlgorithm = algProv.toAsnAlgorithm(signingAlgorithm);
         const tbs = asn1Schema.AsnConvert.serialize(asnReq.certificationRequestInfo);
-        const signature = await crypto7.subtle.sign(signingAlgorithm, params.keys.privateKey, tbs);
+        const signature = await crypto8.subtle.sign(signingAlgorithm, params.keys.privateKey, tbs);
         const signatureFormatters = tsyringe.container.resolveAll(diAsnSignatureFormatter).reverse();
         let asnSignature = null;
         for (const signatureFormatter of signatureFormatters) {
@@ -127002,7 +127002,7 @@ var require_x509_cjs = __commonJS({
           }
         });
       }
-      async verify(params = {}, crypto7 = cryptoProvider.get()) {
+      async verify(params = {}, crypto8 = cryptoProvider.get()) {
         let keyAlgorithm;
         let publicKey;
         const paramsKey = params.publicKey;
@@ -127012,26 +127012,26 @@ var require_x509_cjs = __commonJS({
               ...this.publicKey.algorithm,
               ...this.signatureAlgorithm
             };
-            publicKey = await this.publicKey.export(keyAlgorithm, ["verify"], crypto7);
+            publicKey = await this.publicKey.export(keyAlgorithm, ["verify"], crypto8);
           } else if ("publicKey" in paramsKey) {
             keyAlgorithm = {
               ...paramsKey.publicKey.algorithm,
               ...this.signatureAlgorithm
             };
-            publicKey = await paramsKey.publicKey.export(keyAlgorithm, ["verify"], crypto7);
+            publicKey = await paramsKey.publicKey.export(keyAlgorithm, ["verify"], crypto8);
           } else if (paramsKey instanceof PublicKey) {
             keyAlgorithm = {
               ...paramsKey.algorithm,
               ...this.signatureAlgorithm
             };
-            publicKey = await paramsKey.export(keyAlgorithm, ["verify"], crypto7);
+            publicKey = await paramsKey.export(keyAlgorithm, ["verify"], crypto8);
           } else if (pvtsutils.BufferSourceConverter.isBufferSource(paramsKey)) {
             const key = new PublicKey(paramsKey);
             keyAlgorithm = {
               ...key.algorithm,
               ...this.signatureAlgorithm
             };
-            publicKey = await key.export(keyAlgorithm, ["verify"], crypto7);
+            publicKey = await key.export(keyAlgorithm, ["verify"], crypto8);
           } else {
             keyAlgorithm = {
               ...paramsKey.algorithm,
@@ -127053,7 +127053,7 @@ var require_x509_cjs = __commonJS({
         if (!signature) {
           throw Error("Cannot convert ASN.1 signature value to WebCrypto format");
         }
-        const ok = await crypto7.subtle.verify(this.signatureAlgorithm, publicKey, signature, this.tbs);
+        const ok = await crypto8.subtle.verify(this.signatureAlgorithm, publicKey, signature, this.tbs);
         if (params.signatureOnly) {
           return ok;
         } else {
@@ -127063,21 +127063,21 @@ var require_x509_cjs = __commonJS({
         }
       }
       async getThumbprint(arg1, arg2) {
-        let crypto7;
+        let crypto8;
         let algorithm = "SHA-1";
         if (arg1) {
           if (typeof arg1 === "object" && "subtle" in arg1) {
-            crypto7 = arg1;
+            crypto8 = arg1;
           } else {
             algorithm = arg1;
-            crypto7 = arg2;
+            crypto8 = arg2;
           }
         }
-        crypto7 !== null && crypto7 !== void 0 ? crypto7 : crypto7 = cryptoProvider.get();
-        return await crypto7.subtle.digest(algorithm, this.rawData);
+        crypto8 !== null && crypto8 !== void 0 ? crypto8 : crypto8 = cryptoProvider.get();
+        return await crypto8.subtle.digest(algorithm, this.rawData);
       }
-      async isSelfSigned(crypto7 = cryptoProvider.get()) {
-        return this.subject === this.issuer && await this.verify({ signatureOnly: true }, crypto7);
+      async isSelfSigned(crypto8 = cryptoProvider.get()) {
+        return this.subject === this.issuer && await this.verify({ signatureOnly: true }, crypto8);
       }
       toTextObject() {
         const obj = this.toTextObjectEmpty();
@@ -127219,13 +127219,13 @@ var require_x509_cjs = __commonJS({
           this.certificates = params.certificates;
         }
       }
-      async build(cert, crypto7 = cryptoProvider.get()) {
+      async build(cert, crypto8 = cryptoProvider.get()) {
         const chain = new X509Certificates(cert);
         let current = cert;
-        while (current = await this.findIssuer(current, crypto7)) {
-          const thumbprint = await current.getThumbprint(crypto7);
+        while (current = await this.findIssuer(current, crypto8)) {
+          const thumbprint = await current.getThumbprint(crypto8);
           for (const item of chain) {
-            const thumbprint2 = await item.getThumbprint(crypto7);
+            const thumbprint2 = await item.getThumbprint(crypto8);
             if (pvtsutils.isEqual(thumbprint, thumbprint2)) {
               throw new Error("Cannot build a certificate chain. Circular dependency.");
             }
@@ -127234,8 +127234,8 @@ var require_x509_cjs = __commonJS({
         }
         return chain;
       }
-      async findIssuer(cert, crypto7 = cryptoProvider.get()) {
-        if (!await cert.isSelfSigned(crypto7)) {
+      async findIssuer(cert, crypto8 = cryptoProvider.get()) {
+        if (!await cert.isSelfSigned(crypto8)) {
           const akiExt = cert.getExtension(asn1X509__namespace.id_ce_authorityKeyIdentifier);
           for (const item of this.certificates) {
             if (item.subject !== cert.issuer) {
@@ -127259,11 +127259,11 @@ var require_x509_cjs = __commonJS({
                 ...item.publicKey.algorithm,
                 ...cert.signatureAlgorithm
               };
-              const publicKey = await item.publicKey.export(algorithm, ["verify"], crypto7);
+              const publicKey = await item.publicKey.export(algorithm, ["verify"], crypto8);
               const ok = await cert.verify({
                 publicKey,
                 signatureOnly: true
-              }, crypto7);
+              }, crypto8);
               if (!ok) {
                 continue;
               }
@@ -127277,7 +127277,7 @@ var require_x509_cjs = __commonJS({
       }
     };
     var X509CertificateGenerator = class {
-      static async createSelfSigned(params, crypto7 = cryptoProvider.get()) {
+      static async createSelfSigned(params, crypto8 = cryptoProvider.get()) {
         if (!params.keys.privateKey) {
           throw new Error("Bad field 'keys' in 'params' argument. 'privateKey' is empty");
         }
@@ -127294,9 +127294,9 @@ var require_x509_cjs = __commonJS({
           signingKey: params.keys.privateKey,
           signingAlgorithm: params.signingAlgorithm,
           extensions: params.extensions
-        }, crypto7);
+        }, crypto8);
       }
-      static async create(params, crypto7 = cryptoProvider.get()) {
+      static async create(params, crypto8 = cryptoProvider.get()) {
         var _a4;
         let spki;
         let spkiOptions = selfProducedParseOptions;
@@ -127308,9 +127308,9 @@ var require_x509_cjs = __commonJS({
           spki = params.publicKey;
           spkiOptions = void 0;
         } else {
-          spki = await crypto7.subtle.exportKey("spki", params.publicKey);
+          spki = await crypto8.subtle.exportKey("spki", params.publicKey);
         }
-        const serialNumber = generateCertificateSerialNumber(params.serialNumber, crypto7);
+        const serialNumber = generateCertificateSerialNumber(params.serialNumber, crypto8);
         const notBefore = params.notBefore || /* @__PURE__ */ new Date();
         const notAfter = params.notAfter || new Date(notBefore.getTime() + 31536e6);
         const asnX509 = new asn1X509__namespace.Certificate({
@@ -127345,7 +127345,7 @@ var require_x509_cjs = __commonJS({
         const algProv = tsyringe.container.resolve(diAlgorithmProvider);
         asnX509.tbsCertificate.signature = asnX509.signatureAlgorithm = algProv.toAsnAlgorithm(signatureAlgorithm);
         const tbs = asn1Schema.AsnConvert.serialize(asnX509.tbsCertificate);
-        const signatureValue = "signingKey" in params ? await crypto7.subtle.sign(signatureAlgorithm, params.signingKey, tbs) : params.signature;
+        const signatureValue = "signingKey" in params ? await crypto8.subtle.sign(signatureAlgorithm, params.signingKey, tbs) : params.signature;
         const signatureFormatters = tsyringe.container.resolveAll(diAsnSignatureFormatter).reverse();
         let asnSignature = null;
         for (const signatureFormatter of signatureFormatters) {
@@ -127571,7 +127571,7 @@ var require_x509_cjs = __commonJS({
           }
         });
       }
-      async verify(params, crypto7 = cryptoProvider.get()) {
+      async verify(params, crypto8 = cryptoProvider.get()) {
         if (!this.certListSignatureAlgorithm.isEqual(this.tbsCertListSignatureAlgorithm)) {
           throw new Error("algorithm identifier in the sequence tbsCertList and CertificateList mismatch");
         }
@@ -127612,21 +127612,21 @@ var require_x509_cjs = __commonJS({
         if (!signature) {
           throw Error("Cannot convert ASN.1 signature value to WebCrypto format");
         }
-        return await crypto7.subtle.verify(this.signatureAlgorithm, publicKey, signature, this.tbs);
+        return await crypto8.subtle.verify(this.signatureAlgorithm, publicKey, signature, this.tbs);
       }
       async getThumbprint(arg1, arg2) {
-        let crypto7;
+        let crypto8;
         let algorithm = "SHA-1";
         if (arg1) {
           if (typeof arg1 === "object" && "subtle" in arg1) {
-            crypto7 = arg1;
+            crypto8 = arg1;
           } else {
             algorithm = arg1;
-            crypto7 = arg2;
+            crypto8 = arg2;
           }
         }
-        crypto7 !== null && crypto7 !== void 0 ? crypto7 : crypto7 = cryptoProvider.get();
-        return await crypto7.subtle.digest(algorithm, this.rawData);
+        crypto8 !== null && crypto8 !== void 0 ? crypto8 : crypto8 = cryptoProvider.get();
+        return await crypto8.subtle.digest(algorithm, this.rawData);
       }
       findRevoked(certOrSerialNumber) {
         const serialNumber = typeof certOrSerialNumber === "string" ? certOrSerialNumber : certOrSerialNumber.serialNumber;
@@ -127641,7 +127641,7 @@ var require_x509_cjs = __commonJS({
     };
     _X509Crl_tbs = /* @__PURE__ */ new WeakMap(), _X509Crl_signatureAlgorithm = /* @__PURE__ */ new WeakMap(), _X509Crl_issuerName = /* @__PURE__ */ new WeakMap(), _X509Crl_thisUpdate = /* @__PURE__ */ new WeakMap(), _X509Crl_nextUpdate = /* @__PURE__ */ new WeakMap(), _X509Crl_entries = /* @__PURE__ */ new WeakMap(), _X509Crl_extensions = /* @__PURE__ */ new WeakMap();
     var X509CrlGenerator = class {
-      static async create(params, crypto7 = cryptoProvider.get()) {
+      static async create(params, crypto8 = cryptoProvider.get()) {
         var _a4;
         const name = params.issuer instanceof Name2 ? params.issuer : new Name2(params.issuer);
         const asnX509Crl = new asn1X509__namespace.CertificateList({
@@ -127708,7 +127708,7 @@ var require_x509_cjs = __commonJS({
         const algProv = tsyringe.container.resolve(diAlgorithmProvider);
         asnX509Crl.tbsCertList.signature = asnX509Crl.signatureAlgorithm = algProv.toAsnAlgorithm(signingAlgorithm);
         const tbs = asn1Schema.AsnConvert.serialize(asnX509Crl.tbsCertList);
-        const signature = await crypto7.subtle.sign(signingAlgorithm, params.signingKey, tbs);
+        const signature = await crypto8.subtle.sign(signingAlgorithm, params.signingKey, tbs);
         const signatureFormatters = tsyringe.container.resolveAll(diAsnSignatureFormatter).reverse();
         let asnSignature = null;
         for (const signatureFormatter of signatureFormatters) {
@@ -128510,7 +128510,7 @@ function accountFreshness(balanceMs, source) {
 var APP_VERSION = "2026.12.29.12";
 
 // src/server/index.ts
-import crypto6 from "node:crypto";
+import crypto7 from "node:crypto";
 import fs8 from "node:fs";
 import path8 from "node:path";
 import { fileURLToPath } from "node:url";
@@ -161704,6 +161704,16 @@ var MIGRATIONS = [
         used_by_credential_id TEXT
       );
     `)
+  },
+  {
+    version: 6,
+    name: "revoked web sessions",
+    up: (db) => db.exec(`
+      CREATE TABLE IF NOT EXISTS revoked_sessions (
+        session_id TEXT PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+      );
+    `)
   }
 ];
 var userVersion = (db) => Number(db.prepare("PRAGMA user_version").get().user_version);
@@ -168528,6 +168538,15 @@ var FinanceStore = class {
          WHERE credential_id = ?`
     ).run(Math.max(0, Math.trunc(counter)), now, credentialId);
   }
+  /** Marks a web session id as signed out until its cookie would have expired anyway. */
+  revokeWebSession(sessionId, expiresAtMs) {
+    const now = Date.now();
+    this.db.prepare("DELETE FROM revoked_sessions WHERE expires_at <= ?").run(now);
+    this.db.prepare("INSERT OR REPLACE INTO revoked_sessions (session_id, expires_at) VALUES (?, ?)").run(sessionId, Math.max(expiresAtMs, now + 1e3));
+  }
+  isWebSessionRevoked(sessionId) {
+    return Boolean(this.db.prepare("SELECT 1 FROM revoked_sessions WHERE session_id = ?").get(sessionId));
+  }
   deleteWebAuthnCredential(credentialId) {
     const result = this.db.prepare("DELETE FROM webauthn_credentials WHERE credential_id = ?").run(credentialId);
     return Number(result.changes) > 0;
@@ -171757,6 +171776,7 @@ ${formatEntriesAsText(chronological)}
 }
 
 // src/server/httpServer.ts
+import crypto6 from "node:crypto";
 import fs6 from "node:fs";
 import http from "node:http";
 import path6 from "node:path";
@@ -178953,6 +178973,7 @@ async function verifyAuthenticationResponse(options) {
 var SESSION_COOKIE_NAME = "pf_session";
 var SESSION_SECRET_SETTING = "web_session_secret";
 var SESSION_EPOCH_SETTING = "web_session_epoch";
+var REQUIRE_UV_SETTING = "require_user_verification";
 var CHALLENGE_TTL_MS = 5 * 6e4;
 var ROLLING_REFRESH_AFTER_MS = 24 * 60 * 6e4;
 function hashInviteToken(rawToken) {
@@ -179060,8 +179081,9 @@ var WebAuthManager = class {
   signSessionCookie(now = Date.now(), meta3) {
     const payload = {
       iat: now,
-      exp: now + this.sessionTtlMs,
+      exp: meta3?.exp ?? now + this.sessionTtlMs,
       v: this.getSessionEpoch(),
+      sid: meta3?.sid ?? crypto5.randomBytes(16).toString("base64url"),
       ...meta3?.credentialId ? { cid: meta3.credentialId } : {},
       ...meta3?.role ? { role: meta3.role } : {}
     };
@@ -179106,11 +179128,12 @@ var WebAuthManager = class {
     } catch {
       return null;
     }
-    if (!payload || typeof payload.iat !== "number" || typeof payload.exp !== "number" || typeof payload.v !== "number") {
+    if (!payload || typeof payload.iat !== "number" || typeof payload.exp !== "number" || typeof payload.v !== "number" || typeof payload.sid !== "string" || !payload.sid) {
       return null;
     }
     if (payload.exp <= now) return null;
     if (payload.v !== this.getSessionEpoch()) return null;
+    if (this.store.isWebSessionRevoked(payload.sid)) return null;
     return payload;
   }
   /**
@@ -179128,11 +179151,72 @@ var WebAuthManager = class {
       res.setHeader(
         "Set-Cookie",
         this.formatSessionSetCookie(
-          this.signSessionCookie(Date.now(), { credentialId, role })
+          // Keep the same session id and absolute expiry basis so logout still revokes every copy.
+          this.signSessionCookie(Date.now(), { credentialId, role, sid: payload.sid })
         )
       );
     }
-    return { authenticated: true, role, credentialId };
+    return { authenticated: true, role, credentialId, sid: payload.sid, iat: payload.iat, exp: payload.exp };
+  }
+  /** Signs out the presented session on the server, so a copied cookie stops working too. */
+  revokeSession(req) {
+    const payload = this.verifySessionToken(parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME]);
+    if (payload) this.store.revokeWebSession(payload.sid, payload.exp + this.sessionTtlMs);
+  }
+  getRequireUserVerification() {
+    return this.store.getSetting(REQUIRE_UV_SETTING) === "true";
+  }
+  disableUserVerification() {
+    this.store.setSetting(REQUIRE_UV_SETTING, "false");
+  }
+  /** Challenge for the "turn on" test: only the signed-in owner's own passkey, with the check required. */
+  async beginUserVerificationTest(credentialId) {
+    const stored = this.store.getWebAuthnCredential(credentialId);
+    if (!stored) return null;
+    const options = await generateAuthenticationOptions({
+      rpID: this.rpId,
+      userVerification: "required",
+      allowCredentials: [{ id: stored.credentialId, transports: stored.transports }]
+    });
+    const challengeId = this.saveChallenge("authentication", options.challenge, { uvTestCredentialId: stored.credentialId });
+    return { challengeId, options };
+  }
+  /**
+   * Turns the setting on only after this owner's passkey proved it can confirm fingerprint,
+   * face or PIN, so enabling it can never lock out the person enabling it.
+   */
+  async finishUserVerificationTest(credentialId, challengeId, response) {
+    const pending = this.consumeChallenge(challengeId, "authentication");
+    if (!pending || pending.uvTestCredentialId !== credentialId || response.id !== credentialId) {
+      return { ok: false, status: 400, error: "The check expired or does not match this passkey. Please try again." };
+    }
+    const stored = this.store.getWebAuthnCredential(credentialId);
+    if (!stored) return { ok: false, status: 404, error: "Passkey not found." };
+    try {
+      const verification = await verifyAuthenticationResponse({
+        response,
+        expectedChallenge: pending.challenge,
+        expectedOrigin: this.origin,
+        expectedRPID: this.rpId,
+        requireUserVerification: true,
+        credential: {
+          id: stored.credentialId,
+          publicKey: new Uint8Array(Buffer.from(stored.publicKey, "base64url")),
+          counter: stored.counter,
+          transports: stored.transports
+        }
+      });
+      if (!verification.verified) throw new Error("not verified");
+      this.store.updateWebAuthnCounter(stored.credentialId, verification.authenticationInfo.newCounter);
+    } catch {
+      return {
+        ok: false,
+        status: 400,
+        error: "This passkey or device did not confirm a fingerprint, face or PIN, so the setting was left off. Try a passkey that asks for one, or keep the setting off."
+      };
+    }
+    this.store.setSetting(REQUIRE_UV_SETTING, "true");
+    return { ok: true };
   }
   checkSession(req, res) {
     return this.getSessionInfo(req, res).authenticated;
@@ -179150,6 +179234,7 @@ var WebAuthManager = class {
     if (session.authenticated) {
       status.role = session.role;
       if (session.role === "owner") {
+        status.requireUserVerification = this.getRequireUserVerification();
         status.passkeys = creds.map((c) => ({
           credentialId: c.credentialId,
           label: c.label,
@@ -179236,6 +179321,7 @@ var WebAuthManager = class {
       role: extra?.role,
       inviteId: extra?.inviteId,
       firstRun: extra?.firstRun,
+      uvTestCredentialId: extra?.uvTestCredentialId,
       expiresAt: Date.now() + CHALLENGE_TTL_MS
     });
     return id;
@@ -179299,7 +179385,7 @@ var WebAuthManager = class {
       authenticatorSelection: {
         residentKey: "required",
         requireResidentKey: true,
-        userVerification: "preferred"
+        userVerification: this.getRequireUserVerification() ? "required" : "preferred"
       }
     });
     const challengeId = this.saveChallenge("registration", options.challenge, {
@@ -179322,7 +179408,7 @@ var WebAuthManager = class {
         expectedChallenge: pending.challenge,
         expectedOrigin: this.origin,
         expectedRPID: this.rpId,
-        requireUserVerification: false
+        requireUserVerification: this.getRequireUserVerification()
       });
     } catch (err) {
       return { ok: false, status: 400, error: err.message || "Passkey verification failed." };
@@ -179372,7 +179458,7 @@ var WebAuthManager = class {
     const creds = this.store.listWebAuthnCredentials();
     const options = await generateAuthenticationOptions({
       rpID: this.rpId,
-      userVerification: "preferred",
+      userVerification: this.getRequireUserVerification() ? "required" : "preferred",
       allowCredentials: creds.map((c) => ({
         id: c.credentialId,
         transports: c.transports
@@ -179383,7 +179469,7 @@ var WebAuthManager = class {
   }
   async finishAuthentication(challengeId, response) {
     const pending = this.consumeChallenge(challengeId, "authentication");
-    if (!pending) {
+    if (!pending || pending.uvTestCredentialId) {
       return { ok: false, status: 400, error: "Sign-in challenge expired or invalid. Please try again." };
     }
     const stored = this.store.getWebAuthnCredential(response.id);
@@ -179397,7 +179483,7 @@ var WebAuthManager = class {
         expectedChallenge: pending.challenge,
         expectedOrigin: this.origin,
         expectedRPID: this.rpId,
-        requireUserVerification: false,
+        requireUserVerification: this.getRequireUserVerification(),
         credential: {
           id: stored.credentialId,
           publicKey: new Uint8Array(Buffer.from(stored.publicKey, "base64url")),
@@ -179443,6 +179529,9 @@ var WebAuthManager = class {
 var MAX_TOOL_BODY_BYTES = 20 * 1024 * 1024;
 var MAX_AUTH_BODY_BYTES = 256 * 1024;
 var MAX_MCP_BODY_BYTES = 20 * 1024 * 1024;
+var MIN_MCP_TOKEN_CHARS = 32;
+var MCP_FAIL_WINDOW_MS = 6e4;
+var MCP_FAIL_LIMIT = 20;
 var READONLY_ALLOWED_TOOLS = /* @__PURE__ */ new Set([
   "app_get_dashboard",
   "app_query_transactions",
@@ -179467,6 +179556,25 @@ var READONLY_ALLOWED_TOOLS = /* @__PURE__ */ new Set([
   "get_net_worth_history",
   "list_uncategorized"
 ]);
+function buildCsp(html, extra) {
+  const hashes = [];
+  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    if (/\bsrc\s*=/i.test(match[1])) continue;
+    hashes.push(`'sha256-${crypto6.createHash("sha256").update(match[2], "utf8").digest("base64")}'`);
+  }
+  return [
+    "default-src 'none'",
+    `script-src ${hashes.length ? hashes.join(" ") : "'none'"}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "manifest-src 'self'",
+    "base-uri 'none'",
+    "object-src 'none'",
+    ...extra
+  ].join("; ");
+}
 function resolveAssetsDir(appHtmlPath, explicit) {
   if (explicit) return explicit;
   const adjacent = path6.resolve(path6.dirname(appHtmlPath), "../assets");
@@ -179913,6 +180021,13 @@ function buildPwaHostHtml() {
             <div id="mcp-status-text" class="toggle-sub">Disabled.</div>
           </div>
 
+          <div class="section-sep">Sign-in check</div>
+          <div class="mcp-box">
+            <div id="uv-title" style="font-size:13px;font-weight:500">Require fingerprint, face or PIN</div>
+            <div id="uv-status-text" class="toggle-sub">Off.</div>
+            <button id="uv-toggle-btn" class="secondary" type="button">Turn on</button>
+          </div>
+
           <div class="section-sep">Registered passkeys</div>
           <div id="passkey-list"></div>
 
@@ -179984,6 +180099,8 @@ function buildPwaHostHtml() {
         const readonlyPanel = document.getElementById('readonly-panel');
         const mcpModeSelect = document.getElementById('mcp-mode-select');
         const mcpStatusText = document.getElementById('mcp-status-text');
+        const uvStatusText = document.getElementById('uv-status-text');
+        const uvToggleBtn = document.getElementById('uv-toggle-btn');
         const passkeyList = document.getElementById('passkey-list');
         const inviteLabel = document.getElementById('invite-label');
         const inviteRole = document.getElementById('invite-role');
@@ -180340,7 +180457,9 @@ function buildPwaHostHtml() {
           const mode = (currentStatus && currentStatus.mcpMode) || (currentStatus && currentStatus.mcpEnabled ? 'readonly' : 'disabled');
           mcpModeSelect.value = mode;
           mcpModeSelect.disabled = !configured;
-          if (!configured) {
+          if (currentStatus && currentStatus.mcpTokenTooShort) {
+            mcpStatusText.textContent = 'PF_MCP_TOKEN is shorter than ' + currentStatus.mcpMinTokenChars + ' characters, so /mcp is off. Run "openssl rand -hex 32", set the result as PF_MCP_TOKEN and restart the container.';
+          } else if (!configured) {
             mcpStatusText.textContent = 'PF_MCP_TOKEN is not configured on this server.';
           } else if (mode === 'readwrite') {
             mcpStatusText.textContent = 'Read / Write: AI clients can query data and apply confirmed assistant edits (categories, tags, notes, budgets, bill rules) on /mcp without an in-app prompt.';
@@ -180351,6 +180470,14 @@ function buildPwaHostHtml() {
           }
         }
 
+        function renderUvState() {
+          const on = Boolean(currentStatus && currentStatus.requireUserVerification);
+          uvStatusText.textContent = on
+            ? 'On: every passkey sign-in must be confirmed with a fingerprint, face scan or device PIN. A passkey that cannot do this will not sign in, so remove it and add it again on a device that can. Turning this off is always possible here.'
+            : 'Off: passkeys sign in with whatever your device normally asks for. Turn on to always require a fingerprint, face scan or device PIN (works on iPhone, Android, Mac and Windows). You will confirm once now to prove this passkey can do it.';
+          uvToggleBtn.textContent = on ? 'Turn off' : 'Turn on';
+        }
+
         function renderAccountModal() {
           const isOwner = currentStatus && currentStatus.role === 'owner';
           accountTitle.textContent = isOwner ? 'Access' : 'Account';
@@ -180358,6 +180485,7 @@ function buildPwaHostHtml() {
           readonlyPanel.style.display = isOwner ? 'none' : '';
           if (isOwner) {
             renderMcpState();
+            renderUvState();
             renderPasskeyList(currentStatus.passkeys);
             renderInviteList(currentStatus.invites);
           }
@@ -180587,6 +180715,39 @@ function buildPwaHostHtml() {
           }
         });
 
+        uvToggleBtn.addEventListener('click', async () => {
+          const turningOn = !(currentStatus && currentStatus.requireUserVerification);
+          setMsg(modalError, '');
+          setMsg(modalNotice, '');
+          uvToggleBtn.disabled = true;
+          try {
+            if (turningOn) {
+              // The server only switches this on after this passkey proves it can confirm fingerprint, face or PIN.
+              const { challengeId, options } = await apiJson('/auth/uv/options', { method: 'POST', body: '{}' });
+              let cred;
+              try {
+                cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
+              } catch (err) {
+                throw new Error('This device did not confirm a fingerprint, face or PIN (or the prompt was cancelled), so the setting was left off.');
+              }
+              if (!cred) throw new Error('The check was cancelled, so the setting is still off.');
+              await apiJson('/auth/uv/verify', {
+                method: 'POST',
+                body: JSON.stringify({ challengeId, response: serializeCredential(cred) }),
+              });
+            } else {
+              await apiJson('/auth/uv/disable', { method: 'POST', body: '{}' });
+            }
+            currentStatus = { ...currentStatus, requireUserVerification: turningOn };
+            renderUvState();
+            setMsg(modalNotice, turningOn ? 'Fingerprint, face or PIN is now required to sign in.' : 'Fingerprint, face or PIN is no longer required.');
+          } catch (err) {
+            setMsg(modalError, err.message || 'Could not change this setting.');
+          } finally {
+            uvToggleBtn.disabled = false;
+          }
+        });
+
         refresh();
       })();
     </script>
@@ -180600,6 +180761,8 @@ async function startHttpServer(options) {
   const port = Number.isFinite(portRaw) && portRaw >= 0 ? Math.trunc(portRaw) : 3847;
   const mcpToken = options.mcpToken ?? (process.env.PF_MCP_TOKEN?.trim() || "");
   const assetsDir = resolveAssetsDir(options.appHtmlPath, options.assetsDir);
+  const mcpUsable = mcpToken.length >= MIN_MCP_TOKEN_CHARS;
+  let mcpFailures = [];
   const defaultAuth = resolveWebAuthConfig(host, port);
   const mergedAuth = {
     rpId: options.authConfig?.rpId ?? defaultAuth.rpId,
@@ -180608,12 +180771,18 @@ async function startHttpServer(options) {
     sessionSecret: options.authConfig?.sessionSecret ?? defaultAuth.sessionSecret
   };
   const webAuth = new WebAuthManager(options.store, mergedAuth, options.logStartup);
+  if (mcpToken && !mcpUsable) {
+    (options.logStartup ?? console.error)(
+      `[personal-finance] PF_MCP_TOKEN is shorter than ${MIN_MCP_TOKEN_CHARS} characters, so /mcp stays disabled. Generate a stronger one with: openssl rand -hex 32`
+    );
+  }
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const internalServer = options.createMcpServer("local");
   const internalClient = new Client({ name: "personal-finance-pwa", version: APP_VERSION });
   await Promise.all([internalServer.connect(serverTransport), internalClient.connect(clientTransport)]);
   const manifestJson = JSON.stringify(buildManifest(), null, 2);
   const pwaHostHtml = buildPwaHostHtml();
+  const pwaHostCsp = buildCsp(pwaHostHtml, ["frame-src 'self'", "form-action 'self'", "frame-ancestors 'none'"]);
   const staticAssets = {
     "/icon.svg": { file: "logo.svg", contentType: "image/svg+xml; charset=utf-8" },
     "/apple-touch-icon.png": { file: "apple-touch-icon.png", contentType: "image/png" },
@@ -180624,6 +180793,10 @@ async function startHttpServer(options) {
       const method = (req.method ?? "GET").toUpperCase();
       const url2 = new URL(req.url ?? "/", webAuth.origin);
       const pathname = url2.pathname;
+      res.setHeader("Referrer-Policy", "no-referrer");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+      if (webAuth.secureCookie) res.setHeader("Strict-Transport-Security", "max-age=31536000");
       if (method === "GET" && pathname === "/healthz") {
         sendJson(res, 200, { ok: true, version: APP_VERSION });
         return;
@@ -180643,8 +180816,7 @@ async function startHttpServer(options) {
         return;
       }
       if (method === "GET" && pathname === "/") {
-        res.setHeader("Content-Security-Policy", "frame-ancestors 'none'; frame-src 'self'");
-        res.setHeader("Referrer-Policy", "no-referrer");
+        res.setHeader("Content-Security-Policy", pwaHostCsp);
         sendText(res, 200, pwaHostHtml, "text/html; charset=utf-8", "no-store");
         return;
       }
@@ -180657,8 +180829,9 @@ async function startHttpServer(options) {
           sendJson(res, 500, { error: "UI bundle not found. Run npm run build." });
           return;
         }
-        res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
-        sendText(res, 200, fs6.readFileSync(options.appHtmlPath, "utf8"), "text/html; charset=utf-8", "no-store");
+        const appHtml = fs6.readFileSync(options.appHtmlPath, "utf8");
+        res.setHeader("Content-Security-Policy", buildCsp(appHtml, ["form-action 'none'", "frame-ancestors 'self'"]));
+        sendText(res, 200, appHtml, "text/html; charset=utf-8", "no-store");
         return;
       }
       if (method === "GET" && pathname === "/auth/status") {
@@ -180667,7 +180840,9 @@ async function startHttpServer(options) {
           const mcpMode = options.store.getMcpHttpMode();
           sendJson(res, 200, {
             ...status,
-            mcpConfigured: Boolean(mcpToken),
+            mcpConfigured: mcpUsable,
+            mcpTokenTooShort: Boolean(mcpToken) && !mcpUsable,
+            mcpMinTokenChars: MIN_MCP_TOKEN_CHARS,
             mcpMode,
             mcpEnabled: mcpMode !== "disabled"
           });
@@ -180797,6 +180972,7 @@ async function startHttpServer(options) {
       }
       if (method === "POST" && pathname === "/auth/logout") {
         const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
+        if (!body.all) webAuth.revokeSession(req);
         if (body.all) {
           const session = webAuth.getSessionInfo(req);
           if (!session.authenticated) {
@@ -180811,6 +180987,48 @@ async function startHttpServer(options) {
         }
         sendJson(res, 200, { ok: true }, { "Set-Cookie": webAuth.formatClearSessionCookie() });
         return;
+      }
+      if (method === "POST" && pathname.startsWith("/auth/uv/")) {
+        const session = webAuth.getSessionInfo(req, res);
+        if (!session.authenticated) {
+          sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
+        if (session.role !== "owner" || !session.credentialId) {
+          sendJson(res, 403, { error: "Owner access is required to change this setting." });
+          return;
+        }
+        if (pathname === "/auth/uv/options") {
+          const started = await webAuth.beginUserVerificationTest(session.credentialId);
+          if (!started) {
+            sendJson(res, 404, { error: "Passkey not found." });
+            return;
+          }
+          sendJson(res, 200, started);
+          return;
+        }
+        if (pathname === "/auth/uv/verify") {
+          const body = await readJsonBody(
+            req,
+            MAX_AUTH_BODY_BYTES
+          );
+          if (!body.response) {
+            sendJson(res, 400, { error: "Missing authentication response." });
+            return;
+          }
+          const done = await webAuth.finishUserVerificationTest(session.credentialId, body.challengeId, body.response);
+          if (!done.ok) {
+            sendJson(res, done.status, { error: done.error });
+            return;
+          }
+          sendJson(res, 200, { ok: true, requireUserVerification: true });
+          return;
+        }
+        if (pathname === "/auth/uv/disable") {
+          webAuth.disableUserVerification();
+          sendJson(res, 200, { ok: true, requireUserVerification: false });
+          return;
+        }
       }
       if (method === "DELETE" && pathname.startsWith("/auth/passkeys/")) {
         const session = webAuth.getSessionInfo(req, res);
@@ -180889,7 +181107,7 @@ async function startHttpServer(options) {
         options.store.setMcpHttpMode(nextMode);
         sendJson(res, 200, {
           ok: true,
-          mcpConfigured: Boolean(mcpToken),
+          mcpConfigured: mcpUsable,
           mcpMode: nextMode,
           mcpEnabled: nextMode !== "disabled"
         });
@@ -180900,14 +181118,27 @@ async function startHttpServer(options) {
           sendJson(res, 503, { error: "MCP HTTP endpoint disabled: PF_MCP_TOKEN is not configured." });
           return;
         }
-        const mcpMode = options.store.getMcpHttpMode();
-        if (mcpMode === "disabled") {
-          sendJson(res, 503, { error: "MCP HTTP endpoint is disabled in Access settings." });
+        if (!mcpUsable) {
+          sendJson(res, 503, {
+            error: `MCP HTTP endpoint disabled: PF_MCP_TOKEN must be at least ${MIN_MCP_TOKEN_CHARS} characters. Generate one with: openssl rand -hex 32`
+          });
           return;
         }
         const bearer = extractBearerToken(req);
+        const now = Date.now();
+        mcpFailures = mcpFailures.filter((t) => now - t < MCP_FAIL_WINDOW_MS);
         if (!bearer || !constantTimeEqual(bearer, mcpToken)) {
+          mcpFailures.push(now);
+          if (mcpFailures.length > MCP_FAIL_LIMIT) {
+            sendJson(res, 429, { error: "Too many failed attempts. Try again in a minute." }, { "Retry-After": "60" });
+            return;
+          }
           sendJson(res, 401, { error: "Invalid or missing bearer token." });
+          return;
+        }
+        const mcpMode = options.store.getMcpHttpMode();
+        if (mcpMode === "disabled") {
+          sendJson(res, 503, { error: "MCP HTTP endpoint is disabled in Access settings." });
           return;
         }
         if (method !== "POST") {
@@ -181157,7 +181388,7 @@ function resolveDataDir() {
   return path8.resolve(__dirname, "../data");
 }
 function resolveRemoteUrl() {
-  if (process.env.PF_LOCAL_ONLY === "1" || process.env.PF_HTTP_PORT?.trim() || ["--http", "--backfill", "--sync-if-due", "--reset-passkeys"].some((flag) => process.argv.includes(flag))) {
+  if (process.env.PF_LOCAL_ONLY === "1" || process.env.PF_HTTP_PORT?.trim() || ["--http", "--backfill", "--sync-if-due", "--reset-passkeys", "--disable-user-verification"].some((flag) => process.argv.includes(flag))) {
     return void 0;
   }
   for (let i = 2; i < process.argv.length; i++) {
@@ -181875,7 +182106,7 @@ function createMcpServer(access = "local") {
       }
       if (daysWindow) store.setSyncDaysWindow(daysWindow);
       const existingConn = store.getSimpleFinConnections().find((c) => c.accessUrl === accessUrl);
-      const itemId = existingConn?.itemId ?? `sfin_${Date.now().toString(36)}_${crypto6.randomBytes(3).toString("hex")}`;
+      const itemId = existingConn?.itemId ?? `sfin_${Date.now().toString(36)}_${crypto7.randomBytes(3).toString("hex")}`;
       const synced = await runConnectSimpleFinSync(itemId, accessUrl, {
         daysWindow: daysWindow ?? store.getSyncDaysWindow(),
         label: label?.trim() || void 0
@@ -183249,6 +183480,11 @@ async function main() {
   if (process.argv.includes("--reset-passkeys")) {
     const removed = store.clearWebAuthnCredentials();
     console.error(`[personal-finance] Cleared ${removed} registered passkey(s). First-time setup is now re-enabled.`);
+    return;
+  }
+  if (process.argv.includes("--disable-user-verification")) {
+    store.setSetting("require_user_verification", "false");
+    console.error("[personal-finance] Fingerprint, face or PIN is no longer required to sign in.");
     return;
   }
   if (process.argv.includes("--backfill")) {
