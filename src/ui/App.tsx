@@ -2239,6 +2239,8 @@ export const AppView: React.FC = () => {
 
   // An order saved earlier applies to the bottom bar too.
   const phoneOrder = data.tabOrderSaved ? tabOrder : PHONE_ORDER;
+  // On a phone, a date-sorted list gets one heading per day instead of a date on every row.
+  const byDay = isPhone && txnSort.field === 'date';
   const openPasskeys = () => window.parent.postMessage({ type: 'pf:open-passkeys' }, '*');
 
   return (
@@ -3777,7 +3779,7 @@ export const AppView: React.FC = () => {
                 onSort={sortTxns}
               />
               <div className="pf-table-wrap">
-                <table className="pf-table pf-stack pf-stack-sort pf-txn">
+                <table className={`pf-table pf-stack pf-stack-sort pf-txn ${byDay ? 'pf-by-day' : ''}`}>
                   <thead>
                     <tr>
                       <th style={{ width: 28 }}>
@@ -3845,9 +3847,14 @@ export const AppView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {txnRows.map((t) => (
+                    {txnRows.map((t, i) => (
+                      <React.Fragment key={t.transactionId}>
+                      {byDay && t.date !== txnRows[i - 1]?.date && (
+                        <tr className="pf-day">
+                          <td colSpan={6}>{friendlyDate(t.date)}</td>
+                        </tr>
+                      )}
                       <tr
-                        key={t.transactionId}
                         role="button"
                         tabIndex={0}
                         className="pf-table-row-clickable"
@@ -3897,7 +3904,7 @@ export const AppView: React.FC = () => {
                           )}
                         </td>
                         <td style={{ color: 'var(--pf-text-muted)', fontSize: 12 }}>
-                          {t.institutionName} · {t.accountName}
+                          {isPhone ? t.accountName : `${t.institutionName} · ${t.accountName}`}
                         </td>
                         <td>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
@@ -3951,6 +3958,7 @@ export const AppView: React.FC = () => {
                           )}
                         </td>
                       </tr>
+                      </React.Fragment>
                     ))}
                   </tbody>
                 </table>

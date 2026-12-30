@@ -22,8 +22,8 @@ export function InvestmentBalanceSources({ data, formatMoney }: {
 
   return (
     <div className="pf-kpi-sub">
-      <div>Synced via SimpleFIN {formatMoney(synced)}</div>
-      <div>Manual / CSV {formatMoney(manual)}</div>
+      {synced !== 0 && <div>Synced via SimpleFIN {formatMoney(synced)}</div>}
+      {manual !== 0 && <div>Manual / CSV {formatMoney(manual)}</div>}
     </div>
   );
 }

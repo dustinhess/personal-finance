@@ -305,6 +305,10 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
       cancelled = true;
     };
   }, [effectiveSubChangesMonth, data.mode, data.asOf, data.recurringBills, onCallTool]);
+  // An empty current month is not worth a card; an earlier month picked on purpose stays.
+  const nothingNew = effectiveSubChangesMonth === localMonthKey() && !subChangesError
+    && (!subChangesReport || subChangesReport.newSubscriptions.length === 0);
+
   const matchesCadence = (b: RecurringBill) =>
     billCadenceFilter === 'all' || b.cadence === billCadenceFilter;
 
@@ -1226,7 +1230,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Summary KPIs */}
-      <div className="pf-kpi-grid" style={{ marginBottom: 0 }}>
+      <div className="pf-kpi-grid pf-bill-totals" style={{ marginBottom: 0 }}>
         <div className="pf-kpi">
           <div className="pf-kpi-label">Est. Monthly Bills</div>
           <div className="pf-kpi-value">{fmtMoney(totalMonthly)}</div>
@@ -2033,7 +2037,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
       )}
 
       {/* Inactive Bills (No Charge in Over 1 Month) */}
-      <div className="pf-card">
+      {inactiveBills.length > 0 && <div className="pf-card">
         <div
           className="pf-card-header"
           style={{ marginBottom: inactiveCollapsed ? 0 : undefined }}
@@ -2083,13 +2087,13 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
             )}
           </div>
         )}
-      </div>
+      </div>}
           </>
         );
       })()}
 
       {/* Subscription Changes (New) */}
-      <div className="pf-card">
+      {!nothingNew && <div className="pf-card">
         <div
           className="pf-card-header"
           style={{ flexWrap: 'wrap', gap: 8, marginBottom: subChangesCollapsed ? 0 : undefined }}
@@ -2183,10 +2187,10 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
             )}
           </div>
         )}
-      </div>
+      </div>}
 
       {/* Decision History & Saved Rules */}
-      <div className="pf-card">
+      {decisions.length > 0 && <div className="pf-card">
         <div
           className="pf-card-header pf-wrap"
           style={{ marginBottom: decisionHistoryCollapsed ? 0 : undefined }}
@@ -2373,7 +2377,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
         )}
           </div>
         )}
-      </div>
+      </div>}
     </div>
   );
 };

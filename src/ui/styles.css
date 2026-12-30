@@ -3076,3 +3076,72 @@ body,
     vertical-align: middle;
   }
 }
+
+/* Phone: day headings, bill totals in one row, and the Safe-to-Pay details button. */
+@media (max-width: 640px) {
+  .pf-stack.pf-txn tbody tr.pf-day {
+    display: block;
+    margin: 6px 0 2px;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .pf-table.pf-stack.pf-txn tbody tr.pf-day td {
+    display: block;
+    padding: 0 4px !important;
+    color: var(--pf-text-muted);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .pf-stack.pf-txn.pf-by-day tbody tr:not(.pf-day) {
+    grid-template-columns: 44px auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'check merchant merchant amount'
+      'check category account account';
+  }
+
+  .pf-txn.pf-by-day tbody tr:not(.pf-day) td:nth-child(2) {
+    display: none;
+  }
+
+  .pf-kpi-grid.pf-bill-totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .pf-bill-totals .pf-kpi {
+    padding: 8px;
+  }
+
+  .pf-bill-totals .pf-kpi-label {
+    font-size: 10.5px;
+  }
+
+  .pf-bill-totals .pf-kpi-value {
+    font-size: clamp(13px, 3.8vw, 17px);
+  }
+
+  .pf-bill-totals .pf-kpi-sub {
+    display: none;
+  }
+
+  .pf-stp-details {
+    width: 100%;
+    justify-content: center;
+    margin-top: 10px;
+  }
+}
+
+@media (max-width: 640px) {
+  .pf-stp-formula {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .pf-stp-formula-item {
+    min-width: 0;
+    font-size: 11px;
+  }
+}

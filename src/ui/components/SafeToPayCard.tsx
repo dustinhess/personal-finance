@@ -25,6 +25,7 @@ import type {
   SafeToPaySummary,
 } from '../../server/types.js';
 import { isBool, usePersistedState } from '../uiPrefs.js';
+import { usePhone } from '../usePhone.js';
 
 // ---------------------------------------------------------------------------
 // Formatting Helpers
@@ -92,6 +93,10 @@ export const SafeToPayCard: React.FC<SafeToPayCardProps> = ({
   onOpenIncomeTab,
 }) => {
   const [showEditor, setShowEditor] = useState(false);
+  // On a phone the notes and breakdowns wait behind Details, so the accounts come sooner.
+  const isPhone = usePhone();
+  const [showDetails, setShowDetails] = useState(false);
+  const details = !isPhone || showDetails;
   const [showOutflows, setShowOutflows] = usePersistedState<boolean>(
     'safeToPay.showOutflows',
     true,
@@ -282,7 +287,7 @@ export const SafeToPayCard: React.FC<SafeToPayCardProps> = ({
               <strong>{fmtMoney(safeToPay.upcomingCheckingOutflows)}</strong>
             </div>
           </div>
-          {onOpenIncomeTab && (
+          {onOpenIncomeTab && details && (
             <div style={{ marginTop: 10, fontSize: 11.5, color: 'var(--pf-text-subtle)', display: 'flex', alignItems: 'center', gap: 8 }}>
               <span>Pay-period schedule is configured on the Income tab.</span>
               <button
@@ -297,7 +302,7 @@ export const SafeToPayCard: React.FC<SafeToPayCardProps> = ({
         </div>
       )}
 
-      {uncertain && (
+      {uncertain && details && (
         <div className="pf-banner pf-banner-warn" style={{ marginTop: 10 }}>
           <div>
             Some banks supplied only a current balance. The checking estimate reserves{' '}
@@ -319,7 +324,7 @@ export const SafeToPayCard: React.FC<SafeToPayCardProps> = ({
       )}
 
       {/* Unconfigured Buffer Callout */}
-      {!safeToPay.hasConfiguredBuffer && !showEditor && (
+      {!safeToPay.hasConfiguredBuffer && !showEditor && details && (
         <div className="pf-banner pf-banner-info" style={{ marginTop: 10, marginBottom: 0 }}>
           <div style={{ flex: 1 }}>
             No checking or savings low-balance buffers set yet. Configure a buffer floor to protect
@@ -440,7 +445,19 @@ export const SafeToPayCard: React.FC<SafeToPayCardProps> = ({
       )}
 
       {/* Detail Breakdown Grid: Upcoming Checking Outflows + Savings & Credit Cards */}
-      <div className="pf-stp-grid">
+      {isPhone && (
+        <button
+          type="button"
+          className="pf-btn pf-btn-sm pf-stp-details"
+          aria-expanded={showDetails}
+          onClick={() => setShowDetails((v) => !v)}
+        >
+          {showDetails ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          {showDetails ? 'Fewer details' : uncertain ? 'Details (balances are estimates)' : 'Details'}
+        </button>
+      )}
+
+      {details && <div className="pf-stp-grid">
         {/* Upcoming Checking Outflows */}
         <div className="pf-stp-panel">
           <button
@@ -541,7 +558,7 @@ export const SafeToPayCard: React.FC<SafeToPayCardProps> = ({
             </div>
           )}
         </div>
-      </div>
+      </div>}
     </section>
   );
 };

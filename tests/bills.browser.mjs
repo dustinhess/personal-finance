@@ -61,6 +61,21 @@ for (const theme of ['light', 'dark']) {
       categoryOverridden: true,
     });
 
+    // A bill that stopped charging, so the Inactive Bills card has something to show.
+    for (const daysAgo of [140, 110, 80]) {
+      store.upsertTransaction({
+        transactionId: `lapsed_${daysAgo}`,
+        accountId: account.accountId,
+        itemId: account.itemId,
+        name: 'Lapsed Gym',
+        merchantName: 'Lapsed Gym',
+        date: isoOffset(-daysAgo),
+        amount: -30,
+        category: 'Subscriptions',
+        categoryOverridden: true,
+      });
+    }
+
     const browser = await chromium.launch({ channel: 'chrome', headless: true });
     t.after(() => browser.close());
     const page = await browser.newPage();
@@ -142,6 +157,19 @@ for (const theme of ['light', 'dark']) {
     await modal.getByRole('button', { name: 'Close details' }).click();
     await modal.waitFor({ state: 'hidden' });
 
+    const assertCollapses = async (heading, body) => {
+      const card = f.locator('.pf-card').filter({ has: f.getByRole('heading', { name: heading }) });
+      const headingBtn = card.getByRole('heading', { name: heading }).getByRole('button');
+      assert.equal(await headingBtn.getAttribute('aria-expanded'), 'true');
+      await card.locator(body).waitFor({ state: 'visible' });
+      await headingBtn.click();
+      await card.locator(body).waitFor({ state: 'hidden' });
+      assert.equal(await headingBtn.getAttribute('aria-expanded'), 'false');
+      await headingBtn.click();
+      await card.locator(body).waitFor({ state: 'visible' });
+      assert.equal(await headingBtn.getAttribute('aria-expanded'), 'true');
+    };
+
     // 2. Suggested Bills shows both items; Confirm moves Annual Club Fee to Active Bills.
     const clubRow = f.locator('tr', { hasText: 'Annual Club Fee' }).first();
     await clubRow.waitFor({ state: 'visible' });
@@ -160,6 +188,8 @@ for (const theme of ['light', 'dark']) {
     await clubChange.waitFor({ state: 'visible' });
     assert.deepEqual((await clubChange.getByRole('cell').allTextContents()).slice(-2), ['$150.00', '$12.50']);
 
+    await assertCollapses('Subscription Changes', '#pf-sub-changes-body');
+
     // 3. Dismiss hides Local Water District and removes the Suggested Bills card.
     const districtRow = f.locator('tr', { hasText: 'Local Water District' }).first();
     await districtRow.waitFor({ state: 'visible' });
@@ -170,7 +200,8 @@ for (const theme of ['light', 'dark']) {
     // 4. Reset All clears both saved decisions and brings Suggested Bills back.
     await f.getByRole('button', { name: 'Reset All' }).click();
     await f.getByRole('button', { name: 'Confirm Reset (2)' }).click();
-    await f.getByText('0 saved').waitFor({ state: 'visible' });
+    // With nothing saved, the history card leaves the page.
+    await f.getByRole('heading', { name: /Decision History/ }).waitFor({ state: 'hidden' });
     await f.getByText('2 to review').waitFor({ state: 'visible' });
 
     // 5. Large Bills tab cards are collapsible and expand back on toggle.
@@ -179,20 +210,10 @@ for (const theme of ['light', 'dark']) {
       { heading: 'Recurring Bills', body: '#pf-recurring-bills-body' },
       { heading: 'Suggested Bills', body: '#pf-suggested-bills-body' },
       { heading: 'Inactive Bills', body: '#pf-inactive-bills-body' },
-      { heading: 'Subscription Changes', body: '#pf-sub-changes-body' },
     ];
-    for (const { heading, body } of collapsibleCards) {
-      const card = f.locator('.pf-card').filter({ has: f.getByRole('heading', { name: heading }) });
-      const headingBtn = card.getByRole('heading', { name: heading }).getByRole('button');
-      assert.equal(await headingBtn.getAttribute('aria-expanded'), 'true');
-      await card.locator(body).waitFor({ state: 'visible' });
-      await headingBtn.click();
-      await card.locator(body).waitFor({ state: 'hidden' });
-      assert.equal(await headingBtn.getAttribute('aria-expanded'), 'false');
-      await headingBtn.click();
-      await card.locator(body).waitFor({ state: 'visible' });
-      assert.equal(await headingBtn.getAttribute('aria-expanded'), 'true');
-    }
+    for (const { heading, body } of collapsibleCards) await assertCollapses(heading, body);
+    // Nothing is new this month once the decisions are reset, so that card leaves the page.
+    await f.getByRole('heading', { name: 'Subscription Changes' }).waitFor({ state: 'hidden' });
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
   });

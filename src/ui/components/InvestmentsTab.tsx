@@ -200,6 +200,15 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
   const [savingsRetry, setSavingsRetry] = useState(0);
   const savingsCacheRef = useRef<Map<string, InvestmentSavingsSummary>>(new Map());
 
+  // Without positions (manual balances only), sections that have nothing to show are left out.
+  // They stay once a different period is picked, so its controls do not vanish.
+  const noPositions = data.holdings.length === 0;
+  const emptyPerformance = noPositions && selectedPeriod === '90d' && !historyError
+    && performance !== null && performance.points.length < 2;
+  const emptySavings = noPositions && savingsWindow === '6m' && !savingsError && savingsSummary !== null
+    && savingsSummary.contributionCount === 0 && savingsSummary.withdrawalCount === 0;
+  const shownAllocMode = noPositions ? 'accountType' : allocMode;
+
   // Collapsible states for Investments tab cards
   const [performanceCollapsed, setPerformanceCollapsed] = usePersistedState<boolean>(
     'investments.performanceCollapsed',
@@ -600,11 +609,13 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
           <InvestmentBalanceSources data={data} formatMoney={fmtMoney} />
           {accountFilter !== 'all' && <div className="pf-kpi-sub">Total across all investment accounts</div>}
         </div>
+        {!noPositions && (
         <div className="pf-kpi">
           <div className="pf-kpi-label">Tracked Holdings Value</div>
           <div className="pf-kpi-value">{fmtMoney(totals.marketValue)}</div>
           <div className="pf-kpi-sub">{sortedRows.length} positions shown · position data only</div>
         </div>
+        )}
         {totals.hasDayChange && (
           <div className="pf-kpi">
             <div className="pf-kpi-label">Day&apos;s Change</div>
@@ -634,7 +645,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
       </div>
 
       {/* Investment Performance Over Time */}
-      {onLoadInvestmentHistory && (
+      {onLoadInvestmentHistory && !emptyPerformance && (
         <div className="pf-card" style={{ marginBottom: 16 }}>
           <div
             className="pf-card-header"
@@ -1001,7 +1012,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
       )}
 
       {/* Monthly Saving Summary */}
-      {(savingsSummary || onLoadInvestmentSavings) && (
+      {(savingsSummary || onLoadInvestmentSavings) && !emptySavings && (
         <div className="pf-card" style={{ marginBottom: 16 }}>
           <div
             className="pf-card-header"
@@ -1415,7 +1426,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
           {(filteredHoldings.length > 0 || subtypeBreakdown.length > 0) && (() => {
             const palette = ['#10b981', '#6366f1', '#0ea5e9', '#f59e0b', '#ec4899', '#14b8a6', '#8b5cf6', '#64748b'];
             const rawSlices: Array<{ label: string; value: number }> =
-              allocMode === 'ticker'
+              shownAllocMode === 'ticker'
                 ? (() => {
                     const m = new Map<string, number>();
                     for (const h of filteredHoldings) {
@@ -1465,28 +1476,28 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                     </button>
                   </h3>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                    <div className="pf-period-bar">
+                    {!noPositions && <div className="pf-period-bar">
                       <button
                         type="button"
-                        className={`pf-btn pf-btn-sm ${allocMode === 'ticker' ? 'pf-btn-primary' : ''}`}
+                        className={`pf-btn pf-btn-sm ${shownAllocMode === 'ticker' ? 'pf-btn-primary' : ''}`}
                         onClick={() => setAllocMode('ticker')}
                       >
                         By Ticker
                       </button>
                       <button
                         type="button"
-                        className={`pf-btn pf-btn-sm ${allocMode === 'accountType' ? 'pf-btn-primary' : ''}`}
+                        className={`pf-btn pf-btn-sm ${shownAllocMode === 'accountType' ? 'pf-btn-primary' : ''}`}
                         onClick={() => setAllocMode('accountType')}
                       >
                         By Account Type
                       </button>
-                    </div>
+                    </div>}
                   </div>
                 </div>
                 {!allocationCollapsed && (
                   <div id="pf-inv-allocation-body">
                 <div className="pf-kpi-sub" style={{ marginBottom: 8 }}>
-                  {allocMode === 'ticker'
+                  {shownAllocMode === 'ticker'
                     ? 'Uses tracked positions with positive market value. Manual account balances appear under By Account Type.'
                     : 'Uses saved balances for synced and manual investment accounts in the account filter.'}
                 </div>
@@ -1612,6 +1623,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
         </div>
       )}
 
+      {!noPositions && (
       <div className="pf-card">
         <div
           className="pf-card-header"
@@ -1926,6 +1938,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };
