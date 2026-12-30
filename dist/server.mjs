@@ -180989,8 +180989,8 @@ function buildPwaHostHtml() {
             meta.textContent = pk.lastUsedAt
               ? 'Last used ' + new Date(pk.lastUsedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) +
                 (pk.lastVerified === true
-                  ? ' \xB7 passkey reported it verified you'
-                  : pk.lastVerified === false ? ' \xB7 passkey did not report verifying you' : '')
+                  ? ' \xB7 passkey reported user verification'
+                  : pk.lastVerified === false ? ' \xB7 passkey did not report user verification' : '')
               : 'Added ' + new Date(pk.createdAt).toLocaleDateString() + ' \xB7 not used yet';
             info.append(title, meta);
             row.appendChild(info);

@@ -536,7 +536,7 @@ for (const theme of ['light', 'dark']) {
 
       // A device that cannot confirm the check is refused, with a clear reason.
       await openAccess(frame);
-      await page.getByText(/passkey reported it verified you/).waitFor();
+      await page.getByText(/passkey reported user verification/).waitFor();
       await page.screenshot({ path: join(SHOTS, `pwa-passkey-history-${device.name}-${theme}.png`) });
       await page.getByLabel('Lock when idle').selectOption('0');
       await page.getByText('The idle lock is off.').waitFor();
