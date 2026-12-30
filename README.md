@@ -50,7 +50,7 @@ Then:
 To build the image yourself instead, clone the repository (the built `dist/` is committed, so Node.js is not needed) and run:
 
 ```bash
-podman build --format docker --file Containerfile --tag personal-finance .
+podman build --no-cache --format docker --file Containerfile --tag personal-finance .
 ```
 
 Then use `personal-finance` in place of the `ghcr.io/...` image name above.
@@ -67,7 +67,9 @@ podman rm --force personal-finance
 
 ### Health checks
 
-The image defines a health check that polls `/healthz` every 30 seconds using Node. The Alpine runtime includes Node, timezone data and the shell tools needed for volume backups. It runs as UID/GID 1000 and excludes npm and Yarn. Podman keeps it only for images built in Docker format, which the published image and the `--format docker` build above both are. To be sure it applies (or to tune it), pass the check explicitly:
+The runtime uses Debian 13 (Trixie) and runs as UID/GID 1000. The build applies available Debian updates, then copies Node, its libraries, timezone data, package records and the shell tools needed for volume backups into a minimal image. It omits npm, Yarn, APT and the system SQLite library.
+
+The image defines a health check that polls `/healthz` every 30 seconds using Node. Podman keeps it only for images built in Docker format, which the published image and the `--format docker` build above both are. To be sure it applies (or to tune it), pass the check explicitly:
 
 ```bash
 podman run --detach --name personal-finance --restart unless-stopped \
