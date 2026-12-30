@@ -3043,3 +3043,36 @@ body,
   min-height: 40px;
   justify-content: center;
 }
+
+/* Touch: a long press or a slow scroll must not select whole lists. Text stays selectable in
+   detail views, messages and fields, where copying it is useful. */
+@media (pointer: coarse) {
+  .pf-shell {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  .pf-shell :is(.pf-modal, .pf-banner, input, textarea, pre, code) {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+}
+
+/* Long names and large amounts on a phone. */
+@media (max-width: 640px) {
+  .pf-kpi-value {
+    font-size: clamp(15px, 4.4vw, 20px);
+    overflow-wrap: anywhere;
+  }
+
+  .pf-txn td:nth-child(5) .pf-badge {
+    display: inline-block;
+    max-width: 130px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+  }
+}

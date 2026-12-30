@@ -358,7 +358,7 @@ export function BudgetsCard(props: BudgetsCardProps) {
                     {annual && <span className="pf-badge pf-badge-neutral">Annual</span>}
                     {b.rollover && <span className="pf-badge pf-badge-neutral">Rollover</span>}
                   </span>
-                  <span style={{ textAlign: 'right' }}>
+                  <span style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <strong className={b.overBudget ? 'pf-danger-text' : ''}>
                       {b.overBudget ? `${fmtMoney(b.periodSpent - b.periodLimit)} over` : `${fmtMoney(b.periodLimit - b.periodSpent)} left`}
                     </strong>{' '}

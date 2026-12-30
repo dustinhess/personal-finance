@@ -162675,6 +162675,7 @@ function capDashboardPayloadSize(payload, limit = DASHBOARD_PAYLOAD_LIMIT) {
   }
   return payload;
 }
+var usd = (n) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 var FinanceStore = class {
   db;
   masterKey;
@@ -168233,7 +168234,7 @@ var FinanceStore = class {
           severity: "warn",
           category: "price_hike",
           title: `${b.merchantName} price increased +${b.priceChangePct}%`,
-          detail: `Latest charge $${b.latestAmount.toFixed(2)} vs. previous $${(b.previousAmount ?? 0).toFixed(2)}.`,
+          detail: `Latest charge ${usd(b.latestAmount)} vs. previous ${usd(b.previousAmount ?? 0)}.`,
           actionTab: "subscriptions"
         });
       }
@@ -168247,7 +168248,7 @@ var FinanceStore = class {
           severity: "danger",
           category: "budget",
           title: `${bud.category} budget exceeded (${bud.pctUsed.toFixed(0)}%)`,
-          detail: `Spent $${bud.periodSpent.toFixed(2)} of $${bud.periodLimit.toFixed(2)} this ${annual ? "year" : "month"}.`,
+          detail: `Spent ${usd(bud.periodSpent)} of ${usd(bud.periodLimit)} this ${annual ? "year" : "month"}.`,
           actionTab: "spending"
         });
       } else if (bud.pctUsed >= 85 && bud.pctUsed > bud.pacingPct + 10) {
@@ -168256,7 +168257,7 @@ var FinanceStore = class {
           severity: "warn",
           category: "budget",
           title: `${bud.category} budget pacing high (${bud.pctUsed.toFixed(0)}%)`,
-          detail: `$${bud.remaining.toFixed(2)} remaining with ${(100 - bud.pacingPct).toFixed(0)}% of the ${annual ? "year" : "month"} left.`,
+          detail: `${usd(bud.remaining)} remaining with ${(100 - bud.pacingPct).toFixed(0)}% of the ${annual ? "year" : "month"} left.`,
           actionTab: "spending"
         });
       }
@@ -168272,8 +168273,8 @@ var FinanceStore = class {
           id: `buffer_low_${buf.accountId}`,
           severity: "danger",
           category: "buffer",
-          title: `${buf.name} below low buffer ($${buf.bufferLow.toFixed(2)})`,
-          detail: `Balance $${buf.balance.toFixed(2)} is $${deficit.toFixed(2)} under your configured buffer.`,
+          title: `${buf.name} below low buffer (${usd(buf.bufferLow)})`,
+          detail: `Balance ${usd(buf.balance)} is ${usd(deficit)} under your configured buffer.`,
           actionTab: "overview"
         });
       }
@@ -168283,8 +168284,8 @@ var FinanceStore = class {
         id: "upcoming_dips_checking_buffer",
         severity: "warn",
         category: "buffer",
-        title: `Upcoming outflows ($${safeToPay.upcomingCheckingOutflows.toFixed(2)}) dip into checking buffer`,
-        detail: `Projected checking ($${safeToPay.projectedCheckingAfterOutflows.toFixed(2)}) falls $${safeToPay.checkingBufferShortfall.toFixed(2)} below your $${safeToPay.checkingBufferTotal.toFixed(2)} buffer through ${safeToPay.windowEndDate}.`,
+        title: `Upcoming outflows (${usd(safeToPay.upcomingCheckingOutflows)}) dip into checking buffer`,
+        detail: `Projected checking (${usd(safeToPay.projectedCheckingAfterOutflows)}) falls ${usd(safeToPay.checkingBufferShortfall)} below your ${usd(safeToPay.checkingBufferTotal)} buffer through ${safeToPay.windowEndDate}.`,
         actionTab: "overview"
       });
     }
@@ -168293,8 +168294,8 @@ var FinanceStore = class {
         id: "bills_exceed_checking",
         severity: "warn",
         category: "bills",
-        title: `Upcoming checking outflows ($${safeToPay.upcomingCheckingOutflows.toFixed(2)}) exceed checking`,
-        detail: `Checking balance is $${safeToPay.checkingAvailable.toFixed(2)} with bills and transfers due through ${safeToPay.windowEndDate}.`,
+        title: `Upcoming checking outflows (${usd(safeToPay.upcomingCheckingOutflows)}) exceed checking`,
+        detail: `Checking balance is ${usd(safeToPay.checkingAvailable)} with bills and transfers due through ${safeToPay.windowEndDate}.`,
         actionTab: "subscriptions"
       });
     }
@@ -168332,7 +168333,7 @@ var FinanceStore = class {
           id: `large_${t.transactionId}`,
           severity: "info",
           category: "large_charge",
-          title: `Large ${t.category} charge: ${t.merchantName} ($${abs.toFixed(2)})`,
+          title: `Large ${t.category} charge: ${t.merchantName} (${usd(abs)})`,
           detail: `On ${t.date} \u2014 ${(abs / avg).toFixed(1)}x your $${avg.toFixed(0)} category average.`,
           actionTab: "transactions"
         });

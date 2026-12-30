@@ -1051,7 +1051,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                     <div className="pf-detail-section-header">
                       <span>
                         Recent History with {txn.merchantName} ({txnContext.sameMerchant.length}{' '}
-                        txns)
+                        {txnContext.sameMerchant.length === 1 ? 'txn' : 'txns'})
                       </span>
                       <span className="pf-amount">
                         Net {fmtMoney(txnContext.totalAmount, true)}

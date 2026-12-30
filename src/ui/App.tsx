@@ -2785,6 +2785,7 @@ export const AppView: React.FC = () => {
                                       fontWeight: 500,
                                       marginLeft: 6,
                                       fontSize: 12,
+                                      whiteSpace: 'nowrap',
                                     }}
                                   >
                                     •••• {acc.mask}
@@ -2983,16 +2984,10 @@ export const AppView: React.FC = () => {
                       title="Click to inspect transaction details"
                     >
                       <div style={{ minWidth: 0 }}>
-                        <div
-                          style={{
-                            fontWeight: 600,
-                            fontSize: 12.5,
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {t.merchantName}
+                        <div style={{ display: 'flex', alignItems: 'center', fontWeight: 600, fontSize: 12.5 }}>
+                          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {t.merchantName}
+                          </span>
                           {t.pending && (
                             <span
                               className="pf-badge pf-badge-demo"
@@ -4313,8 +4308,8 @@ export const AppView: React.FC = () => {
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                           <span className="pf-dot" style={{ background: cat.color }} />
                           {cat.category}
-                          <span style={{ color: 'var(--pf-text-subtle)', fontWeight: 400 }}>
-                            ({cat.count} txns)
+                          <span style={{ color: 'var(--pf-text-subtle)', fontWeight: 400, whiteSpace: 'nowrap' }}>
+                            ({cat.count} {cat.count === 1 ? 'txn' : 'txns'})
                           </span>
                           {cat.changePct != null && (
                             <span
