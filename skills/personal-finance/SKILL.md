@@ -12,7 +12,7 @@ Query a self-hosted Personal Finance server from any AI assistant or shell.
 Before connecting to `/mcp`, the server owner creates a key under **Manage Access → Tool Access** in the web app (read-only or read/write). Use it wherever this skill says `PF_MCP_KEY` or `token`.
 
 1. **Bundled CLI (default when no MCP server is attached):**
-   Run `scripts/pf.mjs` inside this skill directory (requires Node.js 22+, zero external dependencies). It reads `~/.config/personal-finance/remote.json` (mode `0600` on POSIX) or `PF_REMOTE_URL` + `PF_MCP_KEY`.
+   Run `scripts/pf.mjs` inside this skill directory (requires Node.js 22+, zero external dependencies). It reads `~/.config/personal-finance/remote.json` (mode `0600` on POSIX) or `PF_REMOTE_URL` + `PF_MCP_KEY`. Non-loopback `http://` URLs are rejected by default—use `https://`, or set `PF_ALLOW_INSECURE_HTTP=1` to override.
    ```bash
    node <skill-dir>/scripts/pf.mjs health
    node <skill-dir>/scripts/pf.mjs tools

@@ -726,7 +726,7 @@ function buildPwaHostHtml(): string {
             <div id="idle-status-text" class="toggle-sub">Off.</div>
             <details>
               <summary>About passkey prompts</summary>
-              <p>Whether you see a fingerprint, face or PIN prompt depends on where the passkey is saved. Enabling verification or choosing a lock time asks you to confirm with your current passkey.</p>
+              <p>Whether you see a fingerprint, face or PIN prompt depends on where the passkey is saved. Changing or turning off verification or the idle lock asks you to confirm with your current passkey, and when sign-in verification is on, creating owner invites, creating or rotating Read / Write MCP keys, and removing owner passkeys do too.</p>
             </details>
             </div>
             </div>
@@ -1030,12 +1030,13 @@ function buildPwaHostHtml(): string {
             body: JSON.stringify({ target, minutes }),
           });
           let cred;
+          const suffix = target === 'privilege' ? ' Nothing was changed.' : ', so the setting was not changed.';
           try {
             cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
           } catch {
-            throw new Error('The passkey did not verify you (or the prompt was cancelled), so the setting was not changed.');
+            throw new Error('The passkey did not verify you (or the prompt was cancelled)' + suffix);
           }
-          if (!cred) throw new Error('The check was cancelled, so the setting was not changed.');
+          if (!cred) throw new Error('The check was cancelled' + suffix);
           return apiJson('/auth/uv/verify', {
             method: 'POST',
             body: JSON.stringify({ target, challengeId, response: serializeCredential(cred) }),

@@ -84,6 +84,8 @@ podman run --detach --name personal-finance --restart unless-stopped \
 
 See the result with `podman ps` (the status column shows `healthy` or `unhealthy`), `podman healthcheck run personal-finance` (exit code 0 means healthy) or `podman inspect --format '{{.State.Health.Status}}' personal-finance`.
 
+For a more locked-down container, you can also pass `--read-only --tmpfs /tmp:rw,noexec,nosuid --cap-drop=ALL --security-opt=no-new-privileges:true` (the app only needs write access to `/data` and `/tmp`).
+
 `/healthz` only confirms the server is responding. Check the dashboard for sync errors and balance freshness.
 
 To run it as a systemd service, save this as `~/.config/containers/systemd/personal-finance.container` (rootless) and run `systemctl --user daemon-reload && systemctl --user start personal-finance`:
@@ -178,8 +180,8 @@ Set these with `--env` on `podman run`.
 | `PF_RP_ID` | `PF_ORIGIN` hostname | WebAuthn relying party ID. |
 | `PF_DATA_DIR` | `/data` | Directory holding `finance.db` and `.master.key`. |
 | `PF_HTTP_HOST` / `PF_HTTP_PORT` | `0.0.0.0` / `3847` | Listen address inside the container. |
-| `PF_SESSION_DAYS` | `30` | Rolling session lifetime in days (1–365). Shortening it also caps existing cookies from their last issuance. |
-| `PF_SESSION_SECRET` | generated | Optional session signing secret. Otherwise one is stored in SQLite. |
+| `PF_SESSION_DAYS` | `30` | Rolling session lifetime in days (1–365). Sessions stop refreshing while idle-locked and expire after an absolute cap of 90 days or `3× PF_SESSION_DAYS`, whichever is longer. Shortening it also caps existing cookies from their last issuance. |
+| `PF_SESSION_SECRET` | generated | Optional session signing secret (must be at least 16 characters; shorter values prevent startup). Otherwise one is stored in SQLite. |
 
 A bind mount instead of a named volume must be writable by the container user (UID 1000).
 
@@ -187,11 +189,11 @@ A bind mount instead of a named volume must be writable by the container user (U
 
 Under **Manage Access → People Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. **Remove** on a passkey ends its sessions and revokes the MCP keys it created, **Revoke** cancels a link that has not been used, and both ask for a second tap. The last owner passkey cannot be removed. To add a passkey for yourself, choose **Add passkey on this device**.
 
-**Require passkey verification at sign-in (off by default).** In **Manage Access → Sign-in security**, owners can require all passkeys to report user verification during registration and sign-in. Turning this on requires proof from your current passkey. Existing sessions stay signed in. Earlier versions’ retired verification setting is ignored. Check that everyone has a compatible passkey before enabling it, including read-only users.
+**Require passkey verification at sign-in (off by default).** In **Manage Access → Sign-in security**, owners can require all passkeys to report user verification during registration and sign-in. Turning this on or off requires proof from your current passkey, and when it is on, creating owner invites, creating or rotating Read / Write MCP keys, and removing owner passkeys also require recent passkey confirmation. Existing sessions stay signed in. Earlier versions’ retired verification setting is ignored. Check that everyone has a compatible passkey before enabling it, including read-only users.
 
-**Lock when idle (30 minutes by default).** Owners can select 5, 15 or 30 minutes, or Off. Upgrades preserve saved choices, including Off. The server blocks dashboard data when the session locks. Unlocking restores your place. Taps, typing and scrolling postpone the lock. Background refreshes do not. The lock covers both roles and leaves MCP clients unaffected.
+**Lock when idle (30 minutes by default).** Owners can select 5, 15 or 30 minutes, or Off. Upgrades preserve saved choices, including Off. The server blocks dashboard data and `/app` when the session locks, and stops refreshing the session cookie until unlocked. Unlocking restores your place. Taps, typing and scrolling postpone the lock. Background refreshes do not. The lock covers both roles and leaves MCP clients unaffected.
 
-Choosing a lock time and unlocking both require a verified passkey, even when sign-in verification is off. The passkey provider decides whether to prompt for a fingerprint, face or PIN. An unlocked password manager may report verification without another prompt. If your passkey cannot unlock the dashboard and sign-in verification is off, sign out and sign back in.
+Choosing, changing or turning off a lock time and unlocking all require a verified passkey, even when sign-in verification is off. The passkey provider decides whether to prompt for a fingerprint, face or PIN. An unlocked password manager may report verification without another prompt. If your passkey cannot unlock the dashboard and sign-in verification is off, sign out and sign back in.
 
 If you lose access to a compatible passkey, run this on the host to turn off the extra sign-in requirement while keeping registered passkeys and the idle lock:
 
@@ -277,7 +279,7 @@ The archive is **not encrypted**. Anyone who has it can read your financial reco
 - **Read-only:** SimpleFIN Bridge and this app cannot transfer money or modify bank accounts.
 - **Dashboard isolation:** the web dashboard exchanges navigation and access-panel messages only with its same-origin parent. Serve the sign-in page and dashboard through the same HTTPS origin.
 - **Storage:** the SimpleFIN access URL is encrypted with AES-256-GCM using `/data/.master.key`. The SQLite records are readable by anyone with file access, so protect the whole data volume and every backup.
-- **AI access:** `/mcp` is off until an owner creates a key under **Manage Access → Tool Access**. Each key is shown once, stored only as a hash, is **Read-only** or **Read / Write**, and stops working as soon as you revoke it, remove the passkey that created it or choose **Sign out all devices**. Keys made by earlier versions have no recorded creator, so removing any owner passkey revokes them. After 20 wrong guesses in a minute, further wrong keys get `429 Too Many Requests` until the minute passes (a correct key keeps working). Treat a key as access to your financial records. Restoring an older backup also restores the keys it held, so check the list afterward.
+- **AI access:** `/mcp` is off until an owner creates a key under **Manage Access → Tool Access**. Each key is shown once, stored only as a hash, is **Read-only** or **Read / Write**, and stops working as soon as you revoke it, remove the passkey that created it or choose **Sign out all devices**. Keys made by earlier versions have no recorded creator, so removing any owner passkey revokes them. After 20 failed attempts from the same IP in a minute, further `/mcp` requests from that IP get `429 Too Many Requests` before any key is checked until the minute passes. Public `/auth/*` endpoints are also rate-limited per IP (60 requests per minute). Treat a key as access to your financial records. Restoring an older backup also restores the keys it held, so check the list afterward.
 - **Your own data stays yours:** share only synthetic examples in issues and pull requests. Keep statements, exports, backups, debug logs, enrollment links and screenshots of live data out of Git, and keep query strings out of reverse proxy logs.
 
 ## AI assistants (optional)
@@ -318,7 +320,7 @@ Edits are always previewed first (`previewId`) and applied only with `confirm: t
 <details>
 <summary>Alternatives: command-line skill or stdio proxy</summary>
 
-Both use a key from the app: set `PF_REMOTE_URL` plus `PF_MCP_KEY` on the client machine, or a mode-`0600` `~/.config/personal-finance/remote.json` (they refuse group- or world-readable files):
+Both use a key from the app: set `PF_REMOTE_URL` plus `PF_MCP_KEY` on the client machine, or a mode-`0600` `~/.config/personal-finance/remote.json` (they refuse group- or world-readable files). Non-loopback `http://` URLs are rejected by default—use `https://`, or set `PF_ALLOW_INSECURE_HTTP=1` to override.
 
 ```bash
 (

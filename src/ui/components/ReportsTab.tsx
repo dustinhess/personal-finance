@@ -169,8 +169,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({ mode, asOf, callServerTo
           }
         }
         setLastSavedPath(savedPath);
-        notify(savedPath ? 'info' : 'warn', savedPath ? `Report saved to ${savedPath}`
-          : `Could not save on the server. Check browser downloads for ${fileName}.`);
+        notify('info', savedPath ? `Report saved to ${savedPath}` : `Downloaded ${fileName}.`);
       } catch (err) {
         notify('error', `Export failed: ${err instanceof Error ? err.message : String(err)}`);
       } finally {
