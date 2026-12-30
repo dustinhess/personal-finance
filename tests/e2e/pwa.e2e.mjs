@@ -424,6 +424,7 @@ for (const theme of ['light', 'dark']) {
 function ageSessions(dataDir, minutes) {
   const db = new DatabaseSync(join(dataDir, 'finance.db'));
   try {
+    db.exec('PRAGMA busy_timeout = 5000');
     db.prepare('UPDATE session_activity SET last_active = ?').run(Date.now() - minutes * 60_000);
   } finally {
     db.close();
@@ -433,6 +434,7 @@ function ageSessions(dataDir, minutes) {
 function readActivity(dataDir) {
   const db = new DatabaseSync(join(dataDir, 'finance.db'));
   try {
+    db.exec('PRAGMA busy_timeout = 5000');
     return Number(db.prepare('SELECT MAX(last_active) AS t FROM session_activity').get().t);
   } finally {
     db.close();
