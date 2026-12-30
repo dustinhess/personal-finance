@@ -49,6 +49,8 @@ const ACTIVITY_WRITE_EVERY_MS = 10_000;
 
 export type StepUpTarget = 'idle' | 'unlock';
 const CHALLENGE_TTL_MS = 5 * 60_000;
+/** Cap on unanswered challenges of one sort, so requests without a session cannot fill memory. */
+export const MAX_PENDING_CHALLENGES = 500;
 const ROLLING_REFRESH_AFTER_MS = 24 * 60 * 60_000;
 
 export interface WebAuthConfig {
@@ -237,8 +239,8 @@ export class WebAuthManager {
     return Number.isInteger(raw) && raw >= 0 ? raw : 0;
   }
 
-  public bumpSessionEpoch(): void {
-    this.store.setSetting(SESSION_EPOCH_SETTING, String(this.getSessionEpoch() + 1));
+  public revokeAllAccess(): void {
+    this.store.revokeAllAccess(SESSION_EPOCH_SETTING);
   }
 
   public hasPasskeys(): boolean {
@@ -593,6 +595,11 @@ export class WebAuthManager {
     extra?: { label?: string; role?: PasskeyRole; inviteId?: string; firstRun?: boolean; uvTestCredentialId?: string; uvTarget?: StepUpTarget; uvMinutes?: number; uvSid?: string },
   ): string {
     this.pruneChallenges();
+    // Plain sign-in needs no session, so it has its own cap and cannot push out the others.
+    const isSignIn = (k: string, target?: StepUpTarget) => k === 'authentication' && !target;
+    const signIn = isSignIn(kind, extra?.uvTarget);
+    const same = [...this.challenges].filter(([, c]) => isSignIn(c.kind, c.uvTarget) === signIn);
+    for (const [oldest] of same.slice(0, Math.max(0, same.length - MAX_PENDING_CHALLENGES + 1))) this.challenges.delete(oldest);
     const id = crypto.randomBytes(16).toString('base64url');
     this.challenges.set(id, {
       challenge,

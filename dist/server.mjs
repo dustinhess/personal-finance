@@ -161758,6 +161758,11 @@ var MIGRATIONS = [
         last_used_at TEXT
       );
     `)
+  },
+  {
+    version: 9,
+    name: "owning passkey of each MCP key",
+    up: (db) => db.exec("ALTER TABLE mcp_keys ADD COLUMN created_by TEXT;")
   }
 ];
 var userVersion = (db) => Number(db.prepare("PRAGMA user_version").get().user_version);
@@ -168592,9 +168597,26 @@ var FinanceStore = class {
   isWebSessionRevoked(sessionId) {
     return Boolean(this.db.prepare("SELECT 1 FROM revoked_sessions WHERE session_id = ?").get(sessionId));
   }
+  /**
+   * Removes a passkey together with the MCP keys it created. Removing an owner also revokes keys
+   * from before creators were recorded, since any owner may have made them.
+   */
   deleteWebAuthnCredential(credentialId) {
-    const result = this.db.prepare("DELETE FROM webauthn_credentials WHERE credential_id = ?").run(credentialId);
-    return Number(result.changes) > 0;
+    return this.runInTransaction(() => {
+      const target = this.db.prepare("SELECT role FROM webauthn_credentials WHERE credential_id = ?").get(credentialId);
+      if (!target) return false;
+      this.db.prepare("DELETE FROM mcp_keys WHERE created_by = ?").run(credentialId);
+      if (target.role === "owner") this.db.exec("DELETE FROM mcp_keys WHERE created_by IS NULL");
+      this.db.prepare("DELETE FROM webauthn_credentials WHERE credential_id = ?").run(credentialId);
+      return true;
+    });
+  }
+  /** "Sign out all devices": ends every session and revokes every MCP key. */
+  revokeAllAccess(epochSetting) {
+    this.runInTransaction(() => {
+      this.db.exec("DELETE FROM mcp_keys");
+      this.setSetting(epochSetting, String(Number(this.getSetting(epochSetting) || 0) + 1));
+    });
   }
   clearWebAuthnCredentials() {
     return this.runInTransaction(() => {
@@ -168607,7 +168629,7 @@ var FinanceStore = class {
   }
   // App-generated bearer keys for /mcp. Only the SHA-256 of each key is stored.
   createMcpKey(key) {
-    this.db.prepare("INSERT INTO mcp_keys (key_id, token_hash, label, mode, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, NULL)").run(key.keyId, key.tokenHash, key.label, key.mode, key.createdAt);
+    this.db.prepare("INSERT INTO mcp_keys (key_id, token_hash, label, mode, created_at, last_used_at, created_by) VALUES (?, ?, ?, ?, ?, NULL, ?)").run(key.keyId, key.tokenHash, key.label, key.mode, key.createdAt, key.createdBy ?? null);
   }
   listMcpKeys() {
     const rows = this.db.prepare("SELECT key_id, label, mode, created_at, last_used_at FROM mcp_keys ORDER BY created_at ASC").all();
@@ -179052,6 +179074,7 @@ var IDLE_LOCK_SETTING = "idle_lock_minutes";
 var IDLE_LOCK_CHOICES = [5, 15, 30];
 var ACTIVITY_WRITE_EVERY_MS = 1e4;
 var CHALLENGE_TTL_MS = 5 * 6e4;
+var MAX_PENDING_CHALLENGES = 500;
 var ROLLING_REFRESH_AFTER_MS = 24 * 60 * 6e4;
 function hashInviteToken(rawToken) {
   return crypto5.createHash("sha256").update(rawToken.trim()).digest("hex");
@@ -179144,8 +179167,8 @@ var WebAuthManager = class {
     const raw = Number(this.store.getSetting(SESSION_EPOCH_SETTING));
     return Number.isInteger(raw) && raw >= 0 ? raw : 0;
   }
-  bumpSessionEpoch() {
-    this.store.setSetting(SESSION_EPOCH_SETTING, String(this.getSessionEpoch() + 1));
+  revokeAllAccess() {
+    this.store.revokeAllAccess(SESSION_EPOCH_SETTING);
   }
   hasPasskeys() {
     return this.store.listWebAuthnCredentials().length > 0;
@@ -179433,6 +179456,10 @@ var WebAuthManager = class {
   }
   saveChallenge(kind, challenge, extra) {
     this.pruneChallenges();
+    const isSignIn = (k, target) => k === "authentication" && !target;
+    const signIn = isSignIn(kind, extra?.uvTarget);
+    const same = [...this.challenges].filter(([, c]) => isSignIn(c.kind, c.uvTarget) === signIn);
+    for (const [oldest] of same.slice(0, Math.max(0, same.length - MAX_PENDING_CHALLENGES + 1))) this.challenges.delete(oldest);
     const id = crypto5.randomBytes(16).toString("base64url");
     this.challenges.set(id, {
       challenge,
@@ -179657,12 +179684,12 @@ import crypto6 from "node:crypto";
 var MAX_MCP_KEYS = 20;
 var KEY_PREFIX = "pfk_";
 var hashMcpKey = (key) => crypto6.createHash("sha256").update(key).digest("hex");
-function createMcpKey(store2, label, mode) {
+function createMcpKey(store2, label, mode, createdBy) {
   const keyId = crypto6.randomBytes(12).toString("base64url");
   const key = KEY_PREFIX + crypto6.randomBytes(32).toString("base64url");
   const safeLabel = typeof label === "string" && label.trim().slice(0, 80) || "AI client";
   const createdAt = (/* @__PURE__ */ new Date()).toISOString();
-  store2.createMcpKey({ keyId, tokenHash: hashMcpKey(key), label: safeLabel, mode, createdAt });
+  store2.createMcpKey({ keyId, tokenHash: hashMcpKey(key), label: safeLabel, mode, createdAt, createdBy });
   return { keyId, key, label: safeLabel, mode, createdAt };
 }
 
@@ -180777,13 +180804,13 @@ function buildPwaHostHtml() {
               del.className = 'mini-btn';
               del.type = 'button';
               del.textContent = 'Remove';
-              confirmTap(del, 'Tap again to remove', async () => {
+              confirmTap(del, pk.role === 'owner' ? 'Tap again: its MCP keys go too' : 'Tap again to remove', async () => {
                 setMsg(modalError, '');
                 try {
                   await apiJson('/auth/passkeys/' + encodeURIComponent(pk.credentialId), { method: 'DELETE' });
                   await refresh();
                   renderAccountModal();
-                setMsg(modalNotice, 'Passkey removed.');
+                setMsg(modalNotice, pk.role === 'owner' ? 'Passkey removed and its MCP keys revoked.' : 'Passkey removed.');
                 } catch (err) {
                   setMsg(modalError, err.message || 'Failed to remove passkey.');
                 }
@@ -181295,7 +181322,7 @@ function buildPwaHostHtml() {
           }
         }
         logoutBtn.addEventListener('click', () => doLogout(false, logoutBtn));
-        confirmTap(logoutAllBtn, 'Tap again to sign out everywhere', () => doLogout(true, logoutAllBtn));
+        confirmTap(logoutAllBtn, 'Tap again: also revokes MCP keys', () => doLogout(true, logoutAllBtn));
         roLogoutBtn.addEventListener('click', () => doLogout(false, roLogoutBtn));
 
         createMcpKeyBtn.addEventListener('click', async () => {
@@ -181615,7 +181642,7 @@ async function startHttpServer(options) {
             sendJson(res, 403, { error: "Owner access is required to sign out all devices." });
             return;
           }
-          webAuth.bumpSessionEpoch();
+          webAuth.revokeAllAccess();
         }
         sendJson(res, 200, { ok: true }, { "Set-Cookie": webAuth.formatClearSessionCookie() });
         return;
@@ -181808,11 +181835,16 @@ async function startHttpServer(options) {
           sendJson(res, 400, { error: 'Expected "mode" ("readonly" | "readwrite").' });
           return;
         }
+        const current = webAuth.getSessionInfo(req);
+        if (!current.authenticated) {
+          sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
         if (options.store.listMcpKeys().length >= MAX_MCP_KEYS) {
           sendJson(res, 400, { error: `There are already ${MAX_MCP_KEYS} keys. Revoke one you no longer use.` });
           return;
         }
-        sendJson(res, 200, createMcpKey(options.store, body.label, body.mode));
+        sendJson(res, 200, createMcpKey(options.store, body.label, body.mode, current.credentialId ?? void 0));
         return;
       }
       if (pathname === "/mcp") {

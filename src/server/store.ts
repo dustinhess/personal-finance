@@ -8655,11 +8655,29 @@ export class FinanceStore {
     return Boolean(this.db.prepare('SELECT 1 FROM revoked_sessions WHERE session_id = ?').get(sessionId));
   }
 
+  /**
+   * Removes a passkey together with the MCP keys it created. Removing an owner also revokes keys
+   * from before creators were recorded, since any owner may have made them.
+   */
   public deleteWebAuthnCredential(credentialId: string): boolean {
-    const result = this.db
-      .prepare('DELETE FROM webauthn_credentials WHERE credential_id = ?')
-      .run(credentialId);
-    return Number(result.changes) > 0;
+    return this.runInTransaction(() => {
+      const target = this.db.prepare('SELECT role FROM webauthn_credentials WHERE credential_id = ?').get(credentialId) as
+        | { role: string }
+        | undefined;
+      if (!target) return false;
+      this.db.prepare('DELETE FROM mcp_keys WHERE created_by = ?').run(credentialId);
+      if (target.role === 'owner') this.db.exec('DELETE FROM mcp_keys WHERE created_by IS NULL');
+      this.db.prepare('DELETE FROM webauthn_credentials WHERE credential_id = ?').run(credentialId);
+      return true;
+    });
+  }
+
+  /** "Sign out all devices": ends every session and revokes every MCP key. */
+  public revokeAllAccess(epochSetting: string): void {
+    this.runInTransaction(() => {
+      this.db.exec('DELETE FROM mcp_keys');
+      this.setSetting(epochSetting, String(Number(this.getSetting(epochSetting) || 0) + 1));
+    });
   }
 
   public clearWebAuthnCredentials(): number {
@@ -8673,10 +8691,10 @@ export class FinanceStore {
   }
 
   // App-generated bearer keys for /mcp. Only the SHA-256 of each key is stored.
-  public createMcpKey(key: { keyId: string; tokenHash: string; label: string; mode: McpKeyMode; createdAt: string }): void {
+  public createMcpKey(key: { keyId: string; tokenHash: string; label: string; mode: McpKeyMode; createdAt: string; createdBy?: string }): void {
     this.db
-      .prepare('INSERT INTO mcp_keys (key_id, token_hash, label, mode, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, NULL)')
-      .run(key.keyId, key.tokenHash, key.label, key.mode, key.createdAt);
+      .prepare('INSERT INTO mcp_keys (key_id, token_hash, label, mode, created_at, last_used_at, created_by) VALUES (?, ?, ?, ?, ?, NULL, ?)')
+      .run(key.keyId, key.tokenHash, key.label, key.mode, key.createdAt, key.createdBy ?? null);
   }
 
   public listMcpKeys(): McpKeySummary[] {

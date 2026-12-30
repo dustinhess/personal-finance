@@ -19,7 +19,7 @@
  * - POST /auth/register/verify     Finish passkey registration and set session cookie
  * - POST /auth/login/options       Begin passkey sign-in
  * - POST /auth/login/verify        Finish passkey sign-in and set session cookie
- * - POST /auth/logout              Sign out and revoke this session (`all: true` owner only)
+ * - POST /auth/logout              Sign out and revoke this session (`all: true` owner only, also revokes MCP keys)
  * - POST /auth/uv/options|verify|disable  Owner-only settings: lock when idle
  * - POST /auth/activity            Heartbeat for real use (taps, keys), which postpones the idle lock
  * - POST /auth/unlock/options|verify  Unlock an idle-locked session with its verified passkey
@@ -1210,13 +1210,13 @@ function buildPwaHostHtml(): string {
               del.className = 'mini-btn';
               del.type = 'button';
               del.textContent = 'Remove';
-              confirmTap(del, 'Tap again to remove', async () => {
+              confirmTap(del, pk.role === 'owner' ? 'Tap again: its MCP keys go too' : 'Tap again to remove', async () => {
                 setMsg(modalError, '');
                 try {
                   await apiJson('/auth/passkeys/' + encodeURIComponent(pk.credentialId), { method: 'DELETE' });
                   await refresh();
                   renderAccountModal();
-                setMsg(modalNotice, 'Passkey removed.');
+                setMsg(modalNotice, pk.role === 'owner' ? 'Passkey removed and its MCP keys revoked.' : 'Passkey removed.');
                 } catch (err) {
                   setMsg(modalError, err.message || 'Failed to remove passkey.');
                 }
@@ -1728,7 +1728,7 @@ function buildPwaHostHtml(): string {
           }
         }
         logoutBtn.addEventListener('click', () => doLogout(false, logoutBtn));
-        confirmTap(logoutAllBtn, 'Tap again to sign out everywhere', () => doLogout(true, logoutAllBtn));
+        confirmTap(logoutAllBtn, 'Tap again: also revokes MCP keys', () => doLogout(true, logoutAllBtn));
         roLogoutBtn.addEventListener('click', () => doLogout(false, roLogoutBtn));
 
         createMcpKeyBtn.addEventListener('click', async () => {
@@ -2086,7 +2086,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
             sendJson(res, 403, { error: 'Owner access is required to sign out all devices.' });
             return;
           }
-          webAuth.bumpSessionEpoch();
+          webAuth.revokeAllAccess();
         }
         sendJson(res, 200, { ok: true }, { 'Set-Cookie': webAuth.formatClearSessionCookie() });
         return;
@@ -2298,11 +2298,17 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sendJson(res, 400, { error: 'Expected "mode" ("readonly" | "readwrite").' });
           return;
         }
+        // The body can arrive slowly: make sure this passkey has not been removed or signed out since.
+        const current = webAuth.getSessionInfo(req);
+        if (!current.authenticated) {
+          sendJson(res, 401, { error: 'Authentication required.' });
+          return;
+        }
         if (options.store.listMcpKeys().length >= MAX_MCP_KEYS) {
           sendJson(res, 400, { error: `There are already ${MAX_MCP_KEYS} keys. Revoke one you no longer use.` });
           return;
         }
-        sendJson(res, 200, createMcpKey(options.store, body.label, body.mode));
+        sendJson(res, 200, createMcpKey(options.store, body.label, body.mode, current.credentialId ?? undefined));
         return;
       }
 

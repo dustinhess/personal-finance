@@ -430,6 +430,11 @@ export const MIGRATIONS: Migration[] = [
       );
     `),
   },
+  {
+    version: 9,
+    name: 'owning passkey of each MCP key',
+    up: db => db.exec('ALTER TABLE mcp_keys ADD COLUMN created_by TEXT;'),
+  },
 ];
 
 const userVersion = (db: DatabaseSync): number =>

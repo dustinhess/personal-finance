@@ -8,7 +8,7 @@ import { createStore, load } from './load.mjs';
 const { createMcpKey } = await load('src/server/mcpKeys.ts');
 const { startHttpServer } = await load('src/server/httpServer.ts');
 const { forwardJsonRpcLine, extractJsonRpcMessages } = await load('src/server/remoteProxy.ts');
-const { WebAuthManager, hashInviteToken } = await load('src/server/webAuth.ts');
+const { WebAuthManager, hashInviteToken, MAX_PENDING_CHALLENGES } = await load('src/server/webAuth.ts');
 
 const root = resolve(import.meta.dirname, '..');
 
@@ -27,7 +27,7 @@ function makeTestMcpServer(store) {
 
 test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP bearer token', async (t) => {
   const store = await createStore(t);
-  const { key: mcpToken, keyId } = createMcpKey(store, 'Journey', 'readonly');
+  let { key: mcpToken, keyId } = createMcpKey(store, 'Journey', 'readonly');
   const sessionSecret = randomBytes(32).toString('hex');
 
   const started = await startHttpServer({
@@ -356,6 +356,10 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
     200,
   );
   assert.equal((await fetch(`${base}/app`, { headers: { Cookie: ownerCookie } })).status, 401);
+
+  // That also revoked the key, so /mcp is off until there is a new one.
+  assert.equal(store.listMcpKeys().length, 0);
+  ({ key: mcpToken, keyId } = createMcpKey(store, 'Journey', 'readonly'));
 
   // /mcp requires bearer token once enabled.
   assert.equal(
@@ -746,9 +750,29 @@ test('MCP keys: owner-only, shown once, stored hashed, scoped, and dead once rev
   assert.equal((await rpc(created.key)).status, 401);
   assert.equal((await rpc(other.key)).status, 200);
 
+  // Removing a passkey revokes the keys it created; keys with no recorded creator go with any owner.
+  for (const id of ['second', 'third']) {
+    store.saveWebAuthnCredential({ credentialId: id, label: id, counter: 0, publicKey: 'test', transports: [], role: 'owner' });
+  }
+  const theirs = await (await call('/auth/mcp/keys', { cookie: cookieFor('second'), body: { label: 'Theirs', mode: 'readwrite' } })).json();
+  const unattributed = createMcpKey(store, 'Older', 'readonly');
+  assert.equal((await call('/auth/passkeys/viewer', { method: 'DELETE' })).status, 200);
+  assert.equal((await rpc(unattributed.key)).status, 200);
+  assert.equal((await call('/auth/passkeys/second', { method: 'DELETE' })).status, 200);
+  assert.equal((await rpc(theirs.key)).status, 401);
+  assert.equal((await rpc(unattributed.key)).status, 401);
+  assert.equal((await rpc(other.key)).status, 200);
+
+  // "Sign out all devices" revokes every key, whoever made it.
+  const fromThird = await (await call('/auth/mcp/keys', { cookie: cookieFor('third'), body: request })).json();
+  assert.equal((await call('/auth/logout', { body: { all: true } })).status, 200);
+  assert.equal(store.listMcpKeys().length, 0);
+  assert.equal((await rpc(fromThird.key)).status, 503);
+
   // Resetting passkeys also revokes keys.
+  const last = createMcpKey(store, 'Last', 'readonly');
   store.clearWebAuthnCredentials();
-  assert.equal((await rpc(other.key)).status, 503);
+  assert.equal((await rpc(last.key)).status, 503);
 });
 
 test('each MCP key keeps its own access level', async (t) => {
@@ -798,4 +822,20 @@ test('a leftover PF_MCP_TOKEN is refused and logged once without its value', asy
   assert.equal(about.length, 1);
   assert.match(about[0], /no longer used.*Manage Access/);
   assert.ok(!logs.join('\n').includes(token));
+});
+
+test('unanswered passkey challenges are capped, and sign-in floods leave other checks alone', async (t) => {
+  const { store, started, base, origin } = await startAuthServer(t);
+  const auth = started.webAuth;
+  const stepUp = await auth.beginStepUp({ credentialId: 'owner', sid: 'sid' }, 'unlock');
+  assert.ok(stepUp);
+  const signIn = async () =>
+    (await fetch(`${base}/auth/login/options`, { method: 'POST', headers: { Origin: origin } })).json();
+  const first = await signIn();
+  for (let i = 0; i < MAX_PENDING_CHALLENGES; i++) await auth.beginAuthentication();
+  const latest = await signIn();
+  assert.equal(auth.challenges.size, MAX_PENDING_CHALLENGES + 1);
+  assert.equal(auth.challenges.has(first.challengeId), false);
+  assert.equal(auth.challenges.has(latest.challengeId), true);
+  assert.equal(auth.challenges.has(stepUp.challengeId), true);
 });

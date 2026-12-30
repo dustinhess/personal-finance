@@ -183,13 +183,13 @@ A bind mount instead of a named volume must be writable by the container user (U
 
 ### Passkeys and sharing
 
-Under **Manage Access → People Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. **Remove** on a passkey ends its sessions, **Revoke** cancels a link that has not been used, and both ask for a second tap. The last owner passkey cannot be removed. To add a passkey for yourself, choose **Add passkey on this device**.
+Under **Manage Access → People Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. **Remove** on a passkey ends its sessions and revokes the MCP keys it created, **Revoke** cancels a link that has not been used, and both ask for a second tap. The last owner passkey cannot be removed. To add a passkey for yourself, choose **Add passkey on this device**.
 
 **Lock when idle (optional, off by default).** Under **Manage Access → Sign-in security** an owner can have the app lock after 5, 15 or 30 minutes without use. A lock screen then covers it and asks for your passkey again, including when you come back to the app (or reopen the tab) after that long. Unlocking keeps what you were doing. The server enforces the lock, so calling the API directly gets nothing while locked. Only real use (taps, typing, scrolling) postpones the lock, not background refreshes, and `/mcp` clients are not affected. It applies to read-only passkeys too.
 
 Turning it on first asks you to confirm with the passkey you are signed in with, and the server accepts that only if the passkey reports that it verified you. Whether you actually see Face ID, Touch ID, a fingerprint or face unlock, Windows Hello or a PIN depends on where the passkey is saved: the app cannot force that prompt. A passkey saved in a password manager such as Bitwarden may be approved without one while the manager is unlocked. The passkey list shows when each passkey was last used and whether it reported that it verified you. If a passkey cannot unlock the app, choose **Sign out** on the lock screen and sign in again, which does not require that check. An owner can then turn the lock off; a read-only user can ask an owner to.
 
-Signing out revokes that session on the server, so a copied session cookie stops working too. **Sign out all devices** revokes every session.
+Signing out revokes that session on the server, so a copied session cookie stops working too. **Sign out all devices** revokes every session and every MCP key.
 
 ### Locked out? Reset sign-in
 
@@ -266,7 +266,7 @@ The archive is **not encrypted**. Anyone who has it can read your financial reco
 
 - **Read-only:** SimpleFIN Bridge and this app cannot transfer money or modify bank accounts.
 - **Storage:** the SimpleFIN access URL is encrypted with AES-256-GCM using `/data/.master.key`. The SQLite records are readable by anyone with file access, so protect the whole data volume and every backup.
-- **AI access:** `/mcp` is off until an owner creates a key under **Manage Access → Tool Access**. Each key is shown once, stored only as a hash, is **Read-only** or **Read / Write**, and stops working as soon as you revoke it. After 20 wrong guesses in a minute, further wrong keys get `429 Too Many Requests` until the minute passes (a correct key keeps working). Treat a key as access to your financial records. Restoring an older backup also restores the keys it held, so check the list afterward.
+- **AI access:** `/mcp` is off until an owner creates a key under **Manage Access → Tool Access**. Each key is shown once, stored only as a hash, is **Read-only** or **Read / Write**, and stops working as soon as you revoke it, remove the passkey that created it or choose **Sign out all devices**. Keys made before version 9 of the database have no recorded creator, so removing any owner passkey revokes them. After 20 wrong guesses in a minute, further wrong keys get `429 Too Many Requests` until the minute passes (a correct key keeps working). Treat a key as access to your financial records. Restoring an older backup also restores the keys it held, so check the list afterward.
 - **Your own data stays yours:** share only synthetic examples in issues and pull requests. Keep statements, exports, backups, debug logs, enrollment links and screenshots of live data out of Git, and keep query strings out of reverse proxy logs.
 
 ## AI assistants (optional)
