@@ -2806,6 +2806,12 @@ body,
 }
 
 /* ---- Bottom tab bar (installed app, phone width) ---- */
+/* The home indicator only needs the lower part of the phone's safe area, so the bar
+   reclaims the rest instead of stacking the whole inset under its buttons. */
+:root {
+  --pf-nav-inset: max(0px, calc(var(--pf-safe-bottom, env(safe-area-inset-bottom, 0px)) - 14px));
+}
+
 .pf-bottom-nav {
   position: fixed;
   left: 0;
@@ -2814,7 +2820,7 @@ body,
   z-index: 800;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  padding-bottom: var(--pf-safe-bottom, env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--pf-nav-inset);
   border-top: 1px solid var(--pf-border);
   background: var(--pf-bg);
 }
@@ -2829,13 +2835,13 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-height: 56px;
+  gap: 2px;
+  min-height: 46px;
   border: 0;
   background: none;
   color: var(--pf-text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -2864,7 +2870,7 @@ body,
 
 @media (max-width: 640px) {
   .pf-shell.pf-has-bottom-nav {
-    padding-bottom: calc(var(--pf-safe-bottom, env(safe-area-inset-bottom, 0px)) + 76px);
+    padding-bottom: calc(var(--pf-nav-inset) + 64px);
   }
 
   .pf-header .pf-actions {
