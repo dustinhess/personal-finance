@@ -180429,7 +180429,7 @@ function buildPwaHostHtml() {
             <div id="idle-status-text" class="toggle-sub">Off.</div>
             <details>
               <summary>About passkey prompts</summary>
-              <p>Whether you see a fingerprint, face or PIN prompt depends on where the passkey is saved. Changing or turning off verification or the idle lock asks you to confirm with your current passkey, and when sign-in verification is on, creating owner invites, creating or rotating Read / Write MCP keys, and removing owner passkeys do too.</p>
+              <p>Whether you see a face, fingerprint, or PIN prompt depends on your passkey provider. Security setting changes\u2014and owner-level actions when verification is on\u2014require a passkey check.</p>
             </details>
             </div>
             </div>
@@ -180479,7 +180479,7 @@ function buildPwaHostHtml() {
           <div>
           <h2 class="group-title">Tool Access</h2>
           <div id="mcp-key-list"></div>
-          <p class="toggle-sub">Rotating replaces the key immediately and restarts its lifetime. Update the client with the new key.</p>
+          <p id="mcp-rotate-hint" class="toggle-sub" style="display:none">Rotating replaces a key immediately and restarts its lifetime. Update your client with the new key.</p>
 
           <label for="mcp-key-label">Name for a new key</label>
           <input id="mcp-key-label" type="text" placeholder="e.g. Laptop assistant" maxlength="80" />
@@ -180493,7 +180493,7 @@ function buildPwaHostHtml() {
             <option value="0">Never</option>
             <option value="30">After 30 days</option>
             <option value="90">After 90 days</option>
-            <option value="365">After 1 year (365 days)</option>
+            <option value="365">After 1 year</option>
           </select>
           <button id="create-mcp-key-btn" class="primary" type="button">Create key</button>
 
@@ -180538,7 +180538,7 @@ function buildPwaHostHtml() {
           <img src="/icon.svg" alt="" />
           <div>
             <h1 id="lock-title">Locked</h1>
-            <p class="sub" id="lock-subtitle">Confirm it is you with your passkey. Whether you also see a fingerprint, face or PIN prompt depends on where the passkey is saved. Everything you were doing is kept.</p>
+            <p class="sub" id="lock-subtitle">Unlock with your passkey to pick up where you left off.</p>
           </div>
         </div>
         <div id="lock-error" class="error" role="alert"></div>
@@ -180560,6 +180560,7 @@ function buildPwaHostHtml() {
         const ownerPanel = document.getElementById('owner-panel');
         const readonlyPanel = document.getElementById('readonly-panel');
         const mcpKeyList = document.getElementById('mcp-key-list');
+        const mcpRotateHint = document.getElementById('mcp-rotate-hint');
         const mcpKeyLabel = document.getElementById('mcp-key-label');
         const mcpKeyExpiry = document.getElementById('mcp-key-expiry');
         const mcpKeyMode = document.getElementById('mcp-key-mode');
@@ -181000,7 +181001,7 @@ function buildPwaHostHtml() {
               del.className = 'mini-btn';
               del.type = 'button';
               del.textContent = 'Remove';
-              confirmTap(del, pk.role === 'owner' ? 'Tap again: its MCP keys go too' : 'Tap again to remove', async () => {
+              confirmTap(del, pk.role === 'owner' ? 'Remove & revoke keys?' : 'Tap again to remove', async () => {
                 setMsg(modalError, '');
                 try {
                   await withStepUp(() => apiJson('/auth/passkeys/' + encodeURIComponent(pk.credentialId), { method: 'DELETE' }));
@@ -181107,10 +181108,12 @@ function buildPwaHostHtml() {
 
         function renderMcpKeyList(keys) {
           mcpKeyList.innerHTML = '';
-          if (!keys || keys.length === 0) {
+          const hasKeys = Boolean(keys && keys.length > 0);
+          mcpRotateHint.style.display = hasKeys ? '' : 'none';
+          if (!hasKeys) {
             const empty = document.createElement('div');
             empty.className = 'item-meta';
-            empty.textContent = 'No keys yet, so AI tools cannot connect. Create one to allow it.';
+            empty.textContent = 'No keys yet. Create one to connect an AI client.';
             mcpKeyList.appendChild(empty);
             return;
           }
@@ -181189,8 +181192,8 @@ function buildPwaHostHtml() {
           const minutes = Number((currentStatus && currentStatus.idleLockMinutes) || 0);
           idleLockSelect.value = String(minutes);
           idleStatusText.textContent = minutes
-            ? 'The app locks after ' + minutes + ' minutes without use. Unlock with your passkey; what you were doing is kept.'
-            : 'Off. Choose a time to ask for your passkey again after the app has been idle.';
+            ? 'Unlock with your passkey without losing your place.'
+            : 'Choose how long before the app locks when idle.';
         }
 
         async function changeSecuritySetting(target, enabled, doneMessage, minutes) {
@@ -181521,7 +181524,7 @@ function buildPwaHostHtml() {
           }
         }
         logoutBtn.addEventListener('click', () => doLogout(false, logoutBtn));
-        confirmTap(logoutAllBtn, 'Tap again: also revokes MCP keys', () => doLogout(true, logoutAllBtn));
+        confirmTap(logoutAllBtn, 'Sign out all & revoke keys?', () => doLogout(true, logoutAllBtn));
         roLogoutBtn.addEventListener('click', () => doLogout(false, roLogoutBtn));
 
         createMcpKeyBtn.addEventListener('click', () => issueKey({

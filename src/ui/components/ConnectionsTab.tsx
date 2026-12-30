@@ -831,7 +831,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
           )}
           <form onSubmit={handleAddManualAccount}>
             <h4 style={{ margin: '0 0 8px', fontSize: 12.5 }}>
-              Add an Account by Hand (no SimpleFIN needed)
+              Add a Manual Account
             </h4>
             <div className="pf-form-grid">
               <div className="pf-field">
