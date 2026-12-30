@@ -156,13 +156,33 @@ for (const theme of ['light', 'dark']) {
     await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
     const accessBtn = frame.getByRole('button', { name: 'Menu', exact: true });
     await accessBtn.click();
-    await frame.getByRole('button', { name: /^Version \d{4}\.\d{2}\.\d{2}\.\d+/ }).waitFor();
+    const versionButton = frame.getByRole('button', { name: /^Version \d{4}\.\d{2}\.\d{2}\.\d+/ });
     await frame.getByRole('button', { name: 'Manage Access' }).waitFor();
-    await page.keyboard.press('Escape');
+    // Opening the release notes must not be mistaken for a blocked popup.
+    await context.route('https://github.com/**', (route) => route.fulfill({ body: 'release notes' }));
+    const popup = context.waitForEvent('page');
+    await versionButton.click();
+    const notes = await popup;
+    await notes.waitForURL('https://github.com/dustinhess/personal-finance/releases');
+    assert.equal(await notes.evaluate(() => window.opener), null);
+    await notes.close();
+    await page.waitForTimeout(300);
+    assert.equal(await frame.getByText(/Open this URL in your browser/).count(), 0);
 
     const overflow = await frame.locator('body').evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(overflow <= 2, `Expected no horizontal overflow at 390px, got ${overflow}px`);
     await page.screenshot({ path: join(SHOTS, `pwa-dashboard-${theme}.png`) });
+
+    // A phone arranges its tabs by tapping, and the choice survives a reload.
+    const bar = frame.locator('.pf-bottom-tab');
+    await frame.getByRole('button', { name: 'More sections' }).click();
+    await frame.getByRole('button', { name: 'Arrange tabs' }).click();
+    await frame.getByRole('button', { name: 'Move Investments up' }).click();
+    await frame.getByRole('button', { name: 'Done' }).click();
+    assert.deepEqual(await bar.allInnerTexts().then((t) => t.slice(0, 4).map((s) => s.trim())),
+      ['Overview', 'Transactions', 'Spending', 'Investments']);
+    await page.reload();
+    await bar.filter({ hasText: 'Investments' }).waitFor();
 
     // /mcp is off until an owner creates a key.
     const disabledMcp = await fetch(`${origin}/mcp`, {

@@ -637,6 +637,8 @@ export interface DashboardPayload {
   spendingPeriod?: SpendingPeriod;
   initialTab?: DashboardTab;
   tabOrder?: NavTab[];
+  /** True once someone has arranged the tabs, so the order is a choice rather than the default. */
+  tabOrderSaved?: boolean;
   /** Remembered UI selections keyed by panel/control (see src/ui/uiPrefs.ts). */
   uiPrefs?: Record<string, unknown>;
   selectedAccountId?: string | null;

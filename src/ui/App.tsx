@@ -112,7 +112,8 @@ import { formatTxnDateShort, getBalanceFreshness, getCachedSyncNotice } from './
 import { friendlyDate } from './dates.js';
 import { usePhone } from './usePhone.js';
 import { PopMenu } from './components/PopMenu.js';
-import { BottomNav } from './components/BottomNav.js';
+import { BottomNav, PHONE_ORDER, SECTIONS } from './components/BottomNav.js';
+import { TabArranger } from './components/TabArranger.js';
 
 const SPENDING_PERIODS = ['this_month', 'last_month', '30d', '60d', '90d', 'ytd', '12m'] as const;
 const NW_PERIODS = ['30d', '90d', 'ytd', '1y', 'all'] as const;
@@ -828,6 +829,7 @@ export const AppView: React.FC = () => {
   // Draggable navigation tab order (persisted to SQLite via app_set_tab_order)
   const [tabOrder, setTabOrder] = useState<NavTab[]>(DEFAULT_TAB_ORDER);
   const [draggedTab, setDraggedTab] = useState<NavTab | null>(null);
+  const [arrangingTabs, setArrangingTabs] = useState(false);
   const [dragOver, setDragOver] = useState<{ tab: NavTab; side: 'before' | 'after' } | null>(
     null,
   );
@@ -1218,10 +1220,11 @@ export const AppView: React.FC = () => {
           // Fall through to browser fallback.
         }
       }
-      const opened = window.open(safeUrl, '_blank', 'noopener,noreferrer');
-      if (!opened) {
-        notify('warn', `Open this URL in your browser: ${safeUrl}`);
-      }
+      // Passing 'noopener' to window.open makes it return null even on success, which would
+      // look like a blocked popup, so cut the opener link afterwards instead.
+      const opened = window.open(safeUrl, '_blank');
+      if (opened) opened.opener = null;
+      else notify('warn', `Open this URL in your browser: ${safeUrl}`);
     },
     [canOpenLinks, notify],
   );
@@ -2130,6 +2133,19 @@ export const AppView: React.FC = () => {
     [applyDashboardUpdate, callServerTool, periodDays],
   );
 
+  const saveTabOrder = useCallback(
+    async (next: NavTab[]) => {
+      setTabOrder(next);
+      setData((prev) => (prev ? { ...prev, tabOrder: next, tabOrderSaved: true } : prev));
+      try {
+        await callServerTool('app_set_tab_order', { order: next });
+      } catch (err) {
+        notify('error', (err as Error).message || 'Could not save the tab order');
+      }
+    },
+    [callServerTool, notify],
+  );
+
   const handleTabDrop = useCallback(
     async (sourceTab: NavTab, targetTab: NavTab, side: 'before' | 'after') => {
       if (sourceTab === targetTab) return;
@@ -2141,15 +2157,9 @@ export const AppView: React.FC = () => {
       // Skip no-op drops that leave the tab in its existing position.
       if (next.every((t, idx) => t === tabOrder[idx])) return;
 
-      setTabOrder(next);
-      setData((prev) => (prev ? { ...prev, tabOrder: next } : prev));
-      try {
-        await callServerTool('app_set_tab_order', { order: next });
-      } catch {
-        // Keep optimistic UI order; server will sync on next action.
-      }
+      await saveTabOrder(next);
     },
-    [callServerTool, tabOrder],
+    [saveTabOrder, tabOrder],
   );
 
   const openAccountDetails = (acc: FinanceAccount) => {
@@ -2227,6 +2237,8 @@ export const AppView: React.FC = () => {
       
   );
 
+  // An order saved earlier applies to the bottom bar too.
+  const phoneOrder = data.tabOrderSaved ? tabOrder : PHONE_ORDER;
   const openPasskeys = () => window.parent.postMessage({ type: 'pf:open-passkeys' }, '*');
 
   return (
@@ -2385,9 +2397,20 @@ export const AppView: React.FC = () => {
         </div>
       )}
 
+      {arrangingTabs && (
+        <TabArranger
+          order={phoneOrder}
+          labels={Object.fromEntries(PHONE_ORDER.map((id) => [id, SECTIONS[id][0]])) as Record<NavTab, string>}
+          onChange={(next) => void saveTabOrder(next)}
+          onClose={() => setArrangingTabs(false)}
+        />
+      )}
+
       {/* The installed app on a phone gets a bottom bar; everywhere else, draggable tabs. */}
       {isPhone && canManagePasskeys ? (
         <BottomNav
+          order={phoneOrder}
+          onArrange={isViewOnly ? undefined : () => setArrangingTabs(true)}
           active={activeTab}
           unread={(data.alerts ?? []).filter((a) => a.status === 'unread').length}
           onSelect={setActiveTab}

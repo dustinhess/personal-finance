@@ -168407,6 +168407,7 @@ var FinanceStore = class {
       spendingPeriod: resolvedRange.spendingPeriod,
       initialTab: options?.tab,
       tabOrder: this.getTabOrder(),
+      tabOrderSaved: Boolean(this.getSetting("tab_order")),
       uiPrefs: this.getUiPrefs(),
       selectedAccountId: options?.accountId ?? null,
       summary,
