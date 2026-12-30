@@ -128507,7 +128507,7 @@ function accountFreshness(balanceMs, source) {
 }
 
 // src/version.ts
-var APP_VERSION = "2026.12.29.24";
+var APP_VERSION = "2026.12.29.25";
 
 // src/server/index.ts
 import crypto8 from "node:crypto";
