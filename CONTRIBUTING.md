@@ -39,7 +39,7 @@ npm run release -- --notes '<release notes in Markdown>'
 
 Optional flags: `--no-push` (local commit and tag only), `--no-github` (push commit and tag without creating a GitHub release), `--skip-tests` (build and run only the MCP startup check), `--date YYYY.MM.DD`, and `--title <text>`. Without `--notes`, GitHub generates the notes.
 
-Pushing a release tag triggers `.github/workflows/container.yml`, which publishes the container image to the GitHub Container Registry.
+CI runs CodeQL on JavaScript and TypeScript source for pull requests and pushes to main. Pushing a release tag triggers `.github/workflows/container.yml`, which scans both Linux architectures with Trivy and blocks publication to GitHub Container Registry on high or critical package findings.
 
 ## How the numbers are calculated
 

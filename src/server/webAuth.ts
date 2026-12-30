@@ -41,13 +41,15 @@ import type { FinanceStore, PasskeyRole } from './store.js';
 const SESSION_COOKIE_NAME = 'pf_session';
 const SESSION_SECRET_SETTING = 'web_session_secret';
 const SESSION_EPOCH_SETTING = 'web_session_epoch';
+// Do not reactivate a retired setting on upgrade without a fresh opt-in.
+export const REQUIRE_UV_SETTING = 'signin_require_uv';
 const IDLE_LOCK_SETTING = 'idle_lock_minutes';
 /** Idle-lock choices offered in the app; the setting is 0 (off) or one of these. */
 export const IDLE_LOCK_CHOICES = [5, 15, 30] as const;
 /** How often a session's "last used" time is written, so busy pages don't hammer SQLite. */
 const ACTIVITY_WRITE_EVERY_MS = 10_000;
 
-export type StepUpTarget = 'idle' | 'unlock';
+export type StepUpTarget = 'signin' | 'idle' | 'unlock';
 const CHALLENGE_TTL_MS = 5 * 60_000;
 /** Cap on unanswered challenges of one sort, so requests without a session cannot fill memory. */
 export const MAX_PENDING_CHALLENGES = 500;
@@ -124,6 +126,7 @@ export interface WebAuthStatus {
   hasPasskeys: boolean;
   rpId: string;
   role?: PasskeyRole;
+  requireUserVerification?: boolean;
   /** 0 when the idle lock is off. */
   idleLockMinutes?: number;
   locked?: boolean;
@@ -151,7 +154,7 @@ export function resolveWebAuthConfig(host: string, port: number): WebAuthConfig 
   }
 
   const daysRaw = Number(process.env.PF_SESSION_DAYS);
-  const sessionDays = Number.isFinite(daysRaw) && daysRaw >= 1 && daysRaw <= 365 ? Math.floor(daysRaw) : 90;
+  const sessionDays = Number.isFinite(daysRaw) && daysRaw >= 1 && daysRaw <= 365 ? Math.floor(daysRaw) : 30;
 
   return {
     rpId,
@@ -323,7 +326,7 @@ export class WebAuthManager {
     ) {
       return null;
     }
-    if (payload.exp <= now) return null;
+    if (payload.exp <= now || payload.iat + this.sessionTtlMs <= now) return null;
     if (payload.v !== this.getSessionEpoch()) return null;
     if (this.store.isWebSessionRevoked(payload.sid)) return null;
     return payload;
@@ -356,7 +359,7 @@ export class WebAuthManager {
   }
 
   public getIdleLockMinutes(): number {
-    const minutes = Number(this.store.getSetting(IDLE_LOCK_SETTING));
+    const minutes = Number(this.store.getSetting(IDLE_LOCK_SETTING) ?? 30);
     return (IDLE_LOCK_CHOICES as readonly number[]).includes(minutes) ? minutes : 0;
   }
 
@@ -393,10 +396,18 @@ export class WebAuthManager {
     if (payload) this.store.revokeWebSession(payload.sid, payload.exp + this.sessionTtlMs);
   }
 
+  public getRequireUserVerification(): boolean {
+    return this.store.getSetting(REQUIRE_UV_SETTING) === 'true';
+  }
+
+  public disableUserVerification(): void {
+    this.store.setSetting(REQUIRE_UV_SETTING, 'false');
+  }
+
   /**
    * Challenge that makes the signed-in passkey prove it can confirm fingerprint, face or PIN
    * (the passkey provider decides whether that shows a prompt; an unlocked password manager may not).
-   * `idle` only switches the lock on after the proof, so turning it on can never
+   * `signin` and `idle` only switch their setting on after the proof, so turning them on can never
    * lock out the person doing it. `unlock` ends an idle lock.
    */
   public async beginStepUp(
@@ -432,11 +443,12 @@ export class WebAuthManager {
     session: { credentialId: string; sid: string },
     challengeId: string | undefined,
     response: AuthenticationResponseJSON,
+    target: StepUpTarget,
   ) {
     const pending = this.consumeChallenge(challengeId, 'authentication');
     if (
       !pending ||
-      !pending.uvTarget ||
+      pending.uvTarget !== target ||
       pending.uvTestCredentialId !== session.credentialId ||
       pending.uvSid !== session.sid ||
       response.id !== session.credentialId
@@ -468,9 +480,10 @@ export class WebAuthManager {
         error:
           pending.uvTarget === 'unlock'
             ? 'The passkey did not verify you. Try again, or sign out and sign in.'
-            : 'This passkey did not report verifying you, so the setting was left off. Try another passkey, or keep the setting off.',
+            : 'This passkey did not report verifying you, so the setting was not changed. Try another passkey.',
       };
     }
+    if (pending.uvTarget === 'signin') this.store.setSetting(REQUIRE_UV_SETTING, 'true');
     if (pending.uvTarget === 'idle') this.store.setSetting(IDLE_LOCK_SETTING, String(pending.uvMinutes ?? 5));
     // Proving it is you also counts as use, for unlocking and for turning the lock on.
     this.store.touchWebSession(session.sid, Date.now());
@@ -499,6 +512,7 @@ export class WebAuthManager {
       status.secondsUntilLock = session.secondsUntilLock;
       // A locked session sees nothing but the fact that it is locked.
       if (session.role === 'owner' && !session.locked) {
+        status.requireUserVerification = this.getRequireUserVerification();
         status.passkeys = creds.map((c) => ({
           credentialId: c.credentialId,
           label: c.label,
@@ -538,7 +552,7 @@ export class WebAuthManager {
 
     return {
       inviteId,
-      url: `${this.origin}/?enroll=${encodeURIComponent(rawToken)}`,
+      url: `${this.origin}/#enroll=${encodeURIComponent(rawToken)}`,
       label: safeLabel,
       role,
       expiresAt,
@@ -695,7 +709,7 @@ export class WebAuthManager {
       authenticatorSelection: {
         residentKey: 'required',
         requireResidentKey: true,
-        userVerification: 'preferred',
+        userVerification: this.getRequireUserVerification() ? 'required' : 'preferred',
       },
     });
     const challengeId = this.saveChallenge('registration', options.challenge, {
@@ -725,7 +739,7 @@ export class WebAuthManager {
         expectedChallenge: pending.challenge,
         expectedOrigin: this.origin,
         expectedRPID: this.rpId,
-        requireUserVerification: false,
+        requireUserVerification: this.getRequireUserVerification(),
       });
     } catch (err) {
       return { ok: false as const, status: 400, error: (err as Error).message || 'Passkey verification failed.' };
@@ -781,7 +795,7 @@ export class WebAuthManager {
     const creds = this.store.listWebAuthnCredentials();
     const options = await generateAuthenticationOptions({
       rpID: this.rpId,
-      userVerification: 'preferred',
+      userVerification: this.getRequireUserVerification() ? 'required' : 'preferred',
       allowCredentials: creds.map((c) => ({
         id: c.credentialId,
         transports: c.transports as AuthenticatorTransport[],
@@ -809,7 +823,7 @@ export class WebAuthManager {
         expectedChallenge: pending.challenge,
         expectedOrigin: this.origin,
         expectedRPID: this.rpId,
-        requireUserVerification: false,
+        requireUserVerification: this.getRequireUserVerification(),
         credential: {
           id: stored.credentialId,
           publicKey: new Uint8Array(Buffer.from(stored.publicKey, 'base64url')),

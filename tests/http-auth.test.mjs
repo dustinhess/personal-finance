@@ -8,7 +8,13 @@ import { createStore, load } from './load.mjs';
 const { createMcpKey } = await load('src/server/mcpKeys.ts');
 const { startHttpServer } = await load('src/server/httpServer.ts');
 const { forwardJsonRpcLine, extractJsonRpcMessages } = await load('src/server/remoteProxy.ts');
-const { WebAuthManager, hashInviteToken, MAX_PENDING_CHALLENGES } = await load('src/server/webAuth.ts');
+const { WebAuthManager, resolveWebAuthConfig, hashInviteToken, MAX_PENDING_CHALLENGES } = await load('src/server/webAuth.ts');
+
+function inviteSecret(url) {
+  const link = new URL(url);
+  assert.equal(link.search, '');
+  return new URLSearchParams(link.hash.slice(1)).get('enroll');
+}
 
 const root = resolve(import.meta.dirname, '..');
 
@@ -165,7 +171,7 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   assert.equal(createInviteRes.status, 200);
   const invite = await createInviteRes.json();
   assert.equal(invite.role, 'readonly');
-  const rawToken = new URL(invite.url).searchParams.get('enroll');
+  const rawToken = inviteSecret(invite.url);
   assert.ok(rawToken);
   const storedRow = store.getWebAuthnInviteByHash(hashInviteToken(rawToken));
   assert.ok(storedRow);
@@ -225,7 +231,7 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
 
   // Expired invite cannot be inspected.
   const expInvite = started.webAuth.createInvite('Expired', 'readonly', 1);
-  const expToken = new URL(expInvite.url).searchParams.get('enroll');
+  const expToken = inviteSecret(expInvite.url);
   store.db
     .prepare('UPDATE webauthn_invites SET expires_at = ? WHERE invite_id = ?')
     .run('2020-01-01T00:00:00.000Z', expInvite.inviteId);
@@ -242,7 +248,7 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
 
   // Revoking a pending invite removes it.
   const revInvite = started.webAuth.createInvite('To Revoke', 'owner', 24);
-  const revToken = new URL(revInvite.url).searchParams.get('enroll');
+  const revToken = inviteSecret(revInvite.url);
   assert.equal(
     (
       await fetch(`${base}/auth/invites/${encodeURIComponent(revInvite.inviteId)}`, {
@@ -406,6 +412,24 @@ test('HTTP server enforces auth, CSRF, first-run lock, roles, invites, and MCP b
   );
 });
 
+test('rolling sessions default to 30 days and cap older, longer cookies', async t => {
+  const previous = process.env.PF_SESSION_DAYS;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PF_SESSION_DAYS;
+    else process.env.PF_SESSION_DAYS = previous;
+  });
+  delete process.env.PF_SESSION_DAYS;
+  const config = resolveWebAuthConfig('localhost', 3847);
+  assert.equal(config.sessionDays, 30);
+  const auth = new WebAuthManager(await createStore(t), config, () => {});
+  const now = Date.now();
+  const old = auth.signSessionCookie(now, { exp: now + 90 * 86_400_000 });
+  assert.ok(auth.verifySessionToken(old, now + 29 * 86_400_000));
+  assert.equal(auth.verifySessionToken(old, now + 30 * 86_400_000), null);
+  process.env.PF_SESSION_DAYS = '45';
+  assert.equal(resolveWebAuthConfig('localhost', 3847).sessionDays, 45);
+});
+
 test('WebAuthManager expires old sessions and remoteProxy parses SSE', async (t) => {
   const store = await createStore(t);
   const auth = new WebAuthManager(
@@ -434,7 +458,7 @@ test('reset revokes outstanding invites and sessions, including during subsequen
   const owner = { credentialId: 'owner', label: 'Owner', counter: 0, publicKey: 'test', transports: [] };
   store.saveWebAuthnCredential(owner);
   const invite = auth.createInvite('Guest', 'readonly');
-  const inviteToken = new URL(invite.url).searchParams.get('enroll');
+  const inviteToken = inviteSecret(invite.url);
   const session = auth.signSessionCookie(Date.now() - 13 * 3600_000, { credentialId: 'owner' });
   const req = { headers: { cookie: `other=%; pf_session=${session}` } };
   let renewed;
@@ -558,7 +582,7 @@ test('/mcp answers bad keys before anything else and throttles guessing', async 
   assert.equal((await rpc(key)).status, 200, 'a real key keeps working while guesses are throttled');
 });
 
-test('sign-in never demands verification, even with the setting an older version saved', async (t) => {
+test('sign-in verification stays opt-in even with the retired setting saved', async (t) => {
   const { store, started, base, origin } = await startAuthServer(t);
   const auth = started.webAuth;
   store.setSetting('require_user_verification', 'true');
@@ -576,7 +600,7 @@ test('sign-in never demands verification, even with the setting an older version
   assert.equal((await call('/auth/uv/disable', { Cookie: viewer })).status, 403);
 });
 
-test('the idle lock is off by default and the server enforces it once on', async (t) => {
+test('the idle lock defaults to 30 minutes and honors explicit overrides', async (t) => {
   const { store, started, base, origin } = await startAuthServer(t);
   const auth = started.webAuth;
   const sessionFor = (credentialId, role) => {
@@ -593,7 +617,13 @@ test('the idle lock is off by default and the server enforces it once on', async
   const owner = sessionFor('owner', 'owner');
   const aged = (session, minutes) => store.touchWebSession(session.sid, Date.now() - minutes * 60_000);
 
-  // Off by default: even a very old session is never locked.
+  assert.equal(auth.getIdleLockMinutes(), 30);
+  aged(owner, 29);
+  assert.equal((await call(owner, '/api/tool', { body: JSON.stringify({ name: 'get_accounts_overview' }) })).status, 200);
+  aged(owner, 30);
+  assert.equal((await call(owner, '/api/tool', { body: JSON.stringify({ name: 'get_accounts_overview' }) })).status, 423);
+  auth.disableIdleLock();
+  assert.equal(auth.getIdleLockMinutes(), 0);
   aged(owner, 600);
   assert.equal((await call(owner, '/api/tool', { body: JSON.stringify({ name: 'get_accounts_overview' }) })).status, 200);
 
@@ -658,7 +688,7 @@ test('the idle lock is off by default and the server enforces it once on', async
   const other = sessionFor('owner', 'owner');
   aged(other, 6);
   const otherOpts = await (await call(other, '/auth/unlock/options')).json();
-  const crossed = await auth.finishStepUp({ credentialId: 'owner', sid: owner.sid }, otherOpts.challengeId, { id: 'owner' });
+  const crossed = await auth.finishStepUp({ credentialId: 'owner', sid: owner.sid }, otherOpts.challengeId, { id: 'owner' }, 'unlock');
   assert.equal(crossed.ok, false);
 
   // Signing out works while locked, and the cookie is dead afterwards.
@@ -741,6 +771,23 @@ test('MCP keys: owner-only, shown once, stored hashed, scoped, and dead once rev
   assert.equal((await rpc('wrong')).status, 401);
   assert.equal((await rpc(created.key)).status, 200);
   assert.ok(store.listMcpKeys()[0].lastUsedAt);
+
+  assert.equal(created.expiresAt, null);
+  const issue = async body => call('/auth/mcp/keys', { body });
+  assert.equal((await issue({ ...request, expiresDays: -1 })).status, 400);
+  const temporary = await (await issue({ ...request, expiresDays: 30 })).json();
+  assert.equal(Date.parse(temporary.expiresAt) - Date.parse(temporary.createdAt), 30 * 86_400_000);
+  const rotation = { rotateId: temporary.keyId, mode: 'readwrite' };
+  assert.equal((await call('/auth/mcp/keys', { cookie: cookieFor('viewer'), body: rotation })).status, 403);
+  const replacement = await (await issue(rotation)).json();
+  assert.equal(replacement.mode, 'readonly');
+  assert.equal(Date.parse(replacement.expiresAt) - Date.parse(replacement.createdAt), 30 * 86_400_000);
+  assert.equal((await issue(rotation)).status, 404);
+  assert.equal((await rpc(temporary.key)).status, 401);
+  assert.equal((await rpc(replacement.key)).status, 200);
+  store.db.prepare('UPDATE mcp_keys SET expires_at = ? WHERE key_id = ?').run(new Date().toISOString(), replacement.keyId);
+  assert.equal((await rpc(replacement.key)).status, 401);
+  assert.equal(store.deleteMcpKey(replacement.keyId), true);
 
   // Revoking needs an owner, takes effect at once, and leaves other keys working.
   const other = await (await call('/auth/mcp/keys', { body: { label: 'Other', mode: 'readwrite' } })).json();

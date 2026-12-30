@@ -1,4 +1,10 @@
-FROM docker.io/library/node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+FROM docker.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS runtime
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+
+# Keep the existing volume UID/GID. Only Node is needed from the toolchain image.
+RUN apk --no-cache upgrade && apk add --no-cache libstdc++ tzdata \
+    && addgroup -g 1000 node && adduser -D -u 1000 -G node node
+COPY --from=runtime /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /app
 

@@ -491,6 +491,7 @@ export interface McpKeySummary {
   mode: McpKeyMode;
   createdAt: string;
   lastUsedAt: string | null;
+  expiresAt: string | null;
 }
 
 /** "$18,250.50" for alert text. */
@@ -8691,28 +8692,31 @@ export class FinanceStore {
   }
 
   // App-generated bearer keys for /mcp. Only the SHA-256 of each key is stored.
-  public createMcpKey(key: { keyId: string; tokenHash: string; label: string; mode: McpKeyMode; createdAt: string; createdBy?: string }): void {
+  public createMcpKey(key: { keyId: string; tokenHash: string; label: string; mode: McpKeyMode; createdAt: string; createdBy?: string; expiresAt?: string | null }): void {
     this.db
-      .prepare('INSERT INTO mcp_keys (key_id, token_hash, label, mode, created_at, last_used_at, created_by) VALUES (?, ?, ?, ?, ?, NULL, ?)')
-      .run(key.keyId, key.tokenHash, key.label, key.mode, key.createdAt, key.createdBy ?? null);
+      .prepare('INSERT INTO mcp_keys (key_id, token_hash, label, mode, created_at, last_used_at, created_by, expires_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)')
+      .run(key.keyId, key.tokenHash, key.label, key.mode, key.createdAt, key.createdBy ?? null, key.expiresAt ?? null);
   }
 
   public listMcpKeys(): McpKeySummary[] {
     const rows = this.db
-      .prepare('SELECT key_id, label, mode, created_at, last_used_at FROM mcp_keys ORDER BY created_at ASC')
-      .all() as Array<{ key_id: string; label: string; mode: string; created_at: string; last_used_at: string | null }>;
+      .prepare('SELECT key_id, label, mode, created_at, last_used_at, expires_at FROM mcp_keys ORDER BY created_at ASC')
+      .all() as Array<{ key_id: string; label: string; mode: string; created_at: string; last_used_at: string | null; expires_at: string | null }>;
     return rows.map((row) => ({
       keyId: row.key_id,
       label: row.label,
       mode: row.mode === 'readwrite' ? 'readwrite' : 'readonly',
       createdAt: row.created_at,
       lastUsedAt: row.last_used_at,
+      expiresAt: row.expires_at,
     }));
   }
 
   /** Looks up a presented key by its hash and records the use, at most once a minute. */
   public useMcpKey(tokenHash: string, nowMs = Date.now()): McpKeyMode | null {
-    const row = this.db.prepare('SELECT mode, last_used_at FROM mcp_keys WHERE token_hash = ?').get(tokenHash) as
+    const row = this.db
+      .prepare('SELECT mode, last_used_at FROM mcp_keys WHERE token_hash = ? AND (expires_at IS NULL OR expires_at > ?)')
+      .get(tokenHash, new Date(nowMs).toISOString()) as
       | { mode: string; last_used_at: string | null }
       | undefined;
     if (!row) return null;

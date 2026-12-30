@@ -86,3 +86,14 @@ test('a database from a newer build is refused', async (t) => {
   db.exec('PRAGMA user_version = 99');
   assert.throws(() => runMigrations(db), /newer than this build/);
 });
+
+test('upgrading preserves existing MCP keys without an expiration', async t => {
+  const { runMigrations, MIGRATIONS } = await migrations();
+  const { db } = open(t);
+  runMigrations(db, MIGRATIONS.filter(migration => migration.version <= 9));
+  db.exec("INSERT INTO mcp_keys (key_id, token_hash, label, created_at) VALUES ('old', 'fixture', 'Example', '2026-01-01')");
+  runMigrations(db);
+  const row = db.prepare("SELECT token_hash, expires_at FROM mcp_keys WHERE key_id = 'old'").get();
+  assert.equal(row.token_hash, 'fixture');
+  assert.equal(row.expires_at, null);
+});

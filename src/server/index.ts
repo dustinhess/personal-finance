@@ -55,6 +55,7 @@ import {
 import { DEBUG_LOGGING_SETTING, registerDebugLogTools } from './debugLogTools.js';
 import { isTempDataDir } from './crypto.js';
 import { READONLY_ALLOWED_TOOLS, startHttpServer } from './httpServer.js';
+import { REQUIRE_UV_SETTING } from './webAuth.js';
 import { defaultRemoteConfigPath, loadRemoteConfig, runRemoteProxy } from './remoteProxy.js';
 
 // ---------------------------------------------------------------------------
@@ -93,7 +94,7 @@ function resolveDataDir(): string {
 function resolveRemoteUrl(): string | undefined {
   // A shell configured for the CLI can also start the server or run maintenance.
   if (process.env.PF_LOCAL_ONLY === '1' || process.env.PF_HTTP_PORT?.trim() ||
-      ['--http', '--backfill', '--sync-if-due', '--reset-passkeys'].some(flag => process.argv.includes(flag))) {
+      ['--http', '--backfill', '--sync-if-due', '--reset-passkeys', '--disable-user-verification'].some(flag => process.argv.includes(flag))) {
     return undefined;
   }
   for (let i = 2; i < process.argv.length; i++) {
@@ -2592,6 +2593,11 @@ async function main(): Promise<void> {
 
   ensureLocalStore();
 
+  if (process.argv.includes('--disable-user-verification')) {
+    store.setSetting(REQUIRE_UV_SETTING, 'false');
+    console.error('[personal-finance] Disabled the sign-in verification requirement. Registered passkeys are unchanged.');
+    return;
+  }
   if (process.argv.includes('--reset-passkeys')) {
     const removed = store.clearWebAuthnCredentials();
     console.error(`[personal-finance] Cleared ${removed} registered passkey(s) and revoked all MCP keys. First-time setup is now re-enabled.`);

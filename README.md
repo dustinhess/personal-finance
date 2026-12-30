@@ -67,7 +67,7 @@ podman rm --force personal-finance
 
 ### Health checks
 
-The image defines a health check that polls `/healthz` every 30 seconds using Node (the slim image has no `curl` or `wget`). Podman keeps it only for images built in Docker format, which the published image and the `--format docker` build above both are. To be sure it applies (or to tune it), pass the check explicitly:
+The image defines a health check that polls `/healthz` every 30 seconds using Node. The Alpine runtime includes Node, timezone data and the shell tools needed for volume backups. It runs as UID/GID 1000 and excludes npm and Yarn. Podman keeps it only for images built in Docker format, which the published image and the `--format docker` build above both are. To be sure it applies (or to tune it), pass the check explicitly:
 
 ```bash
 podman run --detach --name personal-finance --restart unless-stopped \
@@ -154,7 +154,7 @@ finance.example.org {
 For a publicly trusted certificate without opening ports 80/443, use a DNS-01 challenge instead. That needs a [Caddy build with your DNS provider's plugin](https://caddyserver.com/download); stock Caddy does not include one.
 
 - **DNS:** point the hostname at the proxy host with local DNS or your VPN.
-- **Logs:** do not log full URLs or query strings at the proxy, because one-time passkey invites look like `/?enroll=<token>`.
+- **Logs:** new one-time invites use `/#enroll=<token>`. The browser removes the fragment and submits the token in a POST body. Keep query strings and request bodies out of proxy logs. Previously issued query-string invites still work until used, revoked or expired.
 - **Passkey domain:** `PF_RP_ID` defaults to the `PF_ORIGIN` hostname. Set it only if you know you need a parent domain.
 
 ### Install it as an app
@@ -176,7 +176,7 @@ Set these with `--env` on `podman run`.
 | `PF_RP_ID` | `PF_ORIGIN` hostname | WebAuthn relying party ID. |
 | `PF_DATA_DIR` | `/data` | Directory holding `finance.db` and `.master.key`. |
 | `PF_HTTP_HOST` / `PF_HTTP_PORT` | `0.0.0.0` / `3847` | Listen address inside the container. |
-| `PF_SESSION_DAYS` | `90` | Rolling session lifetime. |
+| `PF_SESSION_DAYS` | `30` | Rolling session lifetime in days (1–365). Shortening it also caps existing cookies from their last issuance. |
 | `PF_SESSION_SECRET` | generated | Optional session signing secret. Otherwise one is stored in SQLite. |
 
 A bind mount instead of a named volume must be writable by the container user (UID 1000).
@@ -185,9 +185,17 @@ A bind mount instead of a named volume must be writable by the container user (U
 
 Under **Manage Access → People Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. **Remove** on a passkey ends its sessions and revokes the MCP keys it created, **Revoke** cancels a link that has not been used, and both ask for a second tap. The last owner passkey cannot be removed. To add a passkey for yourself, choose **Add passkey on this device**.
 
-**Lock when idle (optional, off by default).** Under **Manage Access → Sign-in security** an owner can have the app lock after 5, 15 or 30 minutes without use. A lock screen then covers it and asks for your passkey again, including when you come back to the app (or reopen the tab) after that long. Unlocking keeps what you were doing. The server enforces the lock, so calling the API directly gets nothing while locked. Only real use (taps, typing, scrolling) postpones the lock, not background refreshes, and `/mcp` clients are not affected. It applies to read-only passkeys too.
+**Require passkey verification at sign-in (off by default).** In **Manage Access → Sign-in security**, owners can require all passkeys to report user verification during registration and sign-in. Turning this on requires proof from your current passkey. Existing sessions stay signed in. Earlier versions’ retired verification setting is ignored. Check that everyone has a compatible passkey before enabling it, including read-only users.
 
-Turning it on first asks you to confirm with the passkey you are signed in with, and the server accepts that only if the passkey reports that it verified you. Whether you actually see Face ID, Touch ID, a fingerprint or face unlock, Windows Hello or a PIN depends on where the passkey is saved: the app cannot force that prompt. A passkey saved in a password manager such as Bitwarden may be approved without one while the manager is unlocked. The passkey list shows when each passkey was last used and whether it reported that it verified you. If a passkey cannot unlock the app, choose **Sign out** on the lock screen and sign in again, which does not require that check. An owner can then turn the lock off; a read-only user can ask an owner to.
+**Lock when idle (30 minutes by default).** Owners can select 5, 15 or 30 minutes, or Off. Upgrades preserve saved choices, including Off. The server blocks dashboard data when the session locks. Unlocking restores your place. Taps, typing and scrolling postpone the lock. Background refreshes do not. The lock covers both roles and leaves MCP clients unaffected.
+
+Choosing a lock time and unlocking both require a verified passkey, even when sign-in verification is off. The passkey provider decides whether to prompt for a fingerprint, face or PIN. An unlocked password manager may report verification without another prompt. If your passkey cannot unlock the dashboard and sign-in verification is off, sign out and sign back in.
+
+If you lose access to a compatible passkey, run this on the host to turn off the extra sign-in requirement while keeping registered passkeys and the idle lock:
+
+```bash
+podman exec personal-finance node dist/server.mjs --disable-user-verification --data-dir=/data
+```
 
 Signing out revokes that session on the server, so a copied session cookie stops working too. **Sign out all devices** revokes every session and every MCP key.
 
@@ -200,7 +208,7 @@ podman exec personal-finance node dist/server.mjs --reset-passkeys --data-dir=/d
 ```
 
 - **Removes:** every registered passkey, every pending enrollment link, every MCP key created in the app and every signed-in session on every device.
-- **Keeps:** all your financial data, SimpleFIN connection, budgets and the idle lock setting.
+- **Keeps:** all your financial data, SimpleFIN connection, budgets and sign-in security settings.
 - **No restart needed.** The running server notices straight away.
 - **Then:** the server is back in its first-run state, so the next person to open it can create the owner passkey. Open it yourself right away (on a trusted network or `http://localhost:3847`) and create the new owner passkey before anyone else can.
 
@@ -276,8 +284,8 @@ Any MCP-compatible assistant can query your running server. Everything here is o
 You do not need to set anything up at install time. Create a key in the app whenever you want to connect an assistant:
 
 1. In the web app, sign in as an owner and open **Manage Access → Tool Access**.
-2. Name the key, choose **Read-only** (queries and edit previews) or **Read / Write** (also allows confirmed edits), and select **Create key**. Admin, sync and passkey tools stay blocked either way.
-3. Copy the key or the ready-made client settings. The key is shown only once; if you lose it, revoke it and create another.
+2. Name the key, choose **Read-only** (queries and edit previews) or **Read / Write** (also allows confirmed edits), choose an expiration (30, 90 or 365 days, or **Never**), and select **Create key**. Existing keys and new keys without a selected expiration remain valid until revoked. Admin, sync and passkey tools stay blocked either way.
+3. Copy the key or the ready-made client settings. The key is shown only once. To replace it, select **Rotate** and confirm. This invalidates the old key immediately, keeps its name and access level, and restarts its original lifetime. The replacement belongs to the passkey that rotated it. Update the client with the new key.
 4. Add the server to your MCP client:
 
 ```json

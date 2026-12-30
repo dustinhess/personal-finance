@@ -20,7 +20,7 @@
  * - POST /auth/login/options       Begin passkey sign-in
  * - POST /auth/login/verify        Finish passkey sign-in and set session cookie
  * - POST /auth/logout              Sign out and revoke this session (`all: true` owner only, also revokes MCP keys)
- * - POST /auth/uv/options|verify|disable  Owner-only settings: lock when idle
+ * - POST /auth/uv/options|verify|disable  Owner-only sign-in and idle lock settings
  * - POST /auth/activity            Heartbeat for real use (taps, keys), which postpones the idle lock
  * - POST /auth/unlock/options|verify  Unlock an idle-locked session with its verified passkey
  * - DELETE /auth/passkeys/:id      Remove a passkey (owner only; refuses removing last owner)
@@ -239,7 +239,7 @@ function buildManifest(): Record<string, unknown> {
 /**
  * Self-contained PWA host wrapper served at `/`.
  *
- * - First-run setup (`needsSetup`), one-time invite enrollment (`/?enroll=<token>`),
+ * - First-run setup (`needsSetup`), one-time invite enrollment (`/#enroll=<token>`),
  *   or one-tap passkey sign-in when unauthenticated.
  * - Full-bleed `<iframe src="/app">` with the minimal MCP Apps `postMessage`
  *   host shim when authenticated, plus role-aware Passkeys & Access modal.
@@ -497,6 +497,8 @@ function buildPwaHostHtml(): string {
         padding: 9px 0;
         border-bottom: 1px solid var(--border);
       }
+      .key-actions { display: grid; gap: 6px; }
+      .mcp-box .two-up { row-gap: 8px; }
       .list-row:last-child { border-bottom: 0; }
       .item-title {
         display: flex;
@@ -671,6 +673,14 @@ function buildPwaHostHtml(): string {
           <div class="mcp-box">
             <div class="two-up">
             <div>
+            <label for="uv-select">Require passkey verification at sign-in</label>
+            <select id="uv-select">
+              <option value="off">Off</option>
+              <option value="on">On for everyone</option>
+            </select>
+            </div>
+            <div class="toggle-sub">When on, only passkeys that verify the user can register or sign in. Check that everyone has a compatible passkey first.</div>
+            <div>
             <label for="idle-lock-select">Lock when idle</label>
             <select id="idle-lock-select" aria-label="Lock when idle">
               <option value="0">Off</option>
@@ -683,7 +693,7 @@ function buildPwaHostHtml(): string {
             <div id="idle-status-text" class="toggle-sub">Off.</div>
             <details>
               <summary>About passkey prompts</summary>
-              <p>Whether you see a fingerprint, face or PIN prompt depends on where the passkey is saved. Turning the lock on asks you to confirm once, to prove this passkey can unlock it. You can always turn it off here.</p>
+              <p>Whether you see a fingerprint, face or PIN prompt depends on where the passkey is saved. Enabling verification or choosing a lock time asks you to confirm with your current passkey.</p>
             </details>
             </div>
             </div>
@@ -733,6 +743,7 @@ function buildPwaHostHtml(): string {
           <div>
           <h2 class="group-title">Tool Access</h2>
           <div id="mcp-key-list"></div>
+          <p class="toggle-sub">Rotating replaces the key immediately and restarts its lifetime. Update the client with the new key.</p>
 
           <label for="mcp-key-label">Name for a new key</label>
           <input id="mcp-key-label" type="text" placeholder="e.g. Laptop assistant" maxlength="80" />
@@ -740,6 +751,13 @@ function buildPwaHostHtml(): string {
           <select id="mcp-key-mode">
             <option value="readonly" selected>Read-only (previews only)</option>
             <option value="readwrite">Read / Write</option>
+          </select>
+          <label for="mcp-key-expiry">New key expires</label>
+          <select id="mcp-key-expiry">
+            <option value="0">Never</option>
+            <option value="30">After 30 days</option>
+            <option value="90">After 90 days</option>
+            <option value="365">After 1 year (365 days)</option>
           </select>
           <button id="create-mcp-key-btn" class="primary" type="button">Create key</button>
 
@@ -807,6 +825,7 @@ function buildPwaHostHtml(): string {
         const readonlyPanel = document.getElementById('readonly-panel');
         const mcpKeyList = document.getElementById('mcp-key-list');
         const mcpKeyLabel = document.getElementById('mcp-key-label');
+        const mcpKeyExpiry = document.getElementById('mcp-key-expiry');
         const mcpKeyMode = document.getElementById('mcp-key-mode');
         const createMcpKeyBtn = document.getElementById('create-mcp-key-btn');
         const mcpKeyResult = document.getElementById('mcp-key-result');
@@ -814,6 +833,7 @@ function buildPwaHostHtml(): string {
         const mcpKeyConfig = document.getElementById('mcp-key-config');
         const copyMcpKeyBtn = document.getElementById('copy-mcp-key-btn');
         const copyMcpConfigBtn = document.getElementById('copy-mcp-config-btn');
+        const uvSelect = document.getElementById('uv-select');
         const idleLockSelect = document.getElementById('idle-lock-select');
         const idleStatusText = document.getElementById('idle-status-text');
         const lockView = document.getElementById('lock-view');
@@ -843,8 +863,9 @@ function buildPwaHostHtml(): string {
         let loadedRole = null;
 
         // Read and immediately strip any one-time enrollment token from the URL bar.
-        const initialParams = new URLSearchParams(window.location.search);
-        let pendingEnrollToken = initialParams.get('enroll');
+        // Accept outstanding links issued before invites moved out of the HTTP request.
+        let pendingEnrollToken = new URLSearchParams(window.location.hash.slice(1)).get('enroll')
+          || new URLSearchParams(window.location.search).get('enroll');
         if (pendingEnrollToken) {
           window.history.replaceState({}, '', '/');
         }
@@ -1341,7 +1362,15 @@ function buildPwaHostHtml(): string {
             meta.textContent = 'Added ' + new Date(k.createdAt).toLocaleDateString() + ' · ' + (k.lastUsedAt
               ? 'last used ' + new Date(k.lastUsedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
               : 'not used yet');
+            meta.textContent += k.expiresAt
+              ? (Date.parse(k.expiresAt) <= Date.now() ? ' · expired ' : ' · expires ') + new Date(k.expiresAt).toLocaleString()
+              : ' · no expiry';
             info.append(title, meta);
+            const rotate = document.createElement('button');
+            rotate.className = 'mini-btn';
+            rotate.type = 'button';
+            rotate.textContent = 'Rotate';
+            confirmTap(rotate, 'Replace now?', () => issueKey({ rotateId: k.keyId }));
             const rev = document.createElement('button');
             rev.className = 'mini-btn';
             rev.type = 'button';
@@ -1359,7 +1388,10 @@ function buildPwaHostHtml(): string {
                 setMsg(modalError, err.message || 'Failed to revoke key.');
               }
             });
-            row.append(info, rev);
+            const actions = document.createElement('div');
+            actions.className = 'key-actions';
+            actions.append(rotate, rev);
+            row.append(info, actions);
             mcpKeyList.appendChild(row);
           }
         }
@@ -1383,7 +1415,8 @@ function buildPwaHostHtml(): string {
           }
         }
 
-        function renderIdleState() {
+        function renderSecuritySettings() {
+          uvSelect.value = currentStatus.requireUserVerification ? 'on' : 'off';
           const minutes = Number((currentStatus && currentStatus.idleLockMinutes) || 0);
           idleLockSelect.value = String(minutes);
           idleStatusText.textContent = minutes
@@ -1391,42 +1424,41 @@ function buildPwaHostHtml(): string {
             : 'Off. Choose a time to ask for your passkey again after the app has been idle.';
         }
 
-        /** Turns the idle lock on (after the passkey proves it can unlock) or off, and reports what happened. */
-        async function changeIdleLock(minutes, doneMessage) {
+        async function changeSecuritySetting(target, enabled, doneMessage, minutes) {
           setMsg(modalError, '');
           setMsg(modalNotice, '');
-          idleLockSelect.disabled = true;
+          uvSelect.disabled = idleLockSelect.disabled = true;
           try {
-            if (minutes > 0) {
+            if (enabled) {
               // The server only switches this on after this passkey reports that it verified the user.
               const { challengeId, options } = await apiJson('/auth/uv/options', {
                 method: 'POST',
-                body: JSON.stringify({ minutes }),
+                body: JSON.stringify({ target, minutes }),
               });
               let cred;
               try {
                 cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
               } catch (err) {
-                throw new Error('The passkey did not verify you (or the prompt was cancelled), so the setting was left off.');
+                throw new Error('The passkey did not verify you (or the prompt was cancelled), so the setting was not changed.');
               }
-              if (!cred) throw new Error('The check was cancelled, so the setting is still off.');
+              if (!cred) throw new Error('The check was cancelled, so the setting was not changed.');
               const res = await apiJson('/auth/uv/verify', {
                 method: 'POST',
-                body: JSON.stringify({ challengeId, response: serializeCredential(cred) }),
+                body: JSON.stringify({ target, challengeId, response: serializeCredential(cred) }),
               });
-              currentStatus = { ...currentStatus, idleLockMinutes: res.idleLockMinutes };
+              currentStatus = { ...currentStatus, idleLockMinutes: res.idleLockMinutes, requireUserVerification: res.requireUserVerification };
             } else {
-              const res = await apiJson('/auth/uv/disable', { method: 'POST', body: '{}' });
-              currentStatus = { ...currentStatus, idleLockMinutes: res.idleLockMinutes };
+              const res = await apiJson('/auth/uv/disable', { method: 'POST', body: JSON.stringify({ target }) });
+              currentStatus = { ...currentStatus, idleLockMinutes: res.idleLockMinutes, requireUserVerification: res.requireUserVerification };
             }
             await refresh();
             renderAccountModal();
             setMsg(modalNotice, doneMessage);
           } catch (err) {
             setMsg(modalError, err.message || 'Could not change this setting.');
-            renderIdleState();
+            renderSecuritySettings();
           } finally {
-            idleLockSelect.disabled = false;
+            uvSelect.disabled = idleLockSelect.disabled = false;
           }
         }
 
@@ -1437,7 +1469,7 @@ function buildPwaHostHtml(): string {
           ownerPanel.style.display = isOwner ? '' : 'none';
           readonlyPanel.style.display = isOwner ? 'none' : '';
           if (isOwner) {
-            renderIdleState();
+            renderSecuritySettings();
             renderPasskeyList(currentStatus.passkeys);
             renderInviteList(currentStatus.invites);
             renderMcpKeyList(currentStatus.mcpKeys);
@@ -1731,20 +1763,23 @@ function buildPwaHostHtml(): string {
         confirmTap(logoutAllBtn, 'Tap again: also revokes MCP keys', () => doLogout(true, logoutAllBtn));
         roLogoutBtn.addEventListener('click', () => doLogout(false, roLogoutBtn));
 
-        createMcpKeyBtn.addEventListener('click', async () => {
-          busy(createMcpKeyBtn, 'Creating…');
+        createMcpKeyBtn.addEventListener('click', () => issueKey({
+          label: mcpKeyLabel.value, mode: mcpKeyMode.value, expiresDays: Number(mcpKeyExpiry.value),
+        }));
+
+        async function issueKey(request) {
+          busy(createMcpKeyBtn, request.rotateId ? 'Rotating…' : 'Creating…');
           let result = '';
           setMsg(modalError, '');
           setMsg(modalNotice, '');
           try {
             const created = await apiJson('/auth/mcp/keys', {
               method: 'POST',
-              body: JSON.stringify({ label: mcpKeyLabel.value, mode: mcpKeyMode.value }),
+              body: JSON.stringify(request),
             });
-            mcpKeyLabel.value = '';
-            await refresh();
-            renderAccountModal();
-            result = 'Key created ✓';
+            if (!accountModal.classList.contains('visible') || isLocked) return;
+            if (!request.rotateId) mcpKeyLabel.value = '';
+            result = request.rotateId ? 'Key rotated ✓' : 'Key created ✓';
             mcpKeyValue.value = created.key;
             mcpKeyConfig.textContent = JSON.stringify({
               mcpServers: {
@@ -1753,12 +1788,14 @@ function buildPwaHostHtml(): string {
             }, null, 2);
             mcpKeyResult.classList.add('visible');
             mcpKeyResult.scrollIntoView({ block: 'nearest' });
+            await refresh();
+            renderAccountModal();
           } catch (err) {
             setMsg(modalError, err.message || 'Could not create the key.');
           } finally {
             settle(createMcpKeyBtn, result);
           }
-        });
+        }
         copyMcpKeyBtn.addEventListener('click', () => copyText(copyMcpKeyBtn, mcpKeyValue.value, 'Key copied.', () => mcpKeyValue.select()));
         copyMcpConfigBtn.addEventListener('click', () => copyText(copyMcpConfigBtn, mcpKeyConfig.textContent, 'Client settings copied.', () => {
           document.getElementById('mcp-key-details').open = true;
@@ -1767,11 +1804,19 @@ function buildPwaHostHtml(): string {
         new MutationObserver(() => { if (!accountModal.classList.contains('visible')) clearMcpKeyResult(); })
           .observe(accountModal, { attributes: true, attributeFilter: ['class'] });
 
+        uvSelect.addEventListener('change', () => {
+          const enabled = uvSelect.value === 'on';
+          changeSecuritySetting('signin', enabled, enabled
+            ? 'Passkey verification is now required to sign in.'
+            : 'Passkey verification is now optional at sign-in.');
+        });
+
         idleLockSelect.addEventListener('change', () => {
           const minutes = Number(idleLockSelect.value);
-          changeIdleLock(
-            minutes,
+          changeSecuritySetting(
+            'idle', minutes > 0,
             minutes > 0 ? 'The app will lock after ' + minutes + ' minutes without use.' : 'The idle lock is off.',
+            minutes,
           );
         });
 
@@ -2092,7 +2137,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         return;
       }
 
-      // Optional idle lock (owner only, off by default): lock the session after it has been idle.
+      // Only an unlocked owner can change sign-in and idle lock settings.
       if (method === 'POST' && pathname.startsWith('/auth/uv/')) {
         const session = webAuth.getSessionInfo(req, res);
         if (!session.authenticated) {
@@ -2108,12 +2153,19 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           return;
         }
         const body = await readJsonBody<{
+          target?: string;
           minutes?: unknown;
           challengeId?: string;
           response?: AuthenticationResponseJSON;
         }>(req, MAX_AUTH_BODY_BYTES);
+        // Older clients only sent minutes for idle settings.
+        const target = body.target === undefined ? 'idle' : body.target;
+        if (target !== 'idle' && target !== 'signin') {
+          sendJson(res, 400, { error: 'Invalid security setting.' });
+          return;
+        }
         if (pathname === '/auth/uv/options') {
-          const started = await webAuth.beginStepUp({ credentialId: session.credentialId, sid: session.sid }, 'idle', body.minutes);
+          const started = await webAuth.beginStepUp({ credentialId: session.credentialId, sid: session.sid }, target, body.minutes);
           if (!started) {
             sendJson(res, 404, { error: 'Passkey not found.' });
             return;
@@ -2134,6 +2186,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
             { credentialId: session.credentialId, sid: session.sid },
             body.challengeId,
             body.response,
+            target,
           );
           if (!done.ok) {
             sendJson(res, done.status, { error: done.error });
@@ -2142,14 +2195,17 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sendJson(res, 200, {
             ok: true,
             idleLockMinutes: webAuth.getIdleLockMinutes(),
+            requireUserVerification: webAuth.getRequireUserVerification(),
           });
           return;
         }
         if (pathname === '/auth/uv/disable') {
-          webAuth.disableIdleLock();
+          if (target === 'signin') webAuth.disableUserVerification();
+          else webAuth.disableIdleLock();
           sendJson(res, 200, {
             ok: true,
             idleLockMinutes: webAuth.getIdleLockMinutes(),
+            requireUserVerification: webAuth.getRequireUserVerification(),
           });
           return;
         }
@@ -2189,9 +2245,10 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
             { credentialId: session.credentialId, sid: session.sid },
             body.challengeId,
             body.response,
+            'unlock',
           );
-          if (!done.ok || done.target !== 'unlock') {
-            sendJson(res, done.ok ? 400 : done.status, { error: done.ok ? 'Wrong kind of check.' : done.error });
+          if (!done.ok) {
+            sendJson(res, done.status, { error: done.error });
             return;
           }
           sendJson(res, 200, { ok: true, secondsUntilLock: webAuth.recordActivity({ ...session, locked: false }).secondsUntilLock });
@@ -2293,22 +2350,49 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sendJson(res, 200, { ok: true });
           return;
         }
-        const body = await readJsonBody<{ label?: unknown; mode?: unknown }>(req, MAX_AUTH_BODY_BYTES);
+        const body = await readJsonBody<{
+          label?: unknown; mode?: unknown; expiresDays?: unknown; rotateId?: unknown;
+        }>(req, MAX_AUTH_BODY_BYTES);
+        // The body can arrive slowly. Recheck access just before issuing a secret.
+        const current = webAuth.getSessionInfo(req);
+        if (!current.authenticated || current.role !== 'owner' || !current.credentialId) {
+          sendJson(res, 403, { error: 'Owner access is required to manage MCP keys.' });
+          return;
+        }
+        if (current.locked) {
+          sendJson(res, 423, LOCKED_BODY);
+          return;
+        }
+        const createdBy = current.credentialId;
+        if (body.rotateId !== undefined) {
+          const previous = options.store.listMcpKeys().find(k => k.keyId === body.rotateId);
+          if (!previous) {
+            sendJson(res, 404, { error: 'Key not found.' });
+            return;
+          }
+          // Keep scope and lifetime, restarting the clock. Roll back revocation if creation fails.
+          const days = previous.expiresAt ? (Date.parse(previous.expiresAt) - Date.parse(previous.createdAt)) / 86_400_000 : 0;
+          const rotated = options.store.runInTransaction(() => {
+            options.store.deleteMcpKey(previous.keyId);
+            return createMcpKey(options.store, previous.label, previous.mode, createdBy, days);
+          });
+          sendJson(res, 200, rotated);
+          return;
+        }
         if (body.mode !== 'readonly' && body.mode !== 'readwrite') {
           sendJson(res, 400, { error: 'Expected "mode" ("readonly" | "readwrite").' });
           return;
         }
-        // The body can arrive slowly: make sure this passkey has not been removed or signed out since.
-        const current = webAuth.getSessionInfo(req);
-        if (!current.authenticated) {
-          sendJson(res, 401, { error: 'Authentication required.' });
+        const days = body.expiresDays === undefined ? 0 : body.expiresDays;
+        if (typeof days !== 'number' || ![0, 30, 90, 365].includes(days)) {
+          sendJson(res, 400, { error: 'Choose no expiry (0), 30, 90 or 365 days.' });
           return;
         }
         if (options.store.listMcpKeys().length >= MAX_MCP_KEYS) {
           sendJson(res, 400, { error: `There are already ${MAX_MCP_KEYS} keys. Revoke one you no longer use.` });
           return;
         }
-        sendJson(res, 200, createMcpKey(options.store, body.label, body.mode, current.credentialId ?? undefined));
+        sendJson(res, 200, createMcpKey(options.store, body.label, body.mode, createdBy, days));
         return;
       }
 
@@ -2326,11 +2410,11 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         mcpFailures = mcpFailures.filter((t) => now - t < MCP_FAIL_WINDOW_MS);
         const mcpMode = bearer ? options.store.useMcpKey(hashMcpKey(bearer), now) : null;
         if (!mcpMode) {
-          mcpFailures.push(now);
-          if (mcpFailures.length > MCP_FAIL_LIMIT) {
+          if (mcpFailures.length >= MCP_FAIL_LIMIT) {
             sendJson(res, 429, { error: 'Too many failed attempts. Try again in a minute.' }, { 'Retry-After': '60' });
             return;
           }
+          mcpFailures.push(now);
           sendJson(res, 401, { error: 'Invalid or missing bearer token.' });
           return;
         }

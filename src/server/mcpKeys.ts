@@ -10,11 +10,12 @@ const KEY_PREFIX = 'pfk_';
 
 export const hashMcpKey = (key: string): string => crypto.createHash('sha256').update(key).digest('hex');
 
-export function createMcpKey(store: FinanceStore, label: unknown, mode: McpKeyMode, createdBy?: string) {
+export function createMcpKey(store: FinanceStore, label: unknown, mode: McpKeyMode, createdBy?: string, expiresDays = 0) {
   const keyId = crypto.randomBytes(12).toString('base64url');
   const key = KEY_PREFIX + crypto.randomBytes(32).toString('base64url');
   const safeLabel = (typeof label === 'string' && label.trim().slice(0, 80)) || 'AI client';
   const createdAt = new Date().toISOString();
-  store.createMcpKey({ keyId, tokenHash: hashMcpKey(key), label: safeLabel, mode, createdAt, createdBy });
-  return { keyId, key, label: safeLabel, mode, createdAt };
+  const expiresAt = expiresDays ? new Date(Date.parse(createdAt) + expiresDays * 86_400_000).toISOString() : null;
+  store.createMcpKey({ keyId, tokenHash: hashMcpKey(key), label: safeLabel, mode, createdAt, createdBy, expiresAt });
+  return { keyId, key, label: safeLabel, mode, createdAt, expiresAt };
 }

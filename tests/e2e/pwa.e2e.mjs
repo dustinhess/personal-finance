@@ -214,14 +214,21 @@ for (const theme of ['light', 'dark']) {
       await page.locator('#mcp-key-result.visible').waitFor();
       return page.getByLabel('New MCP key').inputValue();
     };
+    await page.getByLabel('New key expires').selectOption('30');
     mcpToken = await createKey('Reader', 'readonly');
+    const reader = page.locator('#mcp-key-list .list-row').filter({ hasText: 'Reader' });
+    await reader.getByText(/expires/).waitFor();
+    await reader.getByRole('button', { name: 'Rotate' }).click();
+    await reader.getByRole('button', { name: 'Replace now?' }).click();
+    await expectPoll(async () => (await page.getByLabel('New MCP key').inputValue()) !== mcpToken, 'rotation should replace the key');
+    mcpToken = await page.getByLabel('New MCP key').inputValue();
 
     await page.getByLabel('Label for new passkey').fill('Spouse iPhone');
     await page.locator('#invite-role').selectOption('readonly');
     await page.getByRole('button', { name: 'Generate one-time link' }).click();
     await page.getByText('Pending invite links').waitFor();
     const inviteUrlValue = await page.getByLabel('One-time enrollment URL').inputValue();
-    assert.match(inviteUrlValue, /\?enroll=/);
+    assert.match(inviteUrlValue, /#enroll=/);
     await page.screenshot({ path: join(SHOTS, `pwa-invites-${theme}.png`) });
 
     // Buttons report what happened, and Revoke acts only on the second tap.
@@ -237,7 +244,7 @@ for (const theme of ['light', 'dark']) {
     await page.locator('#invite-list').getByRole('button', { name: 'Revoke', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Done' }).click();
 
-    // 3. Opening the one-time link in a fresh context strips ?enroll= and renders the invite card.
+    // 3. Opening the one-time link in a fresh context strips #enroll= and renders the invite card.
     const inviteCtx = await browser.newContext({
       colorScheme: theme,
       viewport: { width: 390, height: 844 },
@@ -246,11 +253,13 @@ for (const theme of ['light', 'dark']) {
     });
     const invitePage = await inviteCtx.newPage();
     invitePage.setDefaultTimeout(10_000);
-    await invitePage.goto(inviteUrlValue);
+    const navigation = await invitePage.goto(inviteUrlValue);
+    assert.equal(navigation.request().url(), origin + '/');
     await invitePage.getByText('Spouse iPhone').waitFor();
     await invitePage.locator('#auth-body').getByText('Read-only', { exact: true }).waitFor();
     await invitePage.getByRole('button', { name: 'Create passkey & sign in' }).waitFor();
     assert.equal(new URL(invitePage.url()).search, '');
+    assert.equal(new URL(invitePage.url()).hash, '');
 
     // 4. Complete actual WebAuthn enrollment and sign in again as the viewer.
     const roPage = invitePage;
@@ -417,7 +426,7 @@ function readActivity(dataDir) {
 
 async function expectPoll(check, message) {
   for (let i = 0; i < 40; i++) {
-    if (check()) return;
+    if (await check()) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.fail(message);
@@ -446,7 +455,27 @@ for (const theme of ['light', 'dark']) {
       const frame = page.frameLocator('#app-frame');
       await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
 
-      // Off by default: an old session is never locked.
+      await openAccess(frame);
+      await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
+      assert.equal(await page.getByLabel('Lock when idle').inputValue(), '30');
+      const verification = page.getByLabel('Require passkey verification at sign-in');
+      assert.equal(await verification.inputValue(), 'off');
+      await verification.selectOption('on');
+      await page.getByText('Passkey verification is now required to sign in.').waitFor();
+      const options = await page.evaluate(async () => (await fetch('/auth/login/options', { method: 'POST' })).json());
+      assert.equal(options.options.userVerification, 'required');
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+      await page.getByRole('button', { name: 'Sign in with passkey' }).click();
+      await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
+      await openAccess(frame);
+      await verification.waitFor();
+      assert.equal(await verification.inputValue(), 'on');
+      await verification.selectOption('off');
+      await page.getByText('Passkey verification is now optional at sign-in.').waitFor();
+      await page.getByLabel('Lock when idle').selectOption('0');
+      await page.getByText('The idle lock is off.').waitFor();
+      await page.getByRole('button', { name: 'Done' }).click();
+      // Explicitly off: an old session is never locked.
       ageSessions(dataDir, 600);
       await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
       await page.waitForTimeout(500);
@@ -510,8 +539,13 @@ for (const theme of ['light', 'dark']) {
     await addAuthenticator(page, { canVerifyUser: false });
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
     await openAccess(page.frameLocator('#app-frame'));
+    await page.getByLabel('Require passkey verification at sign-in').selectOption('on');
+    await page.getByText(/did not (report verifying|verify) you.*so the setting was not changed/).waitFor();
+    assert.equal(await page.getByLabel('Require passkey verification at sign-in').inputValue(), 'off');
+    await page.getByLabel('Lock when idle').selectOption('0');
+    await page.getByText('The idle lock is off.').waitFor();
     await page.getByLabel('Lock when idle').selectOption('5');
-    await page.getByText(/did not (report verifying|verify) you.*so the setting was left off/).waitFor();
+    await page.getByText(/did not (report verifying|verify) you.*so the setting was not changed/).waitFor();
     assert.equal(await page.getByLabel('Lock when idle').inputValue(), '0');
   });
 }
