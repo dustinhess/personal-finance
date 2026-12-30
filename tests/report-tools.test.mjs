@@ -93,3 +93,23 @@ test('a report request from a stale Demo view cannot read or export Live data', 
   assert.deepEqual(readdirSync(dir), []);
   assert.ok((await call('app_export_report', {...year, format:'csv', expectedMode:'live'})).path);
 });
+
+test('app_export_report with allowDiskSave: false renders inline and writes nothing to disk', async t => {
+  const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const { registerReportTools } = await load('src/server/reportTools.ts');
+  const store = await createStore(t);
+  const server = new McpServer({ name: 'test', version: '1' });
+  registerReportTools(server, store, { allowDiskSave: false });
+  const client = new Client({ name: 'test-client', version: '1' });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(st), client.connect(ct)]);
+  t.after(() => Promise.allSettled([client.close(), server.close()]));
+
+  const res = await client.callTool({ name: 'app_export_report', arguments: { ...year, format: 'csv' } });
+  assert.ok(!res.isError, res.content?.[0]?.text);
+  assert.equal(res.structuredContent.path, null);
+  assert.match(res.structuredContent.content, /Year-end summary,2025/);
+  assert.ok(!readdirSync(store.dataDir).includes('reports'));
+});

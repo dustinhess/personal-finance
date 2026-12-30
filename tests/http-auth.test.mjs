@@ -460,6 +460,7 @@ test('reset revokes outstanding invites and sessions, including during subsequen
   const invite = auth.createInvite('Guest', 'readonly');
   const inviteToken = inviteSecret(invite.url);
   const session = auth.signSessionCookie(Date.now() - 13 * 3600_000, { credentialId: 'owner' });
+  store.touchWebSession(auth.verifySessionToken(session).sid, Date.now());
   const req = { headers: { cookie: `other=%; pf_session=${session}` } };
   let renewed;
   assert.equal(auth.getSessionInfo(req, { setHeader: (_, value) => { renewed = value; } }).authenticated, true);
@@ -527,10 +528,11 @@ test('logout revokes the session on the server, so a copied cookie stops working
 });
 
 test('rolling session renewal keeps the session id and revoked ids stay revoked', async (t) => {
-  const { started } = await startAuthServer(t);
+  const { started, store } = await startAuthServer(t);
   const auth = started.webAuth;
   const old = auth.signSessionCookie(Date.now() - 25 * 3600_000, { credentialId: 'owner', role: 'owner' });
   const sid = auth.verifySessionToken(old).sid;
+  store.touchWebSession(sid, Date.now());
   let renewed;
   assert.equal(auth.getSessionInfo({ headers: { cookie: `pf_session=${old}` } }, { setHeader: (_, v) => { renewed = v; } }).authenticated, true);
   const renewedToken = decodeURIComponent(/pf_session=([^;]+)/.exec(renewed)[1]);
@@ -600,7 +602,7 @@ test('/mcp answers bad keys before anything else and throttles guessing', async 
   assert.equal((await rpc(key)).status, 200);
   for (let i = 0; i < 25; i++) await rpc(`guess-${i}`);
   assert.equal((await rpc('guess-final')).status, 429);
-  assert.equal((await rpc(key)).status, 200, 'a real key keeps working while guesses are throttled');
+  assert.equal((await rpc(key)).status, 429, 'rate limit applies before key lookup to prevent an oracle');
 });
 
 test('sign-in verification stays opt-in even with the retired setting saved', async (t) => {
@@ -688,7 +690,7 @@ test('the idle lock defaults to 30 minutes and honors explicit overrides', async
   for (const key of ['passkeys', 'invites', 'mcpKeys', 'mcpUrl']) {
     assert.equal(key in lockedStatus, false, `${key} must stay hidden while locked`);
   }
-  assert.equal((await fetch(`${base}/app`, { headers: { Cookie: owner.cookie } })).status, 200);
+  assert.equal((await fetch(`${base}/app`, { headers: { Cookie: owner.cookie } })).status, 423);
 
   // Read-only sessions lock too.
   store.saveWebAuthnCredential({ credentialId: 'viewer', label: 'Viewer', counter: 0, publicKey: 'test', transports: [], role: 'readonly' });
@@ -906,4 +908,125 @@ test('unanswered passkey challenges are capped, and sign-in floods leave other c
   assert.equal(auth.challenges.has(first.challengeId), false);
   assert.equal(auth.challenges.has(latest.challengeId), true);
   assert.equal(auth.challenges.has(stepUp.challengeId), true);
+});
+
+test('short PF_SESSION_SECRET fails fast instead of falling back silently', async (t) => {
+  const store = await createStore(t);
+  assert.throws(
+    () => new WebAuthManager(store, { rpId: 'localhost', origin: 'http://localhost:3847', sessionDays: 30, sessionSecret: 'too-short' }),
+    /PF_SESSION_SECRET must be at least 16 characters/,
+  );
+});
+
+test('idle lock blocks GET /app and prevents rolling cookie refresh while locked', async (t) => {
+  const { store, started, base } = await startAuthServer(t);
+  const auth = started.webAuth;
+  const twoDaysAgo = Date.now() - 2 * 86_400_000;
+  const token = auth.signSessionCookie(twoDaysAgo, { credentialId: 'owner', role: 'owner' });
+  const sid = auth.verifySessionToken(token).sid;
+  store.touchWebSession(sid, Date.now() - 31 * 60_000);
+  const headers = { Cookie: `pf_session=${token}` };
+
+  const appRes = await fetch(`${base}/app`, { headers });
+  assert.equal(appRes.status, 423);
+  assert.equal(appRes.headers.get('set-cookie'), null);
+
+  const statusRes = await fetch(`${base}/auth/status`, { headers });
+  assert.equal(statusRes.status, 200);
+  assert.equal((await statusRes.json()).locked, true);
+  assert.equal(statusRes.headers.get('set-cookie'), null);
+});
+
+test('step-up is required to disable active security settings and for privileged actions when UV is on', async (t) => {
+  const { store, started, base, origin } = await startAuthServer(t);
+  const auth = started.webAuth;
+  const token = auth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' });
+  const sid = auth.verifySessionToken(token).sid;
+  const call = (path, method = 'POST', body = {}) =>
+    fetch(`${base}${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: `pf_session=${token}` },
+      body: method === 'DELETE' ? undefined : JSON.stringify(body),
+    });
+
+  // Idle lock defaults to 30 minutes, so disabling it requires step-up.
+  const disableIdle = await call('/auth/uv/disable', 'POST', { target: 'idle' });
+  assert.equal(disableIdle.status, 403);
+  assert.equal((await disableIdle.json()).stepUpRequired, true);
+  auth.disableIdleLock();
+  assert.equal((await call('/auth/uv/disable', 'POST', { target: 'idle' })).status, 200);
+
+  // When sign-in UV is on, high-privilege owner actions require recent step-up.
+  store.setSetting('signin_require_uv', 'true');
+  store.saveWebAuthnCredential({ credentialId: 'owner2', label: 'Owner 2', counter: 0, publicKey: 'test', transports: [], role: 'owner' });
+
+  for (const [path, method, body] of [
+    ['/auth/invites', 'POST', { label: 'Co-owner', role: 'owner' }],
+    ['/auth/mcp/keys', 'POST', { label: 'Writer', mode: 'readwrite' }],
+    ['/auth/passkeys/owner2', 'DELETE'],
+  ]) {
+    const res = await call(path, method, body);
+    assert.equal(res.status, 403, `${method} ${path} should require step-up`);
+    assert.equal((await res.json()).stepUpRequired, true);
+  }
+
+  auth.recordStepUp(sid);
+  assert.equal((await call('/auth/invites', 'POST', { label: 'Co-owner', role: 'owner' })).status, 200);
+  assert.equal((await call('/auth/mcp/keys', 'POST', { label: 'Writer', mode: 'readwrite' })).status, 200);
+  assert.equal((await call('/auth/passkeys/owner2', 'DELETE')).status, 200);
+});
+
+test('unauthenticated /auth/login/options is rate-limited per IP', async (t) => {
+  const { base, origin } = await startAuthServer(t);
+  let lastStatus = 200;
+  let retryAfter = null;
+  for (let i = 0; i < 65; i++) {
+    const res = await fetch(`${base}/auth/login/options`, { method: 'POST', headers: { Origin: origin } });
+    lastStatus = res.status;
+    retryAfter = res.headers.get('retry-after');
+    if (lastStatus === 429) break;
+  }
+  assert.equal(lastStatus, 429);
+  assert.equal(retryAfter, '60');
+});
+
+test('malformed path parameters and invalid JSON return 400 with safe errors', async (t) => {
+  const { started, base, origin } = await startAuthServer(t);
+  const cookie = `pf_session=${started.webAuth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' })}`;
+  const badParam = await fetch(`${base}/auth/passkeys/%E0%A4%A`, {
+    method: 'DELETE',
+    headers: { Origin: origin, Cookie: cookie },
+  });
+  assert.equal(badParam.status, 400);
+
+  const badJson = await fetch(`${base}/auth/invites`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie },
+    body: '{not-json',
+  });
+  assert.equal(badJson.status, 400);
+  assert.equal((await badJson.json()).error, 'Invalid JSON request body.');
+});
+
+test('loadRemoteConfig rejects non-loopback HTTP URLs unless opted in', async (t) => {
+  const { loadRemoteConfig } = await load('src/server/remoteProxy.ts');
+  const prev = { url: process.env.PF_REMOTE_URL, key: process.env.PF_MCP_KEY, allow: process.env.PF_ALLOW_INSECURE_HTTP };
+  t.after(() => {
+    for (const [k, v] of [['PF_REMOTE_URL', prev.url], ['PF_MCP_KEY', prev.key], ['PF_ALLOW_INSECURE_HTTP', prev.allow]]) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  process.env.PF_MCP_KEY = 'pfk_test';
+  delete process.env.PF_ALLOW_INSECURE_HTTP;
+
+  process.env.PF_REMOTE_URL = 'http://finance.example.org';
+  assert.throws(() => loadRemoteConfig(), /must use HTTPS/);
+
+  process.env.PF_REMOTE_URL = 'http://127.0.0.1:3847';
+  assert.equal(loadRemoteConfig().url, 'http://127.0.0.1:3847/mcp');
+
+  process.env.PF_REMOTE_URL = 'http://finance.example.org';
+  process.env.PF_ALLOW_INSECURE_HTTP = '1';
+  assert.equal(loadRemoteConfig().url, 'http://finance.example.org/mcp');
 });

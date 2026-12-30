@@ -160610,6 +160610,8 @@ var PDF_PREFIX = "pdf-base64:";
 function isPdfPayload(content) {
   return content.startsWith(PDF_PREFIX);
 }
+var MAX_PDF_PAGES = 200;
+var MAX_PDF_LINES = 1e5;
 async function extractPositionedLines(bytes) {
   const worker = await Promise.resolve().then(() => (init_pdf_worker(), pdf_worker_exports));
   globalThis.pdfjsWorker = worker;
@@ -160618,7 +160620,9 @@ async function extractPositionedLines(bytes) {
     data: bytes,
     useSystemFonts: false,
     verbosity: 0,
-    disableFontFace: true
+    disableFontFace: true,
+    // pdfjs-dist v6 removed isEvalSupported from DocumentInitParameters; keep it false at runtime if present.
+    ...{ isEvalSupported: false }
   });
   try {
     return await readDocumentLines(await loading.promise);
@@ -160627,6 +160631,9 @@ async function extractPositionedLines(bytes) {
   }
 }
 async function readDocumentLines(doc) {
+  if (doc.numPages > MAX_PDF_PAGES) {
+    throw new Error(`This PDF has ${doc.numPages} pages (limit ${MAX_PDF_PAGES}). Export a shorter statement or use CSV/OFX.`);
+  }
   const lines = [];
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);
@@ -160641,6 +160648,9 @@ async function readDocumentLines(doc) {
     let curY = NaN;
     const flush = () => {
       if (!cur.length) return;
+      if (lines.length >= MAX_PDF_LINES) {
+        throw new Error(`This PDF has more than ${MAX_PDF_LINES.toLocaleString("en-US")} lines. Export a shorter statement or use CSV/OFX.`);
+      }
       cur.sort((a, b) => a.x - b.x);
       let text = "";
       let end = -Infinity;
@@ -162244,6 +162254,40 @@ var PatternRuleService = class {
 // src/server/providers/quotes.ts
 var MAX_SYMBOLS = 300;
 var LOOKUP_DEADLINE_MS = 6e4;
+var MAX_QUOTE_RESPONSE_BYTES = 2 * 1024 * 1024;
+async function readJsonWithLimit(res, maxBytes = MAX_QUOTE_RESPONSE_BYTES) {
+  const len = Number(res.headers.get("content-length"));
+  if (Number.isFinite(len) && len > maxBytes) return null;
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) return null;
+    return JSON.parse(text);
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(merged));
+}
 var NON_QUOTED_TICKERS = /* @__PURE__ */ new Set(["CASH", "USD", "MMF"]);
 function round22(n) {
   const r = Math.round((n + Number.EPSILON) * 100) / 100;
@@ -162281,11 +162325,12 @@ async function fetchSingleQuote(symbol2, timeoutMs) {
             Accept: "application/json",
             "User-Agent": "personal-finance/1.1"
           },
+          redirect: "error",
           signal: AbortSignal.timeout(timeoutMs)
         }
       );
       if (!res.ok) continue;
-      const data = await res.json();
+      const data = await readJsonWithLimit(res);
       const chart = data?.chart?.result?.[0];
       const meta3 = chart?.meta;
       if (!meta3) continue;
@@ -162351,6 +162396,7 @@ async function fetchSingleSymbolHistory(symbol2, timeoutMs) {
             Accept: "application/json",
             "User-Agent": "personal-finance/1.1"
           },
+          redirect: "error",
           signal: AbortSignal.timeout(timeoutMs)
         }
       );
@@ -162358,7 +162404,7 @@ async function fetchSingleSymbolHistory(symbol2, timeoutMs) {
         if (res.status === 404) emptyResponses++;
         continue;
       }
-      const data = await res.json();
+      const data = await readJsonWithLimit(res);
       if (data?.chart?.result?.length === 0) {
         emptyResponses++;
         continue;
@@ -171611,7 +171657,7 @@ function reportMode(store2, expectedMode) {
 var MAX_RESULT_BYTES = 9e5;
 var PART_LENGTH = 14e4;
 function saveReport(dir, base, format, content) {
-  for (let i = 0; ; i++) {
+  for (let i = 0; i < 100; i++) {
     const target = path4.join(dir, `${base}${i ? ` (${i})` : ""}.${format}`);
     try {
       fs4.writeFileSync(target, content, { encoding: "utf8", mode: 384, flag: "wx" });
@@ -171620,6 +171666,7 @@ function saveReport(dir, base, format, content) {
       if (err.code !== "EEXIST") throw err;
     }
   }
+  throw new Error("Too many exported reports with the same name. Clean up old exports and try again.");
 }
 function saveReportWithFallback(store2, base, format, content) {
   try {
@@ -171630,7 +171677,8 @@ function saveReportWithFallback(store2, base, format, content) {
     return saveReport(dir, base, format, content);
   }
 }
-function registerReportTools(server, store2) {
+function registerReportTools(server, store2, options) {
+  const allowDiskSave = options?.allowDiskSave !== false;
   const snapshots = /* @__PURE__ */ new Map();
   function part(id, key, offset) {
     const snapshot = snapshots.get(id);
@@ -171699,6 +171747,19 @@ function registerReportTools(server, store2) {
       const demo = mode === "demo" ? "-demo" : "";
       const base = report.kind === "monthly" ? `finance-monthly-review-${report.month}` : `finance-year-end-${report.year}`;
       const fileName = `${base}${demo}.${format}`;
+      const renderInline = () => {
+        const inline = {
+          content: [{ type: "text", text: `Rendered ${fileName} for download.` }],
+          structuredContent: { ok: true, fileName, path: null, content }
+        };
+        if (Buffer.byteLength(JSON.stringify(inline)) > MAX_RESULT_BYTES) {
+          throw new Error("The report is too large for browser download. Narrow the range and try again.");
+        }
+        return inline;
+      };
+      if (!allowDiskSave) {
+        return renderInline();
+      }
       try {
         const savedPath = saveReportWithFallback(store2, base + demo, format, content);
         return {
@@ -171707,14 +171768,11 @@ function registerReportTools(server, store2) {
         };
       } catch (err) {
         console.error("[personal-finance] Report export write failed:", err);
-        const fallback = {
-          content: [{ type: "text", text: `Rendered ${fileName} for download.` }],
-          structuredContent: { ok: true, fileName, path: null, content }
-        };
-        if (Buffer.byteLength(JSON.stringify(fallback)) > MAX_RESULT_BYTES) {
+        try {
+          return renderInline();
+        } catch {
           throw new Error("Could not save the report and it is too large for browser download. Check the export folder.");
         }
-        return fallback;
       }
     }
   );
@@ -179080,6 +179138,7 @@ var REQUIRE_UV_SETTING = "signin_require_uv";
 var IDLE_LOCK_SETTING = "idle_lock_minutes";
 var IDLE_LOCK_CHOICES = [5, 15, 30];
 var ACTIVITY_WRITE_EVERY_MS = 1e4;
+var STEP_UP_WINDOW_MS = 5 * 6e4;
 var CHALLENGE_TTL_MS = 5 * 6e4;
 var MAX_PENDING_CHALLENGES = 500;
 var ROLLING_REFRESH_AFTER_MS = 24 * 60 * 6e4;
@@ -179145,6 +179204,7 @@ var WebAuthManager = class {
   store;
   sessionSecret;
   challenges = /* @__PURE__ */ new Map();
+  stepUpVerifiedAt = /* @__PURE__ */ new Map();
   constructor(store2, config2, logStartup) {
     this.store = store2;
     this.rpId = config2.rpId;
@@ -179158,7 +179218,10 @@ var WebAuthManager = class {
     }
   }
   loadSessionSecret(envSecret) {
-    if (envSecret && envSecret.length >= 16) {
+    if (envSecret !== void 0) {
+      if (envSecret.length < 16) {
+        throw new Error("PF_SESSION_SECRET must be at least 16 characters (recommended: 64 hex chars).");
+      }
       if (/^[0-9a-fA-F]{64}$/.test(envSecret)) return Buffer.from(envSecret, "hex");
       return crypto5.createHash("sha256").update(envSecret).digest();
     }
@@ -179192,6 +179255,7 @@ var WebAuthManager = class {
     if (!meta3?.sid) this.store.touchWebSession(sid, now);
     const payload = {
       iat: now,
+      origIat: meta3?.origIat ?? now,
       exp: meta3?.exp ?? now + this.sessionTtlMs,
       v: this.getSessionEpoch(),
       sid,
@@ -179258,16 +179322,19 @@ var WebAuthManager = class {
     const cred = this.store.getWebAuthnCredential(payload.cid);
     if (!cred) return { authenticated: false };
     const { role, credentialId } = cred;
-    if (res && !res.headersSent && Date.now() - payload.iat >= Math.min(ROLLING_REFRESH_AFTER_MS, this.sessionTtlMs / 2)) {
+    const now = Date.now();
+    const lock = this.lockState(payload.sid, payload.iat, now);
+    const origIat = payload.origIat ?? payload.iat;
+    const maxAbsoluteMs = Math.max(this.sessionTtlMs * 3, 90 * 864e5);
+    if (res && !res.headersSent && !lock.locked && now < origIat + maxAbsoluteMs && now - payload.iat >= Math.min(ROLLING_REFRESH_AFTER_MS, this.sessionTtlMs / 2)) {
       res.setHeader(
         "Set-Cookie",
         this.formatSessionSetCookie(
-          // Keep the same session id and absolute expiry basis so logout still revokes every copy.
-          this.signSessionCookie(Date.now(), { credentialId, role, sid: payload.sid })
+          // Keep the same session id and original sign-in timestamp so logout revokes every copy.
+          this.signSessionCookie(now, { credentialId, role, sid: payload.sid, origIat })
         )
       );
     }
-    const lock = this.lockState(payload.sid, payload.iat);
     return { authenticated: true, role, credentialId, sid: payload.sid, iat: payload.iat, exp: payload.exp, ...lock };
   }
   getIdleLockMinutes() {
@@ -179304,6 +179371,27 @@ var WebAuthManager = class {
   }
   getRequireUserVerification() {
     return this.store.getSetting(REQUIRE_UV_SETTING) === "true";
+  }
+  recordStepUp(sid, now = Date.now()) {
+    this.stepUpVerifiedAt.set(sid, now);
+    if (this.stepUpVerifiedAt.size > 500) {
+      for (const [k, at] of this.stepUpVerifiedAt) {
+        if (now - at >= STEP_UP_WINDOW_MS) this.stepUpVerifiedAt.delete(k);
+      }
+      if (this.stepUpVerifiedAt.size > 500) {
+        const oldest = this.stepUpVerifiedAt.keys().next().value;
+        if (oldest !== void 0) this.stepUpVerifiedAt.delete(oldest);
+      }
+    }
+  }
+  hasRecentStepUp(sid, now = Date.now()) {
+    const at = this.stepUpVerifiedAt.get(sid);
+    if (at === void 0) return false;
+    if (now - at >= STEP_UP_WINDOW_MS) {
+      this.stepUpVerifiedAt.delete(sid);
+      return false;
+    }
+    return true;
   }
   disableUserVerification() {
     this.store.setSetting(REQUIRE_UV_SETTING, "false");
@@ -179370,7 +179458,11 @@ var WebAuthManager = class {
     }
     if (pending.uvTarget === "signin") this.store.setSetting(REQUIRE_UV_SETTING, "true");
     if (pending.uvTarget === "idle") this.store.setSetting(IDLE_LOCK_SETTING, String(pending.uvMinutes ?? 5));
-    this.store.touchWebSession(session.sid, Date.now());
+    if (pending.uvTarget === "disable-signin") this.disableUserVerification();
+    if (pending.uvTarget === "disable-idle") this.disableIdleLock();
+    const now = Date.now();
+    this.recordStepUp(session.sid, now);
+    this.store.touchWebSession(session.sid, now);
     this.lastActivityWrite.delete(session.sid);
     return { ok: true, target: pending.uvTarget };
   }
@@ -179673,6 +179765,10 @@ var WebAuthManager = class {
       credentialId: stored.credentialId,
       role: stored.role
     });
+    if (verification.authenticationInfo.userVerified) {
+      const payload = this.verifySessionToken(sessionToken);
+      if (payload) this.recordStepUp(payload.sid);
+    }
     return {
       ok: true,
       role: stored.role,
@@ -179717,7 +179813,34 @@ var MAX_AUTH_BODY_BYTES = 256 * 1024;
 var MAX_MCP_BODY_BYTES = 20 * 1024 * 1024;
 var MCP_FAIL_WINDOW_MS = 6e4;
 var MCP_FAIL_LIMIT = 20;
+var MCP_KEY_PATTERN = /^pfk_[A-Za-z0-9_-]{43}$/;
+var AUTH_RATE_WINDOW_MS = 6e4;
+var AUTH_RATE_LIMIT = 60;
+var MAX_RATE_LIMIT_IPS = 1e3;
 var LOCKED_BODY = { error: "Locked. Confirm with your passkey to continue.", locked: true };
+var HttpStatusError = class extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+};
+function safeDecodeParam(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new HttpStatusError(400, "Malformed path parameter.");
+  }
+}
+function recordBoundedRate(map2, ip, now, windowMs) {
+  const existing = (map2.get(ip) ?? []).filter((t) => now - t < windowMs);
+  if (existing.length === 0) map2.delete(ip);
+  else map2.set(ip, existing);
+  if (map2.size > MAX_RATE_LIMIT_IPS) {
+    const oldest = map2.keys().next().value;
+    if (oldest !== void 0) map2.delete(oldest);
+  }
+  return existing;
+}
 var READONLY_ALLOWED_TOOLS = /* @__PURE__ */ new Set([
   "app_get_dashboard",
   "app_query_transactions",
@@ -179796,7 +179919,7 @@ async function readBody2(req, maxBytes) {
       if (total > maxBytes) {
         settled = true;
         req.destroy();
-        reject(new Error(`Request body exceeds ${maxBytes} bytes.`));
+        reject(new HttpStatusError(413, `Request body exceeds ${maxBytes} bytes.`));
         return;
       }
       chunks.push(chunk);
@@ -180596,14 +180719,46 @@ function buildPwaHostHtml() {
             ...options,
           });
           const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || ('Request failed (' + res.status + ')'));
+          if (!res.ok) {
+            const err = new Error(data.error || ('Request failed (' + res.status + ')'));
+            if (data.stepUpRequired) err.stepUpRequired = true;
+            throw err;
+          }
           return data;
+        }
+
+        async function confirmStepUp(target, minutes) {
+          const { challengeId, options } = await apiJson('/auth/uv/options', {
+            method: 'POST',
+            body: JSON.stringify({ target, minutes }),
+          });
+          let cred;
+          try {
+            cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
+          } catch {
+            throw new Error('The passkey did not verify you (or the prompt was cancelled), so the setting was not changed.');
+          }
+          if (!cred) throw new Error('The check was cancelled, so the setting was not changed.');
+          return apiJson('/auth/uv/verify', {
+            method: 'POST',
+            body: JSON.stringify({ target, challengeId, response: serializeCredential(cred) }),
+          });
+        }
+
+        async function withStepUp(action) {
+          try {
+            return await action();
+          } catch (err) {
+            if (!err || !err.stepUpRequired) throw err;
+            await confirmStepUp('privilege');
+            return await action();
+          }
         }
 
         function showApp(status) {
           authView.classList.add('hidden');
           appShell.classList.add('visible');
-          if (!frameLoaded || loadedRole !== status.role) {
+          if (!status.locked && (!frameLoaded || loadedRole !== status.role)) {
             frameLoaded = true;
             loadedRole = status.role || 'owner';
             appFrame.contentWindow.location.replace('/app');
@@ -180847,7 +181002,7 @@ function buildPwaHostHtml() {
               confirmTap(del, pk.role === 'owner' ? 'Tap again: its MCP keys go too' : 'Tap again to remove', async () => {
                 setMsg(modalError, '');
                 try {
-                  await apiJson('/auth/passkeys/' + encodeURIComponent(pk.credentialId), { method: 'DELETE' });
+                  await withStepUp(() => apiJson('/auth/passkeys/' + encodeURIComponent(pk.credentialId), { method: 'DELETE' }));
                   await refresh();
                   renderAccountModal();
                 setMsg(modalNotice, pk.role === 'owner' ? 'Passkey removed and its MCP keys revoked.' : 'Passkey removed.');
@@ -181044,24 +181199,16 @@ function buildPwaHostHtml() {
           try {
             if (enabled) {
               // The server only switches this on after this passkey reports that it verified the user.
-              const { challengeId, options } = await apiJson('/auth/uv/options', {
-                method: 'POST',
-                body: JSON.stringify({ target, minutes }),
-              });
-              let cred;
-              try {
-                cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
-              } catch (err) {
-                throw new Error('The passkey did not verify you (or the prompt was cancelled), so the setting was not changed.');
-              }
-              if (!cred) throw new Error('The check was cancelled, so the setting was not changed.');
-              const res = await apiJson('/auth/uv/verify', {
-                method: 'POST',
-                body: JSON.stringify({ target, challengeId, response: serializeCredential(cred) }),
-              });
+              const res = await confirmStepUp(target, minutes);
               currentStatus = { ...currentStatus, idleLockMinutes: res.idleLockMinutes, requireUserVerification: res.requireUserVerification };
             } else {
-              const res = await apiJson('/auth/uv/disable', { method: 'POST', body: JSON.stringify({ target }) });
+              let res;
+              try {
+                res = await apiJson('/auth/uv/disable', { method: 'POST', body: JSON.stringify({ target }) });
+              } catch (err) {
+                if (!err || !err.stepUpRequired) throw err;
+                res = await confirmStepUp(target === 'signin' ? 'disable-signin' : 'disable-idle');
+              }
               currentStatus = { ...currentStatus, idleLockMinutes: res.idleLockMinutes, requireUserVerification: res.requireUserVerification };
             }
             await refresh();
@@ -181298,14 +181445,14 @@ function buildPwaHostHtml() {
           setMsg(modalNotice, '');
           try {
             const label = inviteLabel.value.trim() || (inviteRole.value === 'owner' ? 'Owner Passkey' : 'Read-only Passkey');
-            const created = await apiJson('/auth/invites', {
+            const created = await withStepUp(() => apiJson('/auth/invites', {
               method: 'POST',
               body: JSON.stringify({
                 label,
                 role: inviteRole.value,
                 expiresHours: Number(inviteExpiry.value),
               }),
-            });
+            }));
             inviteUrl.value = created.url;
             inviteResult.classList.add('visible');
             inviteLabel.value = '';
@@ -181386,10 +181533,10 @@ function buildPwaHostHtml() {
           setMsg(modalError, '');
           setMsg(modalNotice, '');
           try {
-            const created = await apiJson('/auth/mcp/keys', {
+            const created = await withStepUp(() => apiJson('/auth/mcp/keys', {
               method: 'POST',
               body: JSON.stringify(request),
-            });
+            }));
             if (!accountModal.classList.contains('visible') || isLocked) return;
             if (!request.rotateId) mcpKeyLabel.value = '';
             result = request.rotateId ? 'Key rotated \u2713' : 'Key created \u2713';
@@ -181477,7 +181624,8 @@ async function startHttpServer(options) {
   const portRaw = options.port ?? (process.env.PF_HTTP_PORT ? Number(process.env.PF_HTTP_PORT) : 3847);
   const port = Number.isFinite(portRaw) && portRaw >= 0 ? Math.trunc(portRaw) : 3847;
   const assetsDir = resolveAssetsDir(options.appHtmlPath, options.assetsDir);
-  let mcpFailures = [];
+  const mcpFailuresByIp = /* @__PURE__ */ new Map();
+  const authRequestsByIp = /* @__PURE__ */ new Map();
   const defaultAuth = resolveWebAuthConfig(host, port);
   const mergedAuth = {
     rpId: options.authConfig?.rpId ?? defaultAuth.rpId,
@@ -181492,7 +181640,7 @@ async function startHttpServer(options) {
     );
   }
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const internalServer = options.createMcpServer("local");
+  const internalServer = options.createMcpServer("http");
   const internalClient = new Client({ name: "personal-finance-pwa", version: APP_VERSION });
   await Promise.all([internalServer.connect(serverTransport), internalClient.connect(clientTransport)]);
   const manifestJson = JSON.stringify(buildManifest(), null, 2);
@@ -181506,8 +181654,14 @@ async function startHttpServer(options) {
   const server = http.createServer(async (req, res) => {
     try {
       const method = (req.method ?? "GET").toUpperCase();
-      const url2 = new URL(req.url ?? "/", webAuth.origin);
+      let url2;
+      try {
+        url2 = new URL(req.url ?? "/", webAuth.origin);
+      } catch {
+        throw new HttpStatusError(400, "Malformed request URL.");
+      }
       const pathname = url2.pathname;
+      const clientIp = req.socket.remoteAddress ?? "unknown";
       res.setHeader("Referrer-Policy", "no-referrer");
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
@@ -181536,8 +181690,13 @@ async function startHttpServer(options) {
         return;
       }
       if (method === "GET" && pathname === "/app") {
-        if (!webAuth.checkSession(req, res)) {
+        const session = webAuth.getSessionInfo(req, res);
+        if (!session.authenticated) {
           sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
+        if (session.locked) {
+          sendJson(res, 423, LOCKED_BODY);
           return;
         }
         if (!fs6.existsSync(options.appHtmlPath)) {
@@ -181567,6 +181726,16 @@ async function startHttpServer(options) {
           sendJson(res, 403, { error: `Forbidden origin. Open this app at ${webAuth.origin} instead (set by PF_ORIGIN).` });
           return;
         }
+      }
+      if (method === "POST" && (pathname === "/auth/login/options" || pathname === "/auth/login/verify" || pathname === "/auth/invites/inspect" || pathname === "/auth/register/options" || pathname === "/auth/register/verify")) {
+        const now = Date.now();
+        const hits = recordBoundedRate(authRequestsByIp, clientIp, now, AUTH_RATE_WINDOW_MS);
+        if (hits.length >= AUTH_RATE_LIMIT) {
+          sendJson(res, 429, { error: "Too many requests. Try again in a minute." }, { "Retry-After": "60" });
+          return;
+        }
+        hits.push(now);
+        authRequestsByIp.set(clientIp, hits);
       }
       if (method === "POST" && pathname === "/auth/invites/inspect") {
         const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
@@ -181601,6 +181770,10 @@ async function startHttpServer(options) {
           req,
           MAX_AUTH_BODY_BYTES
         );
+        if (body.role === "owner" && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(session.sid)) {
+          sendJson(res, 403, { error: "Confirm with your passkey to continue.", stepUpRequired: true });
+          return;
+        }
         const created = webAuth.createInvite(body.label ?? "", body.role, body.expiresHours);
         sendJson(res, 200, created);
         return;
@@ -181619,7 +181792,7 @@ async function startHttpServer(options) {
           sendJson(res, 403, { error: "Owner access is required to revoke enrollment links." });
           return;
         }
-        const id = decodeURIComponent(pathname.slice("/auth/invites/".length));
+        const id = safeDecodeParam(pathname.slice("/auth/invites/".length));
         const revoked = webAuth.revokeInvite(id);
         if (!revoked.ok) {
           sendJson(res, revoked.status, { error: revoked.error });
@@ -181727,12 +181900,17 @@ async function startHttpServer(options) {
         }
         const body = await readJsonBody(req, MAX_AUTH_BODY_BYTES);
         const target = body.target === void 0 ? "idle" : body.target;
-        if (target !== "idle" && target !== "signin") {
+        const validTargets = /* @__PURE__ */ new Set(["idle", "signin", "disable-signin", "disable-idle", "privilege"]);
+        if (!validTargets.has(target)) {
           sendJson(res, 400, { error: "Invalid security setting." });
           return;
         }
         if (pathname === "/auth/uv/options") {
-          const started = await webAuth.beginStepUp({ credentialId: session.credentialId, sid: session.sid }, target, body.minutes);
+          const started = await webAuth.beginStepUp(
+            { credentialId: session.credentialId, sid: session.sid },
+            target,
+            body.minutes
+          );
           if (!started) {
             sendJson(res, 404, { error: "Passkey not found." });
             return;
@@ -181767,8 +181945,15 @@ async function startHttpServer(options) {
           return;
         }
         if (pathname === "/auth/uv/disable") {
-          if (target === "signin") webAuth.disableUserVerification();
-          else webAuth.disableIdleLock();
+          if (target !== "signin" && target !== "idle") {
+            sendJson(res, 400, { error: "Invalid security setting." });
+            return;
+          }
+          const isCurrentlyEnabled = target === "signin" ? webAuth.getRequireUserVerification() : webAuth.getIdleLockMinutes() > 0;
+          if (isCurrentlyEnabled) {
+            sendJson(res, 403, { error: "Confirm with your passkey to disable this setting.", stepUpRequired: true });
+            return;
+          }
           sendJson(res, 200, {
             ok: true,
             idleLockMinutes: webAuth.getIdleLockMinutes(),
@@ -181834,7 +182019,12 @@ async function startHttpServer(options) {
           sendJson(res, 403, { error: "Owner access is required to remove passkeys." });
           return;
         }
-        const id = decodeURIComponent(pathname.slice("/auth/passkeys/".length));
+        const id = safeDecodeParam(pathname.slice("/auth/passkeys/".length));
+        const targetPk = options.store.getWebAuthnCredential(id);
+        if (targetPk?.role === "owner" && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(session.sid)) {
+          sendJson(res, 403, { error: "Confirm with your passkey to continue.", stepUpRequired: true });
+          return;
+        }
         const deleted = webAuth.deletePasskey(id);
         if (!deleted.ok) {
           sendJson(res, deleted.status, { error: deleted.error });
@@ -181896,7 +182086,7 @@ async function startHttpServer(options) {
           return;
         }
         if (method === "DELETE") {
-          const id = decodeURIComponent(pathname.slice("/auth/mcp/keys/".length));
+          const id = safeDecodeParam(pathname.slice("/auth/mcp/keys/".length));
           if (!options.store.deleteMcpKey(id)) {
             sendJson(res, 404, { error: "Key not found." });
             return;
@@ -181921,6 +182111,10 @@ async function startHttpServer(options) {
             sendJson(res, 404, { error: "Key not found." });
             return;
           }
+          if (previous.mode === "readwrite" && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(current.sid)) {
+            sendJson(res, 403, { error: "Confirm with your passkey to continue.", stepUpRequired: true });
+            return;
+          }
           const days2 = previous.expiresAt ? (Date.parse(previous.expiresAt) - Date.parse(previous.createdAt)) / 864e5 : 0;
           const rotated = options.store.runInTransaction(() => {
             options.store.deleteMcpKey(previous.keyId);
@@ -181931,6 +182125,10 @@ async function startHttpServer(options) {
         }
         if (body.mode !== "readonly" && body.mode !== "readwrite") {
           sendJson(res, 400, { error: 'Expected "mode" ("readonly" | "readwrite").' });
+          return;
+        }
+        if (body.mode === "readwrite" && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(current.sid)) {
+          sendJson(res, 403, { error: "Confirm with your passkey to continue.", stepUpRequired: true });
           return;
         }
         const days = body.expiresDays === void 0 ? 0 : body.expiresDays;
@@ -181950,16 +182148,17 @@ async function startHttpServer(options) {
           sendJson(res, 503, { error: "MCP HTTP endpoint disabled: create a key in the app under Manage Access." });
           return;
         }
-        const bearer = extractBearerToken(req);
         const now = Date.now();
-        mcpFailures = mcpFailures.filter((t) => now - t < MCP_FAIL_WINDOW_MS);
-        const mcpMode = bearer ? options.store.useMcpKey(hashMcpKey(bearer), now) : null;
+        const failures = recordBoundedRate(mcpFailuresByIp, clientIp, now, MCP_FAIL_WINDOW_MS);
+        if (failures.length >= MCP_FAIL_LIMIT) {
+          sendJson(res, 429, { error: "Too many failed attempts. Try again in a minute." }, { "Retry-After": "60" });
+          return;
+        }
+        const bearer = extractBearerToken(req);
+        const mcpMode = bearer && MCP_KEY_PATTERN.test(bearer) ? options.store.useMcpKey(hashMcpKey(bearer), now) : null;
         if (!mcpMode) {
-          if (mcpFailures.length >= MCP_FAIL_LIMIT) {
-            sendJson(res, 429, { error: "Too many failed attempts. Try again in a minute." }, { "Retry-After": "60" });
-            return;
-          }
-          mcpFailures.push(now);
+          failures.push(now);
+          mcpFailuresByIp.set(clientIp, failures);
           sendJson(res, 401, { error: "Invalid or missing bearer token." });
           return;
         }
@@ -181990,14 +182189,23 @@ async function startHttpServer(options) {
       }
       sendJson(res, 404, { error: "Not found." });
     } catch (err) {
-      const msg = err.message || "Internal server error";
       if (!res.headersSent) {
-        sendJson(res, err instanceof SyntaxError ? 400 : 500, { error: msg });
+        if (err instanceof HttpStatusError) {
+          sendJson(res, err.status, { error: err.message });
+        } else if (err instanceof SyntaxError) {
+          sendJson(res, 400, { error: "Invalid JSON request body." });
+        } else {
+          console.error("[personal-finance] HTTP server error:", err?.message || "unknown error");
+          sendJson(res, 500, { error: "Internal server error." });
+        }
       } else {
         res.end();
       }
     }
   });
+  server.headersTimeout = 15e3;
+  server.requestTimeout = 12e4;
+  server.keepAliveTimeout = 1e4;
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, host, () => {
@@ -182031,6 +182239,24 @@ async function startHttpServer(options) {
 import fs7 from "node:fs";
 import os4 from "node:os";
 import path7 from "node:path";
+var DEFAULT_TIMEOUT_MS = 6e4;
+function isLoopbackHost(hostname3) {
+  const h = hostname3.replace(/^\[|\]$/g, "").toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "::1";
+}
+function validateRemoteUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error("Remote URL is invalid.");
+  }
+  if (parsed.protocol === "https:") return parsed;
+  if (parsed.protocol === "http:" && (isLoopbackHost(parsed.hostname) || process.env.PF_ALLOW_INSECURE_HTTP === "1")) {
+    return parsed;
+  }
+  throw new Error("Remote URL must use HTTPS (or loopback HTTP; set PF_ALLOW_INSECURE_HTTP=1 to override).");
+}
 function defaultRemoteConfigPath() {
   return path7.join(os4.homedir(), ".config", "personal-finance", "remote.json");
 }
@@ -182067,6 +182293,7 @@ function loadRemoteConfig(cliUrl) {
   }
   const normalizedUrl = url2.replace(/\/+$/, "");
   const mcpUrl = normalizedUrl.endsWith("/mcp") ? normalizedUrl : `${normalizedUrl}/mcp`;
+  validateRemoteUrl(mcpUrl);
   return { url: mcpUrl, token };
 }
 function extractJsonRpcMessages(contentType3, bodyText) {
@@ -182111,6 +182338,8 @@ async function forwardJsonRpcLine(line, config2, fetchImpl = fetch) {
     return [makeRpcError(null, "Invalid JSON-RPC request received by remote proxy.")];
   }
   const hasId = parsed !== null && typeof parsed === "object" && "id" in parsed && parsed.id !== void 0;
+  const rawTimeout = Number(process.env.PF_TIMEOUT_MS);
+  const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.trunc(rawTimeout) : DEFAULT_TIMEOUT_MS;
   try {
     const res = await fetchImpl(config2.url, {
       method: "POST",
@@ -182119,7 +182348,9 @@ async function forwardJsonRpcLine(line, config2, fetchImpl = fetch) {
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream"
       },
-      body: line
+      body: line,
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs)
     });
     const bodyText = await res.text();
     if (!hasId) return [];
@@ -182333,6 +182564,7 @@ var PREVIEW_TOOLS = /* @__PURE__ */ new Set([
   "reset_bill_decisions"
 ]);
 function createMcpServer(access = "local") {
+  const isRemote = access === "remote" || access === "remote-rw";
   ensureLocalStore();
   const server = new McpServer(
     {
@@ -182348,7 +182580,7 @@ function createMcpServer(access = "local") {
     }
   );
   installToolCallLogging(server, debugLog);
-  if (access !== "local") {
+  if (isRemote) {
     const register = server.registerTool.bind(server);
     server.registerTool = (name, config2, callback) => {
       const tool = register(name, config2, callback);
@@ -182401,7 +182633,7 @@ function createMcpServer(access = "local") {
     },
     async ({ tab, accountId, periodDays }) => {
       const payload = store.getDashboardPayload({
-        tab: access !== "local" && tab === "connections" ? "overview" : tab,
+        tab: isRemote && tab === "connections" ? "overview" : tab,
         accountId: accountId ?? null,
         periodDays: periodDays ?? 30
       });
@@ -182684,7 +182916,7 @@ function createMcpServer(access = "local") {
     previewOnly: access === "remote",
     allowUnpromptedConfirm: access === "remote-rw"
   });
-  registerReportTools(server, store);
+  registerReportTools(server, store, { allowDiskSave: access === "local" });
   registerDebugLogTools(server, store, debugLog);
   server.registerTool(
     "get_safe_to_pay",
@@ -182787,7 +183019,7 @@ function createMcpServer(access = "local") {
       });
       return {
         content: [{ type: "text", text: "ok" }],
-        structuredContent: access !== "local" ? { ...payload, viewOnly: true } : payload
+        structuredContent: isRemote ? { ...payload, viewOnly: true } : payload
       };
     }
   );

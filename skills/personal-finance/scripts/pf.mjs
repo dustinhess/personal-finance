@@ -15,6 +15,25 @@ import process from 'node:process';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
+function isLoopbackHost(hostname) {
+  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+
+function validateRemoteUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('Remote URL is invalid.');
+  }
+  if (parsed.protocol === 'https:') return parsed;
+  if (parsed.protocol === 'http:' && (isLoopbackHost(parsed.hostname) || process.env.PF_ALLOW_INSECURE_HTTP === '1')) {
+    return parsed;
+  }
+  throw new Error('Remote URL must use HTTPS (or loopback HTTP; set PF_ALLOW_INSECURE_HTTP=1 to override).');
+}
+
 // ---------------------------------------------------------------------------
 // Config & Transport Helpers
 // ---------------------------------------------------------------------------
@@ -63,6 +82,7 @@ function loadConfig(cliUrl) {
 
   const trimmed = url.replace(/\/+$/, '');
   const baseUrl = trimmed.endsWith('/mcp') ? trimmed.slice(0, -4) : trimmed;
+  validateRemoteUrl(baseUrl);
   const mcpUrl = `${baseUrl}/mcp`;
 
   const rawTimeout = Number(process.env.PF_TIMEOUT_MS);
@@ -115,6 +135,7 @@ async function mcpRequest(config, method, params) {
         Accept: 'application/json, text/event-stream',
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      redirect: 'error',
       signal: AbortSignal.timeout(config.timeoutMs),
     });
   } catch (err) {
@@ -213,6 +234,7 @@ async function cmdHealth(config) {
   let res;
   try {
     res = await fetch(`${config.baseUrl}/healthz`, {
+      redirect: 'error',
       signal: AbortSignal.timeout(config.timeoutMs),
     });
   } catch (err) {

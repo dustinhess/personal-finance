@@ -558,9 +558,7 @@ for (const theme of ['light', 'dark']) {
     await page.getByText(/did not (report verifying|verify) you.*so the setting was not changed/).waitFor();
     assert.equal(await page.getByLabel('Require passkey verification at sign-in').inputValue(), 'off');
     await page.getByLabel('Lock when idle').selectOption('0');
-    await page.getByText('The idle lock is off.').waitFor();
-    await page.getByLabel('Lock when idle').selectOption('5');
     await page.getByText(/did not (report verifying|verify) you.*so the setting was not changed/).waitFor();
-    assert.equal(await page.getByLabel('Lock when idle').inputValue(), '0');
+    assert.equal(await page.getByLabel('Lock when idle').inputValue(), '30');
   });
 }

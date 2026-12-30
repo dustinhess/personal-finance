@@ -52,7 +52,39 @@ const MAX_MCP_BODY_BYTES = 20 * 1024 * 1024;
 /** `/mcp` bearer tokens shorter than this are never accepted (`openssl rand -hex 32` makes 64). */
 const MCP_FAIL_WINDOW_MS = 60_000;
 const MCP_FAIL_LIMIT = 20;
+const MCP_KEY_PATTERN = /^pfk_[A-Za-z0-9_-]{43}$/;
+const AUTH_RATE_WINDOW_MS = 60_000;
+const AUTH_RATE_LIMIT = 60;
+const MAX_RATE_LIMIT_IPS = 1000;
 const LOCKED_BODY = { error: 'Locked. Confirm with your passkey to continue.', locked: true };
+
+class HttpStatusError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function safeDecodeParam(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new HttpStatusError(400, 'Malformed path parameter.');
+  }
+}
+
+function recordBoundedRate(map: Map<string, number[]>, ip: string, now: number, windowMs: number): number[] {
+  const existing = (map.get(ip) ?? []).filter((t) => now - t < windowMs);
+  if (existing.length === 0) map.delete(ip);
+  else map.set(ip, existing);
+  if (map.size > MAX_RATE_LIMIT_IPS) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  return existing;
+}
 
 /**
  * Tools permitted for `readonly` passkey sessions on `/api/tool`.
@@ -85,7 +117,7 @@ export const READONLY_ALLOWED_TOOLS = new Set<string>([
 
 export interface HttpServerOptions {
   store: FinanceStore;
-  createMcpServer: (access: 'local' | 'remote' | 'remote-rw') => McpServer;
+  createMcpServer: (access: 'local' | 'http' | 'remote' | 'remote-rw') => McpServer;
   appHtmlPath: string;
   assetsDir?: string;
   host?: string;
@@ -172,7 +204,7 @@ async function readBody(req: IncomingMessage, maxBytes: number): Promise<string>
       if (total > maxBytes) {
         settled = true;
         req.destroy();
-        reject(new Error(`Request body exceeds ${maxBytes} bytes.`));
+        reject(new HttpStatusError(413, `Request body exceeds ${maxBytes} bytes.`));
         return;
       }
       chunks.push(chunk);
@@ -984,14 +1016,46 @@ function buildPwaHostHtml(): string {
             ...options,
           });
           const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || ('Request failed (' + res.status + ')'));
+          if (!res.ok) {
+            const err = new Error(data.error || ('Request failed (' + res.status + ')'));
+            if (data.stepUpRequired) err.stepUpRequired = true;
+            throw err;
+          }
           return data;
+        }
+
+        async function confirmStepUp(target, minutes) {
+          const { challengeId, options } = await apiJson('/auth/uv/options', {
+            method: 'POST',
+            body: JSON.stringify({ target, minutes }),
+          });
+          let cred;
+          try {
+            cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
+          } catch {
+            throw new Error('The passkey did not verify you (or the prompt was cancelled), so the setting was not changed.');
+          }
+          if (!cred) throw new Error('The check was cancelled, so the setting was not changed.');
+          return apiJson('/auth/uv/verify', {
+            method: 'POST',
+            body: JSON.stringify({ target, challengeId, response: serializeCredential(cred) }),
+          });
+        }
+
+        async function withStepUp(action) {
+          try {
+            return await action();
+          } catch (err) {
+            if (!err || !err.stepUpRequired) throw err;
+            await confirmStepUp('privilege');
+            return await action();
+          }
         }
 
         function showApp(status) {
           authView.classList.add('hidden');
           appShell.classList.add('visible');
-          if (!frameLoaded || loadedRole !== status.role) {
+          if (!status.locked && (!frameLoaded || loadedRole !== status.role)) {
             frameLoaded = true;
             loadedRole = status.role || 'owner';
             appFrame.contentWindow.location.replace('/app');
@@ -1235,7 +1299,7 @@ function buildPwaHostHtml(): string {
               confirmTap(del, pk.role === 'owner' ? 'Tap again: its MCP keys go too' : 'Tap again to remove', async () => {
                 setMsg(modalError, '');
                 try {
-                  await apiJson('/auth/passkeys/' + encodeURIComponent(pk.credentialId), { method: 'DELETE' });
+                  await withStepUp(() => apiJson('/auth/passkeys/' + encodeURIComponent(pk.credentialId), { method: 'DELETE' }));
                   await refresh();
                   renderAccountModal();
                 setMsg(modalNotice, pk.role === 'owner' ? 'Passkey removed and its MCP keys revoked.' : 'Passkey removed.');
@@ -1432,24 +1496,16 @@ function buildPwaHostHtml(): string {
           try {
             if (enabled) {
               // The server only switches this on after this passkey reports that it verified the user.
-              const { challengeId, options } = await apiJson('/auth/uv/options', {
-                method: 'POST',
-                body: JSON.stringify({ target, minutes }),
-              });
-              let cred;
-              try {
-                cred = await navigator.credentials.get({ publicKey: toRequestOptions(options) });
-              } catch (err) {
-                throw new Error('The passkey did not verify you (or the prompt was cancelled), so the setting was not changed.');
-              }
-              if (!cred) throw new Error('The check was cancelled, so the setting was not changed.');
-              const res = await apiJson('/auth/uv/verify', {
-                method: 'POST',
-                body: JSON.stringify({ target, challengeId, response: serializeCredential(cred) }),
-              });
+              const res = await confirmStepUp(target, minutes);
               currentStatus = { ...currentStatus, idleLockMinutes: res.idleLockMinutes, requireUserVerification: res.requireUserVerification };
             } else {
-              const res = await apiJson('/auth/uv/disable', { method: 'POST', body: JSON.stringify({ target }) });
+              let res;
+              try {
+                res = await apiJson('/auth/uv/disable', { method: 'POST', body: JSON.stringify({ target }) });
+              } catch (err) {
+                if (!err || !err.stepUpRequired) throw err;
+                res = await confirmStepUp(target === 'signin' ? 'disable-signin' : 'disable-idle');
+              }
               currentStatus = { ...currentStatus, idleLockMinutes: res.idleLockMinutes, requireUserVerification: res.requireUserVerification };
             }
             await refresh();
@@ -1686,14 +1742,14 @@ function buildPwaHostHtml(): string {
           setMsg(modalNotice, '');
           try {
             const label = inviteLabel.value.trim() || (inviteRole.value === 'owner' ? 'Owner Passkey' : 'Read-only Passkey');
-            const created = await apiJson('/auth/invites', {
+            const created = await withStepUp(() => apiJson('/auth/invites', {
               method: 'POST',
               body: JSON.stringify({
                 label,
                 role: inviteRole.value,
                 expiresHours: Number(inviteExpiry.value),
               }),
-            });
+            }));
             inviteUrl.value = created.url;
             inviteResult.classList.add('visible');
             inviteLabel.value = '';
@@ -1774,10 +1830,10 @@ function buildPwaHostHtml(): string {
           setMsg(modalError, '');
           setMsg(modalNotice, '');
           try {
-            const created = await apiJson('/auth/mcp/keys', {
+            const created = await withStepUp(() => apiJson('/auth/mcp/keys', {
               method: 'POST',
               body: JSON.stringify(request),
-            });
+            }));
             if (!accountModal.classList.contains('visible') || isLocked) return;
             if (!request.rotateId) mcpKeyLabel.value = '';
             result = request.rotateId ? 'Key rotated ✓' : 'Key created ✓';
@@ -1866,7 +1922,8 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
   const portRaw = options.port ?? (process.env.PF_HTTP_PORT ? Number(process.env.PF_HTTP_PORT) : 3847);
   const port = Number.isFinite(portRaw) && portRaw >= 0 ? Math.trunc(portRaw) : 3847;
   const assetsDir = resolveAssetsDir(options.appHtmlPath, options.assetsDir);
-  let mcpFailures: number[] = [];
+  const mcpFailuresByIp = new Map<string, number[]>();
+  const authRequestsByIp = new Map<string, number[]>();
 
   const defaultAuth = resolveWebAuthConfig(host, port);
   const mergedAuth: WebAuthConfig = {
@@ -1884,7 +1941,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
 
   // One internal MCP Client ↔ McpServer pair for the session-authenticated `/api/tool` bridge.
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const internalServer = options.createMcpServer('local');
+  const internalServer = options.createMcpServer('http');
   const internalClient = new Client({ name: 'personal-finance-pwa', version: APP_VERSION });
   await Promise.all([internalServer.connect(serverTransport), internalClient.connect(clientTransport)]);
 
@@ -1901,8 +1958,14 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
   const server = http.createServer(async (req, res) => {
     try {
       const method = (req.method ?? 'GET').toUpperCase();
-      const url = new URL(req.url ?? '/', webAuth.origin);
+      let url: URL;
+      try {
+        url = new URL(req.url ?? '/', webAuth.origin);
+      } catch {
+        throw new HttpStatusError(400, 'Malformed request URL.');
+      }
       const pathname = url.pathname;
+      const clientIp = req.socket.remoteAddress ?? 'unknown';
 
       res.setHeader('Referrer-Policy', 'no-referrer');
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1937,8 +2000,13 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
       }
 
       if (method === 'GET' && pathname === '/app') {
-        if (!webAuth.checkSession(req, res)) {
+        const session = webAuth.getSessionInfo(req, res);
+        if (!session.authenticated) {
           sendJson(res, 401, { error: 'Authentication required.' });
+          return;
+        }
+        if (session.locked) {
+          sendJson(res, 423, LOCKED_BODY);
           return;
         }
         if (!fs.existsSync(options.appHtmlPath)) {
@@ -1976,6 +2044,24 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         }
       }
 
+      if (
+        method === 'POST' &&
+        (pathname === '/auth/login/options' ||
+          pathname === '/auth/login/verify' ||
+          pathname === '/auth/invites/inspect' ||
+          pathname === '/auth/register/options' ||
+          pathname === '/auth/register/verify')
+      ) {
+        const now = Date.now();
+        const hits = recordBoundedRate(authRequestsByIp, clientIp, now, AUTH_RATE_WINDOW_MS);
+        if (hits.length >= AUTH_RATE_LIMIT) {
+          sendJson(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'Retry-After': '60' });
+          return;
+        }
+        hits.push(now);
+        authRequestsByIp.set(clientIp, hits);
+      }
+
       if (method === 'POST' && pathname === '/auth/invites/inspect') {
         const body = await readJsonBody<{ token?: string }>(req, MAX_AUTH_BODY_BYTES);
         const inspected = webAuth.inspectInvite(body.token);
@@ -2010,6 +2096,10 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           req,
           MAX_AUTH_BODY_BYTES,
         );
+        if (body.role === 'owner' && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(session.sid)) {
+          sendJson(res, 403, { error: 'Confirm with your passkey to continue.', stepUpRequired: true });
+          return;
+        }
         const created = webAuth.createInvite(body.label ?? '', body.role, body.expiresHours);
         sendJson(res, 200, created);
         return;
@@ -2029,7 +2119,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sendJson(res, 403, { error: 'Owner access is required to revoke enrollment links.' });
           return;
         }
-        const id = decodeURIComponent(pathname.slice('/auth/invites/'.length));
+        const id = safeDecodeParam(pathname.slice('/auth/invites/'.length));
         const revoked = webAuth.revokeInvite(id);
         if (!revoked.ok) {
           sendJson(res, revoked.status, { error: revoked.error });
@@ -2161,12 +2251,17 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         }>(req, MAX_AUTH_BODY_BYTES);
         // Older clients only sent minutes for idle settings.
         const target = body.target === undefined ? 'idle' : body.target;
-        if (target !== 'idle' && target !== 'signin') {
+        const validTargets = new Set(['idle', 'signin', 'disable-signin', 'disable-idle', 'privilege']);
+        if (!validTargets.has(target)) {
           sendJson(res, 400, { error: 'Invalid security setting.' });
           return;
         }
         if (pathname === '/auth/uv/options') {
-          const started = await webAuth.beginStepUp({ credentialId: session.credentialId, sid: session.sid }, target, body.minutes);
+          const started = await webAuth.beginStepUp(
+            { credentialId: session.credentialId, sid: session.sid },
+            target as 'idle' | 'signin' | 'disable-signin' | 'disable-idle' | 'privilege',
+            body.minutes,
+          );
           if (!started) {
             sendJson(res, 404, { error: 'Passkey not found.' });
             return;
@@ -2187,7 +2282,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
             { credentialId: session.credentialId, sid: session.sid },
             body.challengeId,
             body.response,
-            target,
+            target as 'idle' | 'signin' | 'disable-signin' | 'disable-idle' | 'privilege',
           );
           if (!done.ok) {
             sendJson(res, done.status, { error: done.error });
@@ -2201,8 +2296,17 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           return;
         }
         if (pathname === '/auth/uv/disable') {
-          if (target === 'signin') webAuth.disableUserVerification();
-          else webAuth.disableIdleLock();
+          if (target !== 'signin' && target !== 'idle') {
+            sendJson(res, 400, { error: 'Invalid security setting.' });
+            return;
+          }
+          const isCurrentlyEnabled = target === 'signin'
+            ? webAuth.getRequireUserVerification()
+            : webAuth.getIdleLockMinutes() > 0;
+          if (isCurrentlyEnabled) {
+            sendJson(res, 403, { error: 'Confirm with your passkey to disable this setting.', stepUpRequired: true });
+            return;
+          }
           sendJson(res, 200, {
             ok: true,
             idleLockMinutes: webAuth.getIdleLockMinutes(),
@@ -2271,7 +2375,12 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sendJson(res, 403, { error: 'Owner access is required to remove passkeys.' });
           return;
         }
-        const id = decodeURIComponent(pathname.slice('/auth/passkeys/'.length));
+        const id = safeDecodeParam(pathname.slice('/auth/passkeys/'.length));
+        const targetPk = options.store.getWebAuthnCredential(id);
+        if (targetPk?.role === 'owner' && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(session.sid)) {
+          sendJson(res, 403, { error: 'Confirm with your passkey to continue.', stepUpRequired: true });
+          return;
+        }
         const deleted = webAuth.deletePasskey(id);
         if (!deleted.ok) {
           sendJson(res, deleted.status, { error: deleted.error });
@@ -2343,7 +2452,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           return;
         }
         if (method === 'DELETE') {
-          const id = decodeURIComponent(pathname.slice('/auth/mcp/keys/'.length));
+          const id = safeDecodeParam(pathname.slice('/auth/mcp/keys/'.length));
           if (!options.store.deleteMcpKey(id)) {
             sendJson(res, 404, { error: 'Key not found.' });
             return;
@@ -2371,6 +2480,10 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
             sendJson(res, 404, { error: 'Key not found.' });
             return;
           }
+          if (previous.mode === 'readwrite' && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(current.sid)) {
+            sendJson(res, 403, { error: 'Confirm with your passkey to continue.', stepUpRequired: true });
+            return;
+          }
           // Keep scope and lifetime, restarting the clock. Roll back revocation if creation fails.
           const days = previous.expiresAt ? (Date.parse(previous.expiresAt) - Date.parse(previous.createdAt)) / 86_400_000 : 0;
           const rotated = options.store.runInTransaction(() => {
@@ -2382,6 +2495,10 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         }
         if (body.mode !== 'readonly' && body.mode !== 'readwrite') {
           sendJson(res, 400, { error: 'Expected "mode" ("readonly" | "readwrite").' });
+          return;
+        }
+        if (body.mode === 'readwrite' && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(current.sid)) {
+          sendJson(res, 403, { error: 'Confirm with your passkey to continue.', stepUpRequired: true });
           return;
         }
         const days = body.expiresDays === undefined ? 0 : body.expiresDays;
@@ -2406,16 +2523,19 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sendJson(res, 503, { error: 'MCP HTTP endpoint disabled: create a key in the app under Manage Access.' });
           return;
         }
-        const bearer = extractBearerToken(req);
         const now = Date.now();
-        mcpFailures = mcpFailures.filter((t) => now - t < MCP_FAIL_WINDOW_MS);
-        const mcpMode = bearer ? options.store.useMcpKey(hashMcpKey(bearer), now) : null;
+        const failures = recordBoundedRate(mcpFailuresByIp, clientIp, now, MCP_FAIL_WINDOW_MS);
+        if (failures.length >= MCP_FAIL_LIMIT) {
+          sendJson(res, 429, { error: 'Too many failed attempts. Try again in a minute.' }, { 'Retry-After': '60' });
+          return;
+        }
+        const bearer = extractBearerToken(req);
+        const mcpMode = bearer && MCP_KEY_PATTERN.test(bearer)
+          ? options.store.useMcpKey(hashMcpKey(bearer), now)
+          : null;
         if (!mcpMode) {
-          if (mcpFailures.length >= MCP_FAIL_LIMIT) {
-            sendJson(res, 429, { error: 'Too many failed attempts. Try again in a minute.' }, { 'Retry-After': '60' });
-            return;
-          }
-          mcpFailures.push(now);
+          failures.push(now);
+          mcpFailuresByIp.set(clientIp, failures);
           sendJson(res, 401, { error: 'Invalid or missing bearer token.' });
           return;
         }
@@ -2448,14 +2568,24 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
 
       sendJson(res, 404, { error: 'Not found.' });
     } catch (err) {
-      const msg = (err as Error).message || 'Internal server error';
       if (!res.headersSent) {
-        sendJson(res, err instanceof SyntaxError ? 400 : 500, { error: msg });
+        if (err instanceof HttpStatusError) {
+          sendJson(res, err.status, { error: err.message });
+        } else if (err instanceof SyntaxError) {
+          sendJson(res, 400, { error: 'Invalid JSON request body.' });
+        } else {
+          console.error('[personal-finance] HTTP server error:', (err as Error)?.message || 'unknown error');
+          sendJson(res, 500, { error: 'Internal server error.' });
+        }
       } else {
         res.end();
       }
     }
   });
+
+  server.headersTimeout = 15_000;
+  server.requestTimeout = 120_000;
+  server.keepAliveTimeout = 10_000;
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

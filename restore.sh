@@ -26,6 +26,10 @@ ASSUME_YES=0
 FORCE_RUNNING=0
 
 KEYCHAIN_SERVICE="${PERSONAL_FINANCE_KEYCHAIN_SERVICE:-personal-finance}"
+if [[ ! "$KEYCHAIN_SERVICE" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+  echo "Error: Invalid PERSONAL_FINANCE_KEYCHAIN_SERVICE (allowed: letters, digits, _, ., -)." >&2
+  exit 1
+fi
 KEYCHAIN_ACCOUNT="local-master-key"
 
 usage() {
@@ -181,19 +185,11 @@ while IFS= read -r member; do
   esac
 done <<< "$MEMBERS"
 
-# Passphrase for master.key.enc (from --passphrase-file, or asked once).
-PASS_ARG=""
-get_pass_arg() {
-  if [[ -n "$PASS_ARG" ]]; then return; fi
-  if [[ -n "$PASSPHRASE_FILE" ]]; then
-    PASS_ARG="file:$PASSPHRASE_FILE"
-    return
-  fi
-  local pass
-  read -r -s -p "Backup passphrase: " pass; echo
-  printf '%s' "$pass" > "$STAGE_DIR/.passphrase"
-  pass=""
-  PASS_ARG="file:$STAGE_DIR/.passphrase"
+# Passphrase for master.key.enc (from --passphrase-file, or asked once and passed over fd:3).
+INTERACTIVE_PASS=""
+prompt_passphrase() {
+  if [[ -n "$PASSPHRASE_FILE" || -n "$INTERACTIVE_PASS" ]]; then return; fi
+  read -r -s -p "Backup passphrase: " INTERACTIVE_PASS; echo
 }
 
 STAGED_DB="$STAGE_DIR/finance.db"
@@ -235,11 +231,20 @@ KEY_HEX=""
 ENC_KEY_FILE="$STAGE_DIR/master.key.enc"
 if [[ "$SKIP_KEY" -eq 0 && -f "$ENC_KEY_FILE" ]]; then
   echo "Decrypting master key..."
-  get_pass_arg
-  KEY_HEX="$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "$PASS_ARG" -in "$ENC_KEY_FILE" 2>/dev/null | tr -d '[:space:]')" || {
-    echo "Error: Could not decrypt master key (wrong passphrase?). Nothing was changed." >&2
-    exit 1
-  }
+  prompt_passphrase
+  if [[ -n "$PASSPHRASE_FILE" ]]; then
+    KEY_HEX="$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:$PASSPHRASE_FILE" -in "$ENC_KEY_FILE" 2>/dev/null | tr -d '[:space:]')" || {
+      echo "Error: Could not decrypt master key (wrong passphrase?). Nothing was changed." >&2
+      exit 1
+    }
+  else
+    KEY_HEX="$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass fd:3 -in "$ENC_KEY_FILE" 3<<<"$INTERACTIVE_PASS" 2>/dev/null | tr -d '[:space:]')" || {
+      INTERACTIVE_PASS=""
+      echo "Error: Could not decrypt master key (wrong passphrase?). Nothing was changed." >&2
+      exit 1
+    }
+    INTERACTIVE_PASS=""
+  fi
   if [[ ! "$KEY_HEX" =~ ^[0-9a-fA-F]{64}$ ]]; then
     echo "Error: Decrypted master key is invalid (expected 64 hex chars). Nothing was changed." >&2
     exit 1
@@ -366,15 +371,16 @@ TARGET_DB="$DATA_DIR/finance.db"
 
 if [[ -f "$TARGET_DB" ]]; then
   SAFETY_BAK="$DATA_DIR/finance.db.pre-restore-${TIMESTAMP}.bak"
-  if command -v sqlite3 >/dev/null 2>&1; then
-    sqlite3 "$TARGET_DB" ".backup '$SAFETY_BAK'"
-  else
+  if command -v node >/dev/null 2>&1; then
     node -e '
       const { DatabaseSync } = require("node:sqlite");
       const db = new DatabaseSync(process.argv[1], { readOnly: true });
       db.prepare("VACUUM INTO ?").run(process.argv[2]);
       db.close();
     ' "$TARGET_DB" "$SAFETY_BAK"
+  elif command -v sqlite3 >/dev/null 2>&1; then
+    ESCAPED_SAFETY_BAK="${SAFETY_BAK//\'/\'\'}"
+    sqlite3 "$TARGET_DB" ".backup '$ESCAPED_SAFETY_BAK'"
   fi
   chmod 600 "$SAFETY_BAK"
   echo "Saved pre-restore safety backup: $SAFETY_BAK"

@@ -25,6 +25,10 @@ VOLUME=""
 IMAGE=""
 
 KEYCHAIN_SERVICE="${PERSONAL_FINANCE_KEYCHAIN_SERVICE:-personal-finance}"
+if [[ ! "$KEYCHAIN_SERVICE" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+  echo "Error: Invalid PERSONAL_FINANCE_KEYCHAIN_SERVICE (allowed: letters, digits, _, ., -)." >&2
+  exit 1
+fi
 KEYCHAIN_ACCOUNT="local-master-key"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -168,14 +172,7 @@ if [[ -n "$VOLUME" ]]; then
     if (!row || row.integrity_check !== 'ok') throw new Error('SQLite integrity check failed');
     process.stdout.write(require('node:fs').readFileSync('/tmp/snapshot.db'));
   " </dev/null > "$STAGED_DB"
-elif command -v sqlite3 >/dev/null 2>&1; then
-  sqlite3 "$DB_PATH" ".backup '$STAGED_DB'"
-  INTEGRITY="$(sqlite3 "$STAGED_DB" "PRAGMA integrity_check;" | head -n 1)"
-  if [[ "$INTEGRITY" != "ok" ]]; then
-    echo "Error: SQLite integrity check failed: $INTEGRITY" >&2
-    exit 1
-  fi
-else
+elif command -v node >/dev/null 2>&1; then
   node -e "
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(process.argv[1], { readOnly: true });
@@ -186,6 +183,14 @@ else
       throw new Error('SQLite integrity check failed');
     }
   " "$DB_PATH" "$STAGED_DB"
+elif command -v sqlite3 >/dev/null 2>&1; then
+  ESCAPED_STAGED_DB="${STAGED_DB//\'/\'\'}"
+  sqlite3 "$DB_PATH" ".backup '$ESCAPED_STAGED_DB'"
+  INTEGRITY="$(sqlite3 "$STAGED_DB" "PRAGMA integrity_check;" | head -n 1)"
+  if [[ "$INTEGRITY" != "ok" ]]; then
+    echo "Error: SQLite integrity check failed: $INTEGRITY" >&2
+    exit 1
+  fi
 fi
 
 # -----------------------------------------------------------------------------
@@ -239,17 +244,34 @@ if [[ -f "$SCRIPT_DIR/package.json" ]] && command -v node >/dev/null 2>&1; then
 fi
 DB_SIZE_BYTES="$(wc -c < "$STAGED_DB" | tr -d '[:space:]')"
 
-cat > "$STAGE_DIR/manifest.json" <<EOF
+if command -v node >/dev/null 2>&1; then
+  node -e "
+    const fs = require('node:fs');
+    const [out, createdAt, hostname, pluginVersion, dataDir, dbSizeBytes, keyIncluded, keySource] = process.argv.slice(1);
+    fs.writeFileSync(out, JSON.stringify({
+      createdAt,
+      hostname,
+      pluginVersion,
+      dataDir,
+      dbSizeBytes: Number(dbSizeBytes),
+      keyIncluded: keyIncluded === 'true',
+      keySource,
+    }, null, 2) + '\n', { mode: 0o600 });
+  " "$STAGE_DIR/manifest.json" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(hostname)" "$PLUGIN_VERSION" "$DATA_DIR" "$DB_SIZE_BYTES" "$KEY_INCLUDED" "$KEY_SOURCE"
+else
+  json_escape() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+  cat > "$STAGE_DIR/manifest.json" <<EOF
 {
   "createdAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "hostname": "$(hostname)",
-  "pluginVersion": "$PLUGIN_VERSION",
-  "dataDir": "$DATA_DIR",
+  "hostname": "$(json_escape "$(hostname)")",
+  "pluginVersion": "$(json_escape "$PLUGIN_VERSION")",
+  "dataDir": "$(json_escape "$DATA_DIR")",
   "dbSizeBytes": $DB_SIZE_BYTES,
   "keyIncluded": $KEY_INCLUDED,
-  "keySource": "$KEY_SOURCE"
+  "keySource": "$(json_escape "$KEY_SOURCE")"
 }
 EOF
+fi
 
 mkdir -p "$(dirname "$OUT_PATH")"
 FILES_TO_PACK=("finance.db" "manifest.json")

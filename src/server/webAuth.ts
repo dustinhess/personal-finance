@@ -49,7 +49,8 @@ export const IDLE_LOCK_CHOICES = [5, 15, 30] as const;
 /** How often a session's "last used" time is written, so busy pages don't hammer SQLite. */
 const ACTIVITY_WRITE_EVERY_MS = 10_000;
 
-export type StepUpTarget = 'signin' | 'idle' | 'unlock';
+export type StepUpTarget = 'signin' | 'idle' | 'unlock' | 'disable-signin' | 'disable-idle' | 'privilege';
+const STEP_UP_WINDOW_MS = 5 * 60_000;
 const CHALLENGE_TTL_MS = 5 * 60_000;
 /** Cap on unanswered challenges of one sort, so requests without a session cannot fill memory. */
 export const MAX_PENDING_CHALLENGES = 500;
@@ -79,6 +80,8 @@ interface PendingChallenge {
 
 interface SessionPayload {
   iat: number;
+  /** Original sign-in timestamp so rolling refreshes cannot extend a session forever. */
+  origIat?: number;
   exp: number;
   v: number;
   /** Random per-sign-in id so a single session can be revoked on the server at logout. */
@@ -207,6 +210,7 @@ export class WebAuthManager {
   private readonly store: FinanceStore;
   private readonly sessionSecret: Buffer;
   private readonly challenges = new Map<string, PendingChallenge>();
+  private readonly stepUpVerifiedAt = new Map<string, number>();
 
   constructor(store: FinanceStore, config: WebAuthConfig, logStartup?: (message: string) => void) {
     this.store = store;
@@ -224,7 +228,10 @@ export class WebAuthManager {
   }
 
   private loadSessionSecret(envSecret?: string): Buffer {
-    if (envSecret && envSecret.length >= 16) {
+    if (envSecret !== undefined) {
+      if (envSecret.length < 16) {
+        throw new Error('PF_SESSION_SECRET must be at least 16 characters (recommended: 64 hex chars).');
+      }
       if (/^[0-9a-fA-F]{64}$/.test(envSecret)) return Buffer.from(envSecret, 'hex');
       return crypto.createHash('sha256').update(envSecret).digest();
     }
@@ -260,13 +267,14 @@ export class WebAuthManager {
 
   public signSessionCookie(
     now = Date.now(),
-    meta?: { credentialId?: string; role?: PasskeyRole; sid?: string; exp?: number },
+    meta?: { credentialId?: string; role?: PasskeyRole; sid?: string; exp?: number; origIat?: number },
   ): string {
     const sid = meta?.sid ?? crypto.randomBytes(16).toString('base64url');
     // A brand-new sign-in counts as use, so it starts with a full idle window.
     if (!meta?.sid) this.store.touchWebSession(sid, now);
     const payload: SessionPayload = {
       iat: now,
+      origIat: meta?.origIat ?? now,
       exp: meta?.exp ?? now + this.sessionTtlMs,
       v: this.getSessionEpoch(),
       sid,
@@ -345,18 +353,28 @@ export class WebAuthManager {
     const cred = this.store.getWebAuthnCredential(payload.cid);
     if (!cred) return { authenticated: false };
     const { role, credentialId } = cred;
+    const now = Date.now();
+    const lock = this.lockState(payload.sid, payload.iat, now);
+    const origIat = payload.origIat ?? payload.iat;
+    const maxAbsoluteMs = Math.max(this.sessionTtlMs * 3, 90 * 86_400_000);
 
-    if (res && !res.headersSent && Date.now() - payload.iat >= Math.min(ROLLING_REFRESH_AFTER_MS, this.sessionTtlMs / 2)) {
+    // Never extend an idle-locked session or roll past the absolute session lifetime.
+    if (
+      res &&
+      !res.headersSent &&
+      !lock.locked &&
+      now < origIat + maxAbsoluteMs &&
+      now - payload.iat >= Math.min(ROLLING_REFRESH_AFTER_MS, this.sessionTtlMs / 2)
+    ) {
       res.setHeader(
         'Set-Cookie',
         this.formatSessionSetCookie(
-          // Keep the same session id and absolute expiry basis so logout still revokes every copy.
-          this.signSessionCookie(Date.now(), { credentialId, role, sid: payload.sid }),
+          // Keep the same session id and original sign-in timestamp so logout revokes every copy.
+          this.signSessionCookie(now, { credentialId, role, sid: payload.sid, origIat }),
         ),
       );
     }
 
-    const lock = this.lockState(payload.sid, payload.iat);
     return { authenticated: true, role, credentialId, sid: payload.sid, iat: payload.iat, exp: payload.exp, ...lock };
   }
 
@@ -400,6 +418,29 @@ export class WebAuthManager {
 
   public getRequireUserVerification(): boolean {
     return this.store.getSetting(REQUIRE_UV_SETTING) === 'true';
+  }
+
+  public recordStepUp(sid: string, now = Date.now()): void {
+    this.stepUpVerifiedAt.set(sid, now);
+    if (this.stepUpVerifiedAt.size > 500) {
+      for (const [k, at] of this.stepUpVerifiedAt) {
+        if (now - at >= STEP_UP_WINDOW_MS) this.stepUpVerifiedAt.delete(k);
+      }
+      if (this.stepUpVerifiedAt.size > 500) {
+        const oldest = this.stepUpVerifiedAt.keys().next().value;
+        if (oldest !== undefined) this.stepUpVerifiedAt.delete(oldest);
+      }
+    }
+  }
+
+  public hasRecentStepUp(sid: string, now = Date.now()): boolean {
+    const at = this.stepUpVerifiedAt.get(sid);
+    if (at === undefined) return false;
+    if (now - at >= STEP_UP_WINDOW_MS) {
+      this.stepUpVerifiedAt.delete(sid);
+      return false;
+    }
+    return true;
   }
 
   public disableUserVerification(): void {
@@ -487,8 +528,12 @@ export class WebAuthManager {
     }
     if (pending.uvTarget === 'signin') this.store.setSetting(REQUIRE_UV_SETTING, 'true');
     if (pending.uvTarget === 'idle') this.store.setSetting(IDLE_LOCK_SETTING, String(pending.uvMinutes ?? 5));
-    // Proving it is you also counts as use, for unlocking and for turning the lock on.
-    this.store.touchWebSession(session.sid, Date.now());
+    if (pending.uvTarget === 'disable-signin') this.disableUserVerification();
+    if (pending.uvTarget === 'disable-idle') this.disableIdleLock();
+    // Proving it is you also counts as use and grants a short step-up window for privileged actions.
+    const now = Date.now();
+    this.recordStepUp(session.sid, now);
+    this.store.touchWebSession(session.sid, now);
     this.lastActivityWrite.delete(session.sid);
     return { ok: true as const, target: pending.uvTarget };
   }
@@ -850,6 +895,10 @@ export class WebAuthManager {
       credentialId: stored.credentialId,
       role: stored.role,
     });
+    if (verification.authenticationInfo.userVerified) {
+      const payload = this.verifySessionToken(sessionToken);
+      if (payload) this.recordStepUp(payload.sid);
+    }
     return {
       ok: true as const,
       role: stored.role,

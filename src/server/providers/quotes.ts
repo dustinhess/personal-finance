@@ -35,6 +35,41 @@ export interface SymbolHistoryResult {
 // A household holds far fewer tickers. The limits keep a hostile feed from tying up syncs for hours.
 const MAX_SYMBOLS = 300;
 const LOOKUP_DEADLINE_MS = 60_000;
+const MAX_QUOTE_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+async function readJsonWithLimit<T>(res: Response, maxBytes = MAX_QUOTE_RESPONSE_BYTES): Promise<T | null> {
+  const len = Number(res.headers.get('content-length'));
+  if (Number.isFinite(len) && len > maxBytes) return null;
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) return null;
+    return JSON.parse(text) as T;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(merged)) as T;
+}
 
 const NON_QUOTED_TICKERS = new Set(['CASH', 'USD', 'MMF']);
 
@@ -107,19 +142,20 @@ async function fetchSingleQuote(symbol: string, timeoutMs: number): Promise<Live
             Accept: 'application/json',
             'User-Agent': 'personal-finance/1.1',
           },
+          redirect: 'error',
           signal: AbortSignal.timeout(timeoutMs),
         },
       );
       if (!res.ok) continue;
 
-      const data = (await res.json()) as {
+      const data = await readJsonWithLimit<{
         chart?: {
           result?: Array<{
             meta?: YahooChartMeta;
             indicators?: { quote?: Array<{ close?: Array<number | null> }> };
           }>;
         };
-      };
+      }>(res);
       const chart = data?.chart?.result?.[0];
       const meta = chart?.meta;
       if (!meta) continue;
@@ -222,6 +258,7 @@ async function fetchSingleSymbolHistory(
             Accept: 'application/json',
             'User-Agent': 'personal-finance/1.1',
           },
+          redirect: 'error',
           signal: AbortSignal.timeout(timeoutMs),
         },
       );
@@ -230,7 +267,7 @@ async function fetchSingleSymbolHistory(
         continue;
       }
 
-      const data = (await res.json()) as {
+      const data = await readJsonWithLimit<{
         chart?: {
           result?: Array<{
             meta?: YahooChartMeta;
@@ -238,7 +275,7 @@ async function fetchSingleSymbolHistory(
             indicators?: { quote?: Array<{ close?: Array<number | null> }> };
           }>;
         };
-      };
+      }>(res);
       if (data?.chart?.result?.length === 0) {
         emptyResponses++;
         continue;

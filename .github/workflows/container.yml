@@ -59,7 +59,9 @@ jobs:
           blocked=0
           for arch in amd64 arm64; do
             echo "Checking linux/$arch"
-            docker buildx build --no-cache-filter debian --platform "linux/$arch" --file Containerfile --output "type=docker,dest=$RUNNER_TEMP/$arch.tar" .
+            docker buildx build --no-cache-filter debian --platform "linux/$arch" --file Containerfile \
+              --cache-to "type=local,dest=$RUNNER_TEMP/buildx-cache-$arch,mode=max" \
+              --output "type=docker,dest=$RUNNER_TEMP/$arch.tar" .
             "$RUNNER_TEMP/trivy" image --input "$RUNNER_TEMP/$arch.tar" --scanners vuln --format json --output "$RUNNER_TEMP/$arch.json" --no-progress
             node scripts/check-image.mjs "$RUNNER_TEMP/$arch.json" || blocked=1
           done
@@ -71,5 +73,9 @@ jobs:
           context: .
           file: Containerfile
           platforms: linux/amd64,linux/arm64
+          pull: false
+          cache-from: |
+            type=local,src=${{ runner.temp }}/buildx-cache-amd64
+            type=local,src=${{ runner.temp }}/buildx-cache-arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}

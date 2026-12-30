@@ -24,6 +24,9 @@ export async function extractLines(bytes: Uint8Array): Promise<string[]> {
 
 export interface PositionedLine { text: string; y: number }
 
+export const MAX_PDF_PAGES = 200;
+export const MAX_PDF_LINES = 100_000;
+
 async function extractPositionedLines(bytes: Uint8Array): Promise<PositionedLine[]> {
   // Bundled builds have no worker file on disk; hand pdf.js its in-process worker handler.
   const worker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
@@ -34,6 +37,8 @@ async function extractPositionedLines(bytes: Uint8Array): Promise<PositionedLine
     useSystemFonts: false,
     verbosity: 0,
     disableFontFace: true,
+    // pdfjs-dist v6 removed isEvalSupported from DocumentInitParameters; keep it false at runtime if present.
+    ...({ isEvalSupported: false } as Record<string, unknown>),
   });
   try {
     return await readDocumentLines(await loading.promise);
@@ -43,6 +48,9 @@ async function extractPositionedLines(bytes: Uint8Array): Promise<PositionedLine
 }
 
 async function readDocumentLines(doc: PDFDocumentProxy): Promise<PositionedLine[]> {
+  if (doc.numPages > MAX_PDF_PAGES) {
+    throw new Error(`This PDF has ${doc.numPages} pages (limit ${MAX_PDF_PAGES}). Export a shorter statement or use CSV/OFX.`);
+  }
   const lines: PositionedLine[] = [];
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);
@@ -58,6 +66,9 @@ async function readDocumentLines(doc: PDFDocumentProxy): Promise<PositionedLine[
     let curY = NaN;
     const flush = () => {
       if (!cur.length) return;
+      if (lines.length >= MAX_PDF_LINES) {
+        throw new Error(`This PDF has more than ${MAX_PDF_LINES.toLocaleString('en-US')} lines. Export a shorter statement or use CSV/OFX.`);
+      }
       cur.sort((a, b) => a.x - b.x);
       let text = '';
       let end = -Infinity;

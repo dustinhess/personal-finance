@@ -108,3 +108,24 @@ test('backup and restore honor the same PF_DATA_DIR override as the container', 
   t.after(() => db.close());
   assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'test'").get().value, 'container');
 });
+
+test('backup rejects invalid PERSONAL_FINANCE_KEYCHAIN_SERVICE and handles quotes in data dir', async t => {
+  const store = await createStore(t);
+  const dir = store.dataDir;
+  const quotedDir = join(dir, "bob's data");
+  mkdirSync(quotedDir);
+  copyFileSync(join(dir, 'finance.db'), join(quotedDir, 'finance.db'));
+  const archive = join(dir, 'quoted.tar.gz');
+
+  assert.throws(
+    () => execFileSync('bash', ['backup.sh', '--data-dir', quotedDir, '--out', archive, '--no-key'], {
+      env: { ...process.env, PERSONAL_FINANCE_KEYCHAIN_SERVICE: 'bad;service' },
+      stdio: 'pipe',
+    }),
+    /Invalid PERSONAL_FINANCE_KEYCHAIN_SERVICE/,
+  );
+
+  execFileSync('bash', ['backup.sh', '--data-dir', quotedDir, '--out', archive, '--no-key'], { stdio: 'pipe' });
+  const manifest = JSON.parse(execFileSync('tar', ['-xOzf', archive, 'manifest.json'], { encoding: 'utf8' }));
+  assert.equal(manifest.dataDir, quotedDir);
+});

@@ -254,7 +254,8 @@ const PREVIEW_TOOLS = new Set([
   'set_budget', 'categorize_merchants', 'reset_bill_decisions',
 ]);
 
-export function createMcpServer(access: 'local' | 'remote' | 'remote-rw' = 'local'): McpServer {
+export function createMcpServer(access: 'local' | 'http' | 'remote' | 'remote-rw' = 'local'): McpServer {
+  const isRemote = access === 'remote' || access === 'remote-rw';
   ensureLocalStore();
   const server = new McpServer(
   {
@@ -275,7 +276,7 @@ installToolCallLogging(server, debugLog);
 
 // Visibility metadata is a hint to clients. Enforce the bearer token's scope
 // in both tools/list and tools/call, including calls from the stdio proxy.
-if (access !== 'local') {
+if (isRemote) {
   const register = server.registerTool.bind(server);
   server.registerTool = (name, config, callback) => {
     const tool = register(name, config, callback);
@@ -348,7 +349,7 @@ server.registerTool(
   },
   async ({ tab, accountId, periodDays }) => {
     const payload = store.getDashboardPayload({
-      tab: access !== 'local' && tab === 'connections' ? 'overview' : tab,
+      tab: isRemote && tab === 'connections' ? 'overview' : tab,
       accountId: accountId ?? null,
       periodDays: periodDays ?? 30,
     });
@@ -723,7 +724,7 @@ registerAssistantTools(server, store, {
 });
 
 // App-only monthly review and year-end summary reports (Reports tab).
-registerReportTools(server, store);
+registerReportTools(server, store, { allowDiskSave: access === 'local' });
 registerDebugLogTools(server, store, debugLog);
 
 // ---------------------------------------------------------------------------
@@ -859,7 +860,7 @@ server.registerTool(
     });
     return {
       content: [{ type: 'text', text: 'ok' }],
-      structuredContent: access !== 'local' ? { ...payload, viewOnly: true } : payload as unknown as Record<string, unknown>,
+      structuredContent: isRemote ? { ...payload, viewOnly: true } : payload as unknown as Record<string, unknown>,
     };
   },
 );

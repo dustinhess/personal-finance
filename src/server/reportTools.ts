@@ -54,7 +54,7 @@ const MAX_RESULT_BYTES = 900_000;
 const PART_LENGTH = 140_000;
 
 function saveReport(dir: string, base: string, format: string, content: string): string {
-  for (let i = 0; ; i++) {
+  for (let i = 0; i < 100; i++) {
     const target = path.join(dir, `${base}${i ? ` (${i})` : ''}.${format}`);
     try {
       fs.writeFileSync(target, content, {encoding:'utf8', mode:0o600, flag:'wx'});
@@ -63,6 +63,7 @@ function saveReport(dir: string, base: string, format: string, content: string):
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     }
   }
+  throw new Error('Too many exported reports with the same name. Clean up old exports and try again.');
 }
 
 function saveReportWithFallback(store: FinanceStore, base: string, format: string, content: string): string {
@@ -75,7 +76,12 @@ function saveReportWithFallback(store: FinanceStore, base: string, format: strin
   }
 }
 
-export function registerReportTools(server: McpServer, store: FinanceStore): void {
+export function registerReportTools(
+  server: McpServer,
+  store: FinanceStore,
+  options?: { allowDiskSave?: boolean },
+): void {
+  const allowDiskSave = options?.allowDiskSave !== false;
   // Retain one immutable snapshot per active read so syncs cannot mix report versions.
   const snapshots = new Map<string, {json: string; key: string; timer: ReturnType<typeof setTimeout>}>();
   function part(id: string, key: string, offset: number) {
@@ -149,6 +155,19 @@ export function registerReportTools(server: McpServer, store: FinanceStore): voi
       const base =
         report.kind === 'monthly' ? `finance-monthly-review-${report.month}` : `finance-year-end-${report.year}`;
       const fileName = `${base}${demo}.${format}`;
+      const renderInline = () => {
+        const inline = {
+          content: [{type:'text' as const, text:`Rendered ${fileName} for download.`}],
+          structuredContent: {ok:true, fileName, path:null, content},
+        };
+        if (Buffer.byteLength(JSON.stringify(inline)) > MAX_RESULT_BYTES) {
+          throw new Error('The report is too large for browser download. Narrow the range and try again.');
+        }
+        return inline;
+      };
+      if (!allowDiskSave) {
+        return renderInline();
+      }
       try {
         const savedPath = saveReportWithFallback(store, base + demo, format, content);
         return {
@@ -158,14 +177,11 @@ export function registerReportTools(server: McpServer, store: FinanceStore): voi
       } catch (err) {
         console.error('[personal-finance] Report export write failed:', err);
         // Only send file contents when the browser is the sole remaining save option.
-        const fallback = {
-          content: [{type:'text' as const, text:`Rendered ${fileName} for download.`}],
-          structuredContent: {ok:true, fileName, path:null, content},
-        };
-        if (Buffer.byteLength(JSON.stringify(fallback)) > MAX_RESULT_BYTES) {
+        try {
+          return renderInline();
+        } catch {
           throw new Error('Could not save the report and it is too large for browser download. Check the export folder.');
         }
-        return fallback;
       }
     },
   );

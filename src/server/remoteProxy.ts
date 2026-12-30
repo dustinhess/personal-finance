@@ -16,6 +16,27 @@ export interface RemoteConfig {
   token: string;
 }
 
+const DEFAULT_TIMEOUT_MS = 60_000;
+
+function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+
+function validateRemoteUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('Remote URL is invalid.');
+  }
+  if (parsed.protocol === 'https:') return parsed;
+  if (parsed.protocol === 'http:' && (isLoopbackHost(parsed.hostname) || process.env.PF_ALLOW_INSECURE_HTTP === '1')) {
+    return parsed;
+  }
+  throw new Error('Remote URL must use HTTPS (or loopback HTTP; set PF_ALLOW_INSECURE_HTTP=1 to override).');
+}
+
 export function defaultRemoteConfigPath(): string {
   return path.join(os.homedir(), '.config', 'personal-finance', 'remote.json');
 }
@@ -63,6 +84,7 @@ export function loadRemoteConfig(cliUrl?: string): RemoteConfig {
 
   const normalizedUrl = url.replace(/\/+$/, '');
   const mcpUrl = normalizedUrl.endsWith('/mcp') ? normalizedUrl : `${normalizedUrl}/mcp`;
+  validateRemoteUrl(mcpUrl);
   return { url: mcpUrl, token };
 }
 
@@ -123,6 +145,9 @@ export async function forwardJsonRpcLine(
 
   const hasId = parsed !== null && typeof parsed === 'object' && 'id' in parsed && parsed.id !== undefined;
 
+  const rawTimeout = Number(process.env.PF_TIMEOUT_MS);
+  const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.trunc(rawTimeout) : DEFAULT_TIMEOUT_MS;
+
   try {
     const res = await fetchImpl(config.url, {
       method: 'POST',
@@ -132,6 +157,8 @@ export async function forwardJsonRpcLine(
         Accept: 'application/json, text/event-stream',
       },
       body: line,
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const bodyText = await res.text();
     if (!hasId) return [];
