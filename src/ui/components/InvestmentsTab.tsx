@@ -8,6 +8,7 @@
 
 import { csvCell } from '../../csv.js';
 import { useChartWidth } from '../chartWidth.js';
+import { PhoneSort } from './PhoneSort.js';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -1725,6 +1726,24 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
             No tracked positions for the current account and position filters.
           </div>
         ) : (
+          <>
+          <PhoneSort
+            options={[
+              ['symbol', 'Symbol'],
+              ...(groupBySymbol ? [] : [['account', 'Account'] as const]),
+              ['shares', 'Shares'],
+              ['price', 'Price'],
+              ['avgCost', 'Avg Cost'],
+              ['costBasis', 'Cost Basis'],
+              ['marketValue', 'Market Value'],
+              ['weight', 'Weight'],
+              ...(performance ? [['periodReturn', `${performance.periodLabel} Return`] as const] : []),
+              ['gainLoss', 'Gain / Loss'],
+            ]}
+            field={sort.field}
+            dir={sort.dir}
+            onSort={toggleSort}
+          />
           <div className="pf-table-wrap">
             <table className="pf-table pf-stack pf-stack-sort">
               <thead>
@@ -1901,6 +1920,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
               </tbody>
             </table>
           </div>
+          </>
         )}
           </div>
         )}

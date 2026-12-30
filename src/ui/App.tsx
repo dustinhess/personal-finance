@@ -15,6 +15,7 @@
 import { canDeleteCategory } from '../categories.js';
 import { APP_VERSION } from '../version.js';
 import { useChartWidth } from './chartWidth.js';
+import { PhoneSort } from './components/PhoneSort.js';
 
 const RELEASE_NOTES_URL = 'https://github.com/dustinhess/personal-finance/releases';
 import { householdRunway, needsDashboardRefresh, netWorthPoints } from './financialViews.js';
@@ -780,6 +781,14 @@ export const AppView: React.FC = () => {
     field: (typeof TXN_SORT_FIELDS)[number];
     dir: 'asc' | 'desc';
   }>('transactions.sort', { field: 'date', dir: 'desc' }, sortState(TXN_SORT_FIELDS));
+  const sortTxns = (field: (typeof TXN_SORT_FIELDS)[number]) => {
+    setTxnSort((prev) =>
+      prev.field === field
+        ? { field, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { field, dir: field === 'date' || field === 'amount' ? 'desc' : 'asc' },
+    );
+    setTxnPage(1);
+  };
   const [txnRows, setTxnRows] = useState<FinanceTransaction[]>([]);
   const [txnTotalCount, setTxnTotalCount] = useState(0);
   const [txnTotalPages, setTxnTotalPages] = useState(1);
@@ -3671,6 +3680,18 @@ export const AppView: React.FC = () => {
             <div className="pf-empty">No transactions match the current filters.</div>
           ) : (
             <>
+              <PhoneSort
+                options={[
+                  ['date', 'Date'],
+                  ['merchant', 'Merchant'],
+                  ['account', 'Account'],
+                  ['category', 'Category'],
+                  ['amount', 'Amount'],
+                ]}
+                field={txnSort.field}
+                dir={txnSort.dir}
+                onSort={sortTxns}
+              />
               <div className="pf-table-wrap">
                 <table className="pf-table pf-stack pf-stack-sort pf-txn">
                   <thead>
@@ -3721,21 +3742,7 @@ export const AppView: React.FC = () => {
                             <button
                               type="button"
                               className={`pf-sort-btn ${col.alignRight ? 'pf-sort-btn-right' : ''} ${isActive ? 'active' : ''}`}
-                              onClick={() => {
-                                setTxnSort((prev) => {
-                                  if (prev.field === col.field) {
-                                    return {
-                                      field: col.field,
-                                      dir: prev.dir === 'asc' ? 'desc' : 'asc',
-                                    };
-                                  }
-                                  return {
-                                    field: col.field,
-                                    dir: col.field === 'date' || col.field === 'amount' ? 'desc' : 'asc',
-                                  };
-                                });
-                                setTxnPage(1);
-                              }}
+                              onClick={() => sortTxns(col.field)}
                             >
                               <span>{col.label}</span>
                               {isActive ? (

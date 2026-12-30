@@ -37,6 +37,7 @@ import type {
   SplitBillPreview,
 } from '../../server/types.js';
 import { isBool, isFutureIsoDateOrEmpty, isString, oneOf, sortState, usePersistedState, type UiPrefValidator } from '../uiPrefs.js';
+import { PhoneSort } from './PhoneSort.js';
 
 type BillSortField =
   | 'merchant'
@@ -760,6 +761,21 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
     };
 
     return (
+    <>
+    <PhoneSort
+      options={[
+        ['merchant', 'Product / Vendor'],
+        ['category', 'Category'],
+        ['cadence', 'Frequency'],
+        ['date', inactiveSection ? 'Last Charged' : 'Next Est.'],
+        ['averageAmount', 'Monthly Avg'],
+        ['trend', 'Trend'],
+        ['estimatedMonthly', 'Estimated Cost'],
+      ]}
+      field={billSort.field}
+      dir={billSort.dir}
+      onSort={toggleBillSort}
+    />
     <div className="pf-table-wrap">
       <table className="pf-table pf-stack pf-stack-sort">
         <thead>
@@ -1200,6 +1216,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
         </tbody>
       </table>
     </div>
+    </>
     );
   };
 
@@ -2235,6 +2252,18 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
             here and automatically applied to future synced transactions.
           </div>
         ) : (
+          <>
+          <PhoneSort
+            options={[
+              ['merchant', 'Merchant'],
+              ['decision', 'Decision'],
+              ['details', 'Rule Details'],
+              ['updatedAt', 'Updated'],
+            ]}
+            field={ruleSort.field}
+            dir={ruleSort.dir}
+            onSort={toggleRuleSort}
+          />
           <div className="pf-table-wrap">
             <table className="pf-table pf-stack pf-stack-sort">
               <thead>
@@ -2337,6 +2366,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
               </tbody>
             </table>
           </div>
+          </>
         )}
           </div>
         )}

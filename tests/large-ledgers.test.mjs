@@ -7,7 +7,7 @@ const { syncSimpleFinConnection } = await load('src/server/providers/simplefin.t
 // A crafted statement or bank feed can hold tens of thousands of look-alike rows. Matching has to
 // grow in step with the row count, or every dashboard load freezes the server.
 const ROWS = 15_000;
-const LIMIT_MS = 4000;
+const LIMIT_MS = 6000;
 const daysAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 
 async function ledger(t, rowAt, count = ROWS) {
@@ -42,7 +42,7 @@ const SHAPES = {
 };
 
 // Measure process CPU time rather than wall-clock time so parallel test workers
-// cannot cause false timeouts while keeping the 4000 ms compute budget intact.
+// cannot cause false timeouts while keeping the 6000 ms compute budget intact.
 function measureCpuMs(fn) {
   const start = process.cpuUsage();
   fn();

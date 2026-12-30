@@ -224,7 +224,7 @@ test('accounts and investments in the bundled dashboard', async t => {
   await f.locator('.pf-tab').filter({hasText:'Investments'}).click();
   const history=section('Investment Performance');
   const savings=section('Monthly Saving Summary');
-  const returns=period=>f.getByText('Sample '+period+' Return',{exact:true});
+  const returns=period=>f.getByRole('columnheader',{name:'Sample '+period+' Return',exact:true});
   await returns('90d').waitFor();
   await t.test('hide zero keeps short positions visible',async()=>{
     assert.ok(await f.getByText('SHORT',{exact:true}).isVisible());

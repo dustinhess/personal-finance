@@ -335,7 +335,53 @@ const MonthlyView: React.FC<{ report: MonthlyReport }> = ({ report: r }) => {
           )}
         </div>
       </section>
+
+      <CategoryTable report={r} />
     </>
+  );
+};
+
+const CategoryTable: React.FC<{ report: MonthlyReport }> = ({ report: r }) => {
+  const hasLastYear = Boolean(r.sameMonthLastYear.income || r.sameMonthLastYear.spending);
+  const right: React.CSSProperties = { textAlign: 'right' };
+  return (
+    <section className="pf-card">
+      <div className="pf-card-header">
+        <h3 className="pf-card-title">Spending by category</h3>
+      </div>
+      {r.categories.length === 0 ? (
+        <div className="pf-empty">No spending or budgets for {r.label}.</div>
+      ) : (
+        <div className="pf-table-wrap">
+          <table className="pf-table pf-stack">
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th style={right}>Spent</th>
+                <th style={right}>Budget</th>
+                <th style={right}>Remaining</th>
+                <th style={right}>Last month</th>
+                <th style={right}>Change</th>
+                {hasLastYear && <th style={right}>Last year</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {r.categories.map((c) => (
+                <tr key={c.category}>
+                  <td>{c.category}</td>
+                  <td className="pf-amount" style={right}>{money(c.amount)}</td>
+                  <td className={c.budget === null ? 'pf-stack-skip' : ''} style={right}>{money(c.budget)}</td>
+                  <td className={c.budget === null ? 'pf-stack-skip' : c.overBudget ? 'pf-danger-text' : ''} style={right}>{money(c.budgetRemaining)}</td>
+                  <td style={right}>{money(c.previousMonth)}</td>
+                  <td style={right}>{signed(c.changeVsPreviousMonth)}</td>
+                  {hasLastYear && <td style={right}>{money(c.sameMonthLastYear)}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 };
 

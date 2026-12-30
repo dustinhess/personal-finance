@@ -2403,6 +2403,10 @@ body,
   display: contents;
 }
 
+.pf-phone-sort {
+  display: none;
+}
+
 .pf-filters-toggle {
   display: none;
 }
@@ -2437,35 +2441,60 @@ body,
     display: none;
   }
 
-  /* Sortable tables keep their headers as a wrapping row of sort buttons. */
-  .pf-stack.pf-stack-sort thead {
-    display: block;
-  }
-
-  .pf-stack.pf-stack-sort thead tr {
+  /* A "Sort by" menu replaces the header row of sortable tables. */
+  .pf-phone-sort {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 14px;
-    padding: 4px 0 8px;
+    align-items: flex-end;
+    gap: 8px;
+    margin-bottom: 8px;
   }
 
-  /* Only headers that sort or select belong in the phone's button row. */
-  .pf-stack.pf-stack-sort thead th:not(:has(button, input)) {
+  .pf-phone-sort label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--pf-text-muted);
+  }
+
+  .pf-stack.pf-stack-sort thead:not(:has(input)) {
     display: none;
   }
 
-  .pf-table.pf-stack thead th {
-    position: static;
-    width: auto !important;
-    padding: 6px 0;
-    border: none;
-    box-shadow: none;
+  /* The select-all box is the one header cell that stays. */
+  .pf-stack.pf-stack-sort thead:has(input) {
+    display: block;
   }
 
-  .pf-stack .pf-sort-btn {
-    min-height: 32px;
-    margin: 0;
+  .pf-stack.pf-stack-sort thead th:not(:has(input)) {
+    display: none;
+  }
+
+  .pf-stack.pf-stack-sort thead tr,
+  .pf-stack.pf-stack-sort thead th {
+    display: flex;
+    padding: 0;
+    border: none;
+  }
+
+  .pf-stack.pf-stack-sort thead th {
+    position: static;
+    width: auto !important;
+    box-shadow: none;
+    padding: 4px 0 8px 10px;
+  }
+
+  .pf-stack.pf-stack-sort thead .pf-check-hit::after {
+    content: 'Select all';
+    margin-left: 8px;
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 12px;
+  }
+
+  /* Categories without a budget skip the two budget lines. */
+  .pf-table.pf-stack tbody td.pf-stack-skip {
+    display: none;
   }
 
   .pf-stack tbody tr {

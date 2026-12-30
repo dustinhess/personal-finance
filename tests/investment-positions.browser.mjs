@@ -57,7 +57,7 @@ test('investment position totals in the bundled dashboard', async t => {
   });
 
   await t.test('grouped returns use only the lots visible after filtering by description', async () => {
-    await frame.getByText('Fixture Return',{exact:true}).waitFor();
+    await frame.getByRole('columnheader',{name:'Fixture Return',exact:true}).waitFor();
     await frame.getByLabel('Group by Ticker').check();
     const row = frame.locator('tbody tr').filter({hasText:'Retirement lot'});
     assert.match(await row.innerText(), /\+\$60\.00/);
