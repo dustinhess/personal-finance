@@ -161,6 +161,14 @@ for (const theme of ['light', 'dark']) {
     });
     assert.equal(disabledMcp.status, 503);
 
+    // The panel takes focus, closes on Escape and gives focus back.
+    await accessBtn.focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#close-modal:focus').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#account-modal.visible').waitFor({ state: 'detached' });
+    assert.equal(await accessBtn.evaluate((el) => el === el.ownerDocument.activeElement), true);
+
     await accessBtn.click();
     await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
     const createKey = async (name, mode) => {

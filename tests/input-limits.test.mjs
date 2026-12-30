@@ -9,7 +9,8 @@ const { DASHBOARD_PAYLOAD_LIMIT } = await load('src/server/store.ts');
 
 const url = 'https://test:example@bridge.example.org/api';
 const posted = Date.UTC(2026, 1, 3) / 1000;
-const daysAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+// Local dates, as the app uses, so the test also passes when UTC is already on the next day.
+const daysAgo = (n) => new Date(Date.now() - n * 86_400_000).toLocaleDateString('en-CA');
 
 /** A live store with one account and `count` rows written straight to the table. */
 async function ledger(t, type, count, rowAt) {

@@ -7,6 +7,7 @@
  */
 
 import { csvCell } from '../../csv.js';
+import { useChartWidth } from '../chartWidth.js';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -122,6 +123,8 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
   fmtCompact,
   fmtSignedPct,
 }) => {
+  const [perfRef, perfWidth] = useChartWidth(680);
+  const [savingsRef, savingsWidth] = useChartWidth(680);
   const gradId = useId();
   const [refreshingPrices, setRefreshingPrices] = useState<boolean>(false);
   const [accountFilter, setAccountFilter] = usePersistedState<string>(
@@ -748,7 +751,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
               const yMax = rawMax + pad;
               const yRange = Math.max(1, yMax - yMin);
 
-              const svgW = 680;
+              const svgW = perfWidth;
               const svgH = 180;
               const padL = 72;
               const padR = 16;
@@ -792,7 +795,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
               };
 
               return (
-                <div>
+                <div ref={perfRef}>
                   <div className="pf-perf-summary">
                     <div>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
@@ -1156,7 +1159,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                   1,
                   ...pts.map((p) => Math.max(p.contributions, p.withdrawals)),
                 );
-                const svgW = 680;
+                const svgW = savingsWidth;
                 const svgH = 120;
                 const padL = 56;
                 const padR = 12;
@@ -1167,7 +1170,11 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                 const slotW = plotW / pts.length;
                 const barW = Math.min(28, Math.max(8, slotW * (hasWithdrawals ? 0.34 : 0.52)));
 
+                // Month labels need about 44px each; on narrow screens label every few months.
+                const labelEvery = Math.max(1, Math.ceil(44 / slotW));
+
                 return (
+                  <div ref={savingsRef}>
                   <svg
                     viewBox={`0 0 ${svgW} ${svgH}`}
                     style={{ width: '100%', height: 120, display: 'block', marginBottom: 12 }}
@@ -1234,20 +1241,23 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                               <title>{`${p.label} Withdrawn: ${fmtMoney(p.withdrawals)}`}</title>
                             </rect>
                           )}
-                          <text
-                            x={centerX}
-                            y={svgH - 5}
-                            textAnchor="middle"
-                            fontSize="10"
-                            fill="currentColor"
-                            opacity={0.68}
-                          >
-                            {p.label}
-                          </text>
+                          {(pts.length - 1 - idx) % labelEvery === 0 && (
+                            <text
+                              x={centerX}
+                              y={svgH - 5}
+                              textAnchor="middle"
+                              fontSize="10"
+                              fill="currentColor"
+                              opacity={0.68}
+                            >
+                              {p.label}
+                            </text>
+                          )}
                         </g>
                       );
                     })}
                   </svg>
+                  </div>
                 );
               })()}
 

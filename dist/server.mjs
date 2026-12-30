@@ -181167,6 +181167,26 @@ function buildPwaHostHtml() {
           }
         });
 
+        // Keyboard: the panel takes focus, holds it while open, closes on Escape and gives it back.
+        let focusBeforeModal = null;
+        let modalOpen = false;
+        new MutationObserver(() => {
+          const open = accountModal.classList.contains('visible');
+          if (open === modalOpen) return;
+          modalOpen = open;
+          appShell.inert = open;
+          if (open) {
+            focusBeforeModal = appFrame.contentDocument && appFrame.contentDocument.activeElement;
+            closeModalBtn.focus();
+          } else if (!isLocked && frameLoaded) {
+            appFrame.focus();
+            if (focusBeforeModal && focusBeforeModal.isConnected) focusBeforeModal.focus();
+          }
+        }).observe(accountModal, { attributes: true, attributeFilter: ['class'] });
+        document.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Escape' && modalOpen) accountModal.classList.remove('visible');
+        });
+
         closeModalBtn.addEventListener('click', () => accountModal.classList.remove('visible'));
         accountModal.addEventListener('click', (ev) => {
           if (ev.target === accountModal) accountModal.classList.remove('visible');
@@ -181190,7 +181210,7 @@ function buildPwaHostHtml() {
             inviteUrl.value = created.url;
             inviteResult.classList.add('visible');
             inviteLabel.value = '';
-            setMsg(modalNotice, 'One-time link created. It expires after a single enrollment.');
+            setMsg(modalNotice, 'One-time link created. It works for one enrollment.');
             await refresh();
             renderAccountModal();
             result = 'Link created \u2713';

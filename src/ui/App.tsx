@@ -14,6 +14,7 @@
 
 import { canDeleteCategory } from '../categories.js';
 import { APP_VERSION } from '../version.js';
+import { useChartWidth } from './chartWidth.js';
 
 const RELEASE_NOTES_URL = 'https://github.com/dustinhess/personal-finance/releases';
 import { householdRunway, needsDashboardRefresh, netWorthPoints } from './financialViews.js';
@@ -312,6 +313,7 @@ function fmtShortDate(isoDate: string): string {
 
 const NetWorthChart: React.FC<{ data: DashboardPayload['netWorthHistory'] }> = ({ data }) => {
   const gradId = useId();
+  const [chartRef, chartWidth] = useChartWidth(640);
   const [nwPeriod, setNwPeriod] = usePersistedState<(typeof NW_PERIODS)[number]>(
     'overview.netWorthPeriod',
     'all',
@@ -387,7 +389,7 @@ const NetWorthChart: React.FC<{ data: DashboardPayload['netWorthHistory'] }> = (
   const yMax = rawMax + pad;
   const yRange = Math.max(1, yMax - yMin);
 
-  const svgW = 640;
+  const svgW = chartWidth;
   const svgH = 164;
   // Wide left gutter so negative/large compact labels (e.g. -$9,999.99, -$12.34M) never clip.
   const padL = 74;
@@ -425,7 +427,7 @@ const NetWorthChart: React.FC<{ data: DashboardPayload['netWorthHistory'] }> = (
   const isHovering = hoverIdx != null && Boolean(points[hoverIdx]);
 
   return (
-    <div>
+    <div ref={chartRef}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
         <div style={{ fontSize: 12, color: 'var(--pf-text-muted)' }}>
           {isHovering && (

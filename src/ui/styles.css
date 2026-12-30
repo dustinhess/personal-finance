@@ -711,6 +711,11 @@ body,
   padding: 16px;
 }
 
+/* The next card follows directly, so this one carries the gap. */
+.pf-stp-card {
+  margin-bottom: 16px;
+}
+
 .pf-card-header {
   display: flex;
   align-items: center;
@@ -1204,6 +1209,15 @@ body,
 
   .pf-account-name {
     white-space: normal;
+  }
+
+  /* Balances that wrap onto their own line stay on the right. */
+  .pf-account-right {
+    margin-left: auto;
+  }
+
+  .pf-stp-card > .pf-card-header {
+    flex-wrap: wrap;
   }
 
   .pf-modal {
@@ -2434,6 +2448,11 @@ body,
     align-items: center;
     gap: 4px 14px;
     padding: 4px 0 8px;
+  }
+
+  /* Only headers that sort or select belong in the phone's button row. */
+  .pf-stack.pf-stack-sort thead th:not(:has(button, input)) {
+    display: none;
   }
 
   .pf-table.pf-stack thead th {

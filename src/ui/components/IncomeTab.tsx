@@ -257,7 +257,11 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
               </span>
             </div>
             <div className="pf-kpi-sub">
-              across {summary.monthsMeasured} mo · {summary.transactionCount} transfer
+              {/* The average leaves out the unfinished current month. */}
+              {summary.monthsMeasured > 2
+                ? `${summary.monthsMeasured - 1} full months`
+                : summary.monthsMeasured === 2 ? '1 full month' : 'this month so far'}{' '}
+              · {summary.transactionCount} transfer
               {summary.transactionCount === 1 ? '' : 's'}
             </div>
           </div>
@@ -666,9 +670,12 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                     </span>
                     <span className="pf-amount">
                       {fmtMoney(src.total)}{' '}
-                      <span style={{ color: 'var(--pf-text-subtle)', fontWeight: 500, fontSize: 11.5 }}>
-                        ({fmtMoney(src.monthlyAverage)}/mo)
-                      </span>
+                      {/* A source seen only this month has no full-month average yet. */}
+                      {src.monthlyAverage !== 0 && (
+                        <span style={{ color: 'var(--pf-text-subtle)', fontWeight: 500, fontSize: 11.5 }}>
+                          ({fmtMoney(src.monthlyAverage)}/mo)
+                        </span>
+                      )}
                     </span>
                   </div>
                   <div className="pf-bar-track">

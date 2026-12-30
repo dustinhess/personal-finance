@@ -305,7 +305,9 @@ const MonthlyView: React.FC<{ report: MonthlyReport }> = ({ report: r }) => {
           <Kpi
             label="Spending"
             value={money(r.cashFlow.spending)}
-            sub={`Last month ${money(r.previousMonth.spending)}${pctChange(r.cashFlow.spending, r.previousMonth.spending)} · Last year ${money(r.sameMonthLastYear.spending)}`}
+            sub={`Last month ${money(r.previousMonth.spending)}${pctChange(r.cashFlow.spending, r.previousMonth.spending)}${
+              r.sameMonthLastYear.income || r.sameMonthLastYear.spending ? ` · Last year ${money(r.sameMonthLastYear.spending)}` : ''
+            }`}
           />
           <Kpi
             label="Net cash flow"
