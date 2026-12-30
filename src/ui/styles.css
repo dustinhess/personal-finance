@@ -2951,3 +2951,41 @@ body,
   left: 0;
   right: auto;
 }
+
+/* Phone header: title and buttons on one line, badges and sync time on the next. */
+@media (max-width: 640px) {
+  .pf-header .pf-header-main {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'icon title title actions'
+      'meta meta sync sync';
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 6px;
+  }
+
+  .pf-header .pf-brand,
+  .pf-header .pf-brand-text {
+    display: contents;
+  }
+
+  .pf-header .pf-brand-icon { grid-area: icon; }
+  .pf-header .pf-brand-title-row { grid-area: title; }
+  .pf-header .pf-brand-meta { grid-area: meta; flex-wrap: nowrap; margin: 0; }
+  .pf-header .pf-actions { grid-area: actions; }
+
+  .pf-header .pf-last-updated {
+    grid-area: sync;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  /* Just the lock; its name still says what it means. */
+  .pf-header .pf-badge-readonly {
+    gap: 0;
+    font-size: 0;
+  }
+}

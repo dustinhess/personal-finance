@@ -1098,7 +1098,7 @@ export const AppView: React.FC = () => {
         setCanManagePasskeys(Boolean((ctx as { pwaPasskeys?: boolean } | undefined)?.pwaPasskeys));
         // A frame cannot read the phone's safe area itself, so the host passes it in.
         const inset = (ctx as { safeAreaInsets?: { bottom?: number } } | undefined)?.safeAreaInsets?.bottom;
-        if (inset) document.documentElement.style.setProperty('--pf-safe-bottom', `${inset}px`);
+        if (inset !== undefined) document.documentElement.style.setProperty('--pf-safe-bottom', `${inset}px`);
         if (ctx?.theme) applyDocumentTheme(ctx.theme);
         else if (typeof window.matchMedia === 'function') {
           const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -2284,7 +2284,12 @@ export const AppView: React.FC = () => {
                 >
                   {data.mode === 'demo' ? 'Demo Mode' : data.simplefin.connected ? 'SimpleFIN Live' : 'Your Data'}
                 </span>
-                <span className="pf-badge pf-badge-neutral" title="Bank connections are read-only: this app cannot move money.">
+                <span
+                  className="pf-badge pf-badge-neutral pf-badge-readonly"
+                  role={isPhone ? 'img' : undefined}
+                  aria-label={isPhone ? 'Can’t move money' : undefined}
+                  title="Bank connections are read-only: this app cannot move money."
+                >
                   <Lock size={10} /> Can&rsquo;t move money
                 </span>
                 {isViewOnly && (
@@ -2308,7 +2313,9 @@ export const AppView: React.FC = () => {
                   {busy
                     ? 'Syncing…'
                     : cachedSyncNotice
-                      ? `Synced ${lastUpdatedLabel} · Bank data ${cachedSyncNotice.bankUpdateLabel}`
+                      ? isPhone
+                        ? `Synced ${lastUpdatedLabel} · Bank ${cachedSyncNotice.bankUpdateLabel.replace(/^Today, /, '')}`
+                        : `Synced ${lastUpdatedLabel} · Bank data ${cachedSyncNotice.bankUpdateLabel}`
                       : `Updated ${lastUpdatedLabel}`}
                 </span>
               )}

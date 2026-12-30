@@ -252,7 +252,9 @@ function buildPwaHostHtml(): string {
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!-- Not black-translucent: with it, recent iOS lays the installed app out shorter than the screen
+         by the status bar's height, leaving an empty strip under the bottom bar. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Finance" />
     <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)" />
@@ -935,11 +937,18 @@ function buildPwaHostHtml(): string {
 
         function safeAreaBottom() {
           const probe = document.createElement('div');
+          probe.style.paddingTop = 'env(safe-area-inset-top, 0px)';
           probe.style.paddingBottom = 'env(safe-area-inset-bottom, 0px)';
           document.body.appendChild(probe);
-          const px = parseFloat(getComputedStyle(probe).paddingBottom) || 0;
+          const style = getComputedStyle(probe);
+          const top = parseFloat(style.paddingTop) || 0;
+          const bottom = parseFloat(style.paddingBottom) || 0;
           probe.remove();
-          return px;
+          // An icon added with the old translucent status bar stops short of the screen's bottom,
+          // so the home indicator is already below the page and needs no room inside it.
+          const stopsShort = navigator.standalone && window.matchMedia('(orientation: portrait)').matches
+            && top > 0 && window.screen.height - window.innerHeight >= top - 1;
+          return stopsShort ? 0 : bottom;
         }
 
         function currentTheme() {
