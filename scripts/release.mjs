@@ -39,14 +39,16 @@ export function isValidDatePrefix(value) {
  * prefix. Uses numeric max so `.10`+ always sorts after `.9`.
  */
 export function nextReleaseVersion(existingTags, datePrefix) {
-  const escaped = datePrefix.replaceAll('.', '\\.');
-  const pattern = new RegExp(`^${escaped}\\.([1-9]\\d*)$`);
+  if (!isValidDatePrefix(datePrefix)) throw new Error('Invalid release date');
+  const prefix = `${datePrefix}.`;
   let maxSeq = 0;
 
   for (const tag of existingTags) {
-    const match = String(tag).trim().match(pattern);
-    if (!match) continue;
-    const seq = Number(match[1]);
+    const name = String(tag).trim();
+    if (!name.startsWith(prefix)) continue;
+    const suffix = name.slice(prefix.length);
+    if (!/^[1-9]\d*$/.test(suffix)) continue;
+    const seq = Number(suffix);
     if (seq > maxSeq) maxSeq = seq;
   }
 

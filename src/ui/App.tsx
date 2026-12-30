@@ -852,12 +852,12 @@ export const AppView: React.FC = () => {
   const loadedTab = data ? activeTab : null;
   useEffect(() => {
     if (!canManagePasskeys || !loadedTab) return;
-    window.parent.postMessage({ type: 'pf:view', tab: loadedTab, overlay: overlayOpen }, '*');
+    window.parent.postMessage({ type: 'pf:view', tab: loadedTab, overlay: overlayOpen }, window.location.origin);
   }, [canManagePasskeys, loadedTab, overlayOpen]);
   useEffect(() => {
     if (!canManagePasskeys) return;
     const onMessage = (e: MessageEvent) => {
-      if (e.source !== window.parent) return;
+      if (e.source !== window.parent || e.origin !== window.location.origin) return;
       if (e.data?.type === 'pf:show-tab' && DEFAULT_TAB_ORDER.includes(e.data.tab)) {
         setMainTab(e.data.tab);
       } else if (e.data?.type === 'pf:close-overlay') {
@@ -865,7 +865,7 @@ export const AppView: React.FC = () => {
         accountsCloseRef.current?.();
         // Unsaved input keeps the panel open: report it again so Back still has something to close.
         setTimeout(() => {
-          if (accountsDirtyRef.current) window.parent.postMessage({ type: 'pf:view', tab: loadedTab, overlay: true }, '*');
+          if (accountsDirtyRef.current) window.parent.postMessage({ type: 'pf:view', tab: loadedTab, overlay: true }, window.location.origin);
         }, 0);
       }
     };
@@ -2241,7 +2241,7 @@ export const AppView: React.FC = () => {
   const phoneOrder = data.tabOrderSaved ? tabOrder : PHONE_ORDER;
   // On a phone, a date-sorted list gets one heading per day instead of a date on every row.
   const byDay = isPhone && txnSort.field === 'date';
-  const openPasskeys = () => window.parent.postMessage({ type: 'pf:open-passkeys' }, '*');
+  const openPasskeys = () => window.parent.postMessage({ type: 'pf:open-passkeys' }, window.location.origin);
 
   return (
     <div className="pf-shell">

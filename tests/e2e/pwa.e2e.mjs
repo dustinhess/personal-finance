@@ -184,6 +184,21 @@ for (const theme of ['light', 'dark']) {
     await page.reload();
     await bar.filter({ hasText: 'Investments' }).waitFor();
 
+    // Only the same-origin parent can drive dashboard navigation.
+    const navigate = (messageOrigin, tab) => frame.locator('body').evaluate((_, { messageOrigin, tab }) => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: window.parent, origin: messageOrigin, data: { type: 'pf:show-tab', tab },
+      }));
+    }, { messageOrigin, tab });
+    const active = frame.locator('.pf-bottom-tab[aria-current="page"]');
+    await navigate(origin, 'transactions');
+    await active.filter({ hasText: 'Transactions' }).waitFor();
+    await navigate('https://other.example.org', 'overview');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal((await active.innerText()).trim(), 'Transactions');
+    await navigate(origin, 'overview');
+    await active.filter({ hasText: 'Overview' }).waitFor();
+
     // /mcp is off until an owner creates a key.
     const disabledMcp = await fetch(`${origin}/mcp`, {
       method: 'POST',

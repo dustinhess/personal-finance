@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { createStore, load } from './load.mjs';
 
 const { createMcpKey } = await load('src/server/mcpKeys.ts');
-const { startHttpServer } = await load('src/server/httpServer.ts');
+const { buildCsp, startHttpServer } = await load('src/server/httpServer.ts');
 const { forwardJsonRpcLine, extractJsonRpcMessages } = await load('src/server/remoteProxy.ts');
 const { WebAuthManager, resolveWebAuthConfig, hashInviteToken, MAX_PENDING_CHALLENGES } = await load('src/server/webAuth.ts');
 
@@ -540,6 +540,23 @@ test('rolling session renewal keeps the session id and revoked ids stay revoked'
   assert.equal(auth.verifySessionToken(renewedToken), null);
 });
 
+test('CSP hashes only inline script bodies and recognizes HTML closing tag delimiters', () => {
+  const html = '<script-widget>ignored</script-widget><script src="external.js"></script>'
+    + '<script>first()</SCRIPT   ><script type="module">second()</script\n>';
+  const hashes = ['first()', 'second()'].map(body => `'sha256-${createHash('sha256').update(body).digest('base64')}'`);
+  assert.equal(buildCsp(html, []).split('; ')[1], 'script-src ' + hashes.join(' '));
+  assert.match(buildCsp('<script-widget>ignored</script>', []), /script-src 'none'/);
+});
+
+test('origin checks allow trailing slashes only after the exact configured origin', async t => {
+  const { started, origin } = await startAuthServer(t);
+  const allowed = value => started.webAuth.isOriginAllowed({ headers: { origin: value } });
+  assert.equal(allowed(origin + '/'), true);
+  assert.equal(allowed(origin + '/'.repeat(4096) + 'other'), false);
+  assert.equal(allowed(origin + '.example.org/'), false);
+  assert.equal(allowed('null'), false);
+});
+
 test('responses carry hash-based CSP and security headers; HSTS only for https origins', async (t) => {
   const { started, base } = await startAuthServer(t);
   const auth = started.webAuth;
@@ -569,12 +586,16 @@ test('responses carry hash-based CSP and security headers; HSTS only for https o
 test('/mcp answers bad keys before anything else and throttles guessing', async (t) => {
   const { store, base } = await startAuthServer(t);
   const { key } = createMcpKey(store, 'Real', 'readonly');
-  const rpc = (token) =>
+  const rpc = (token, scheme = 'Bearer ') =>
     fetch(`${base}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: scheme + token },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
+  assert.equal((await rpc(key, 'bEaReR\t  ')).status, 200);
+  assert.equal((await rpc(key, 'Bearer')).status, 401);
+  assert.equal((await rpc(key, 'Basic ')).status, 401);
+  assert.equal((await rpc('', 'Bearer ')).status, 401);
   assert.equal((await rpc('wrong')).status, 401);
   assert.equal((await rpc(key)).status, 200);
   for (let i = 0; i < 25; i++) await rpc(`guess-${i}`);

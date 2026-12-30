@@ -163448,7 +163448,7 @@ var FinanceStore = class {
   upsertManualAccount(input2) {
     const itemId = "manual_accounts_bucket";
     const now = (/* @__PURE__ */ new Date()).toISOString();
-    const accountId = input2.accountId?.trim() || `manual_acc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const accountId = input2.accountId?.trim() || `manual_acc_${crypto.randomUUID()}`;
     const existing = this.db.prepare("SELECT item_id, is_demo FROM accounts WHERE account_id = ?").get(accountId);
     if (existing && (existing.item_id !== itemId || existing.is_demo)) {
       throw new Error("Only a live manual account can be updated here.");
@@ -179183,7 +179183,9 @@ var WebAuthManager = class {
   isOriginAllowed(req) {
     const originHeader = req.headers.origin;
     if (!originHeader || typeof originHeader !== "string") return false;
-    return originHeader.replace(/\/+$/, "") === this.origin;
+    let end = originHeader.length;
+    while (end > 0 && originHeader[end - 1] === "/") end--;
+    return originHeader.slice(0, end) === this.origin;
   }
   signSessionCookie(now = Date.now(), meta3) {
     const sid = meta3?.sid ?? crypto5.randomBytes(16).toString("base64url");
@@ -179742,7 +179744,7 @@ var READONLY_ALLOWED_TOOLS = /* @__PURE__ */ new Set([
 ]);
 function buildCsp(html, extra) {
   const hashes = [];
-  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+  for (const match of html.matchAll(/<script(?=[\s/>])([^>]*)>([\s\S]*?)<\/script(?=[\s/>])[^>]*>/gi)) {
     if (/\bsrc\s*=/i.test(match[1])) continue;
     hashes.push(`'sha256-${crypto7.createHash("sha256").update(match[2], "utf8").digest("base64")}'`);
   }
@@ -179819,8 +179821,9 @@ async function readJsonBody(req, maxBytes) {
 function extractBearerToken(req) {
   const header = req.headers.authorization;
   if (!header || typeof header !== "string") return null;
-  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
-  return match ? match[1].trim() : null;
+  const value = header.trim();
+  if (value.slice(0, 6).toLowerCase() !== "bearer" || value[6] !== " " && value[6] !== "	") return null;
+  return value.slice(7).trim() || null;
 }
 function buildManifest() {
   return {

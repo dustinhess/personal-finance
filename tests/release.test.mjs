@@ -39,6 +39,12 @@ test('nextReleaseVersion increments daily sequence numerically past .9', () => {
   assert.equal(nextReleaseVersion(burstTags, '2026.12.18'), '2026.12.18.21');
 });
 
+test('release tags require a literal calendar date and a complete numeric suffix', () => {
+  assert.throws(() => nextReleaseVersion([], '2026.12.*'), /Invalid release date/);
+  const tags = ['2026x12x18.7', '2026.12.18.01', '2026.12.18.4-beta', '2026.12.18.2'];
+  assert.equal(nextReleaseVersion(tags, '2026.12.18'), '2026.12.18.3');
+});
+
 test('parseArgs parses flags and rejects invalid options', () => {
   const parsed = parseArgs(['-n', '--date', '2026.12.18', '--no-push', '--no-github', '--skip-tests', '--title', 'My Title', '--notes', 'Notes']);
   assert.deepEqual(parsed, {

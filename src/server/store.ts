@@ -1638,8 +1638,7 @@ export class FinanceStore {
   }): FinanceAccount {
     const itemId = 'manual_accounts_bucket';
     const now = new Date().toISOString();
-    const accountId = input.accountId?.trim() ||
-      `manual_acc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const accountId = input.accountId?.trim() || `manual_acc_${crypto.randomUUID()}`;
     const existing = this.db.prepare('SELECT item_id, is_demo FROM accounts WHERE account_id = ?')
       .get(accountId) as { item_id: string; is_demo: number } | undefined;
     if (existing && (existing.item_id !== itemId || existing.is_demo)) {

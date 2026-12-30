@@ -109,7 +109,7 @@ export interface StartedHttpServer {
  */
 export function buildCsp(html: string, extra: string[]): string {
   const hashes: string[] = [];
-  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+  for (const match of html.matchAll(/<script(?=[\s/>])([^>]*)>([\s\S]*?)<\/script(?=[\s/>])[^>]*>/gi)) {
     if (/\bsrc\s*=/i.test(match[1])) continue;
     hashes.push(`'sha256-${crypto.createHash('sha256').update(match[2], 'utf8').digest('base64')}'`);
   }
@@ -199,8 +199,9 @@ async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage, m
 function extractBearerToken(req: IncomingMessage): string | null {
   const header = req.headers.authorization;
   if (!header || typeof header !== 'string') return null;
-  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
-  return match ? match[1].trim() : null;
+  const value = header.trim();
+  if (value.slice(0, 6).toLowerCase() !== 'bearer' || (value[6] !== ' ' && value[6] !== '\t')) return null;
+  return value.slice(7).trim() || null;
 }
 
 function buildManifest(): Record<string, unknown> {

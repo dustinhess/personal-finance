@@ -93,3 +93,14 @@ test('a dashboard build analyses recurring bills once and the memo does not leak
   store.getDashboardPayload({ periodDays: 30 });
   assert.equal(calls, 2, 'each build recomputes so new transactions are seen');
 });
+
+test('new manual accounts use distinct UUIDs and existing identifiers survive edits', async t => {
+  const store = await createStore(t);
+  const input = { institutionName: 'Demo Bank', name: 'Checking', type: 'depository', subtype: 'checking', currentBalance: 0 };
+  const first = store.upsertManualAccount(input);
+  assert.match(first.accountId, /^manual_acc_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.notEqual(store.upsertManualAccount(input).accountId, first.accountId);
+  const legacy = { ...input, accountId: 'manual_acc_example_1234' };
+  store.upsertManualAccount(legacy);
+  assert.equal(store.upsertManualAccount({ ...legacy, name: 'Renamed' }).accountId, legacy.accountId);
+});

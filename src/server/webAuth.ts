@@ -253,7 +253,9 @@ export class WebAuthManager {
   public isOriginAllowed(req: IncomingMessage): boolean {
     const originHeader = req.headers.origin;
     if (!originHeader || typeof originHeader !== 'string') return false;
-    return originHeader.replace(/\/+$/, '') === this.origin;
+    let end = originHeader.length;
+    while (end > 0 && originHeader[end - 1] === '/') end--;
+    return originHeader.slice(0, end) === this.origin;
   }
 
   public signSessionCookie(
