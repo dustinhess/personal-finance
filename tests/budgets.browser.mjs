@@ -60,7 +60,8 @@ test('budget editor in the bundled dashboard', async t => {
   const f = page.frameLocator('iframe');
   await f.locator('.pf-tab').filter({hasText:'Spending Breakdown'}).click();
   const row = name => f.locator('.pf-clickable-item').filter({hasText:name});
-  const edit = name => row(name).getByTitle('Edit budget').click();
+  const edit = name => row(name).click({position:{x:20,y:10}});
+  const remove = f.getByRole('button',{name:'Delete budget'});
   const save = f.getByRole('button',{name:'Save Budget'});
   await t.test('rollover history displays a refund and its effective monthly limit', async () => {
     await f.getByRole('button',{name:'12-mo history'}).click();
@@ -77,25 +78,22 @@ test('budget editor in the bundled dashboard', async t => {
   await t.test('a delayed save cannot overwrite or close a new draft', async () => {
     await save.click();
     await page.waitForFunction(() => !!window.finishSave);
-    const locked = await save.isDisabled() && await row('Fixture B').getByTitle('Edit budget').isDisabled()
+    const locked = await save.isDisabled() && await row('Fixture B').getAttribute('aria-disabled') === 'true'
       && await f.getByPlaceholder('Monthly limit ($)').isDisabled();
     await page.evaluate(() => window.finishSave());
     await save.waitFor({state:'hidden'});
     assert.equal(await page.evaluate(() => window.saved.rolloverSince), since);
     assert.ok(locked);
   });
-  await t.test('deleting the budget being edited closes the obsolete form', async () => {
-    await edit('Fixture B');
-    await row('Fixture C').getByTitle('Delete budget').click();
-    assert.equal(await row('Fixture C').count(), 1, 'the first click only asks');
-    await f.getByRole('button', { name: 'Delete', exact: true }).click();
-    await row('Fixture C').waitFor({state:'hidden'});
-    assert.equal(await f.getByPlaceholder('Monthly limit ($)').inputValue(), '456');
-    await row('Fixture B').getByTitle('Delete budget').click();
-    assert.equal(await row('Fixture B').count(), 1, 'the first click only asks');
-    await f.getByRole('button', { name: 'Delete', exact: true }).click();
-    await row('Fixture B').waitFor({state:'hidden'});
-    assert.equal(await save.isVisible(), false);
+  await t.test('deleting a budget from its editor asks first, then closes the form', async () => {
+    for (const name of ['Fixture C', 'Fixture B']) {
+      await edit(name);
+      await remove.click();
+      assert.equal(await row(name).count(), 1, 'the first click only asks');
+      await f.getByRole('button', { name: 'Delete', exact: true }).click();
+      await row(name).waitFor({state:'hidden'});
+      assert.equal(await save.isVisible(), false);
+    }
   });
   assert.deepEqual(errors, []);
 });

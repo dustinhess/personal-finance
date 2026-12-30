@@ -2535,20 +2535,21 @@ body,
     text-align: left;
   }
 
-  /* Transactions: checkbox, then merchant and amount on the first line. */
+  /* Transactions: merchant and amount, then date, category and account on one line. */
   .pf-stack.pf-txn tbody tr {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-columns: 44px auto auto minmax(0, 1fr) auto;
     grid-template-areas:
-      'check merchant amount'
-      'check date category'
-      'check account account';
-    column-gap: 8px;
-    padding-left: 0;
+      'check merchant merchant merchant amount'
+      'check date category account account';
+    align-items: center;
+    column-gap: 6px;
+    padding: 6px 10px 6px 0;
   }
 
-  .pf-table.pf-txn tbody td {
+  .pf-table.pf-stack.pf-txn tbody td {
     display: block;
+    padding: 1px 0 !important;
     text-align: left !important;
   }
 
@@ -2557,11 +2558,22 @@ body,
   }
 
   .pf-txn td:nth-child(1) { grid-area: check; }
-  .pf-txn td:nth-child(2) { grid-area: date; }
+  .pf-txn td:nth-child(2) { grid-area: date; font-size: 11.5px; }
   .pf-txn td:nth-child(3) { grid-area: merchant; }
-  .pf-txn td:nth-child(4) { grid-area: account; }
-  .pf-table.pf-txn tbody td:nth-child(5) { grid-area: category; justify-self: end; }
-  .pf-table.pf-txn tbody td:nth-child(6) { grid-area: amount; text-align: right !important; }
+  .pf-table.pf-stack.pf-txn tbody td:nth-child(4) {
+    grid-area: account;
+    overflow: hidden;
+    overflow-wrap: normal;
+    white-space: nowrap !important;
+    text-overflow: ellipsis;
+    font-size: 11.5px !important;
+  }
+  .pf-txn td:nth-child(5) { grid-area: category; }
+  .pf-table.pf-stack.pf-txn tbody td:nth-child(6) { grid-area: amount; text-align: right !important; }
+
+  .pf-txn .pf-t-raw {
+    display: none;
+  }
 
   .pf-check-hit {
     min-width: 44px;
@@ -2571,10 +2583,6 @@ body,
   .pf-check-hit input {
     width: 20px;
     height: 20px;
-  }
-
-  .pf-budget-btn {
-    min-width: 40px;
   }
 
   /* Below 16px, iOS Safari zooms the page when a field is focused. */
@@ -2744,4 +2752,196 @@ body,
   [data-scrollbox]::-webkit-scrollbar-track {
     background: transparent;
   }
+}
+
+/* ---- Menus (header, transaction actions, bottom bar) ---- */
+.pf-menu {
+  position: relative;
+}
+
+.pf-menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 950;
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  padding: 4px;
+  border: 1px solid var(--pf-border);
+  border-radius: var(--pf-radius-sm);
+  background: var(--pf-bg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+.pf-menu-up {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+.pf-menu-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--pf-text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pf-menu-list button:hover,
+.pf-menu-list button[aria-current='page'] {
+  background: var(--pf-accent-soft);
+}
+
+.pf-menu-list button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- Bottom tab bar (installed app, phone width) ---- */
+.pf-bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 800;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding-bottom: var(--pf-safe-bottom, env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--pf-border);
+  background: var(--pf-bg);
+}
+
+.pf-bottom-nav .pf-menu {
+  display: flex;
+}
+
+.pf-bottom-nav .pf-bottom-tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 56px;
+  border: 0;
+  background: none;
+  color: var(--pf-text-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pf-bottom-nav .pf-bottom-tab.active {
+  color: var(--pf-accent);
+}
+
+.pf-bottom-icon {
+  position: relative;
+  display: inline-flex;
+}
+
+.pf-bottom-icon .pf-tab-badge {
+  position: absolute;
+  top: -6px;
+  left: 12px;
+}
+
+.pf-upcoming-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+@media (max-width: 640px) {
+  .pf-shell.pf-has-bottom-nav {
+    padding-bottom: calc(var(--pf-safe-bottom, env(safe-area-inset-bottom, 0px)) + 76px);
+  }
+
+  .pf-header .pf-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .pf-header-menu > button {
+    min-height: 32px;
+    padding: 4px 10px;
+  }
+
+  /* Upcoming bills: one full-width row each, amount on the right. */
+  .pf-upcoming-list {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .pf-upcoming-list .pf-upcoming-chip {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'name amount delete'
+      'when amount delete';
+    row-gap: 0;
+  }
+
+  .pf-upcoming-name { grid-area: name; }
+  .pf-upcoming-when { grid-area: when; }
+  .pf-upcoming-chip .pf-amount { grid-area: amount; }
+  .pf-upcoming-chip button { grid-area: delete; }
+
+  /* Bills: name and cost, then date, category and the buttons. */
+  .pf-stack tbody tr.pf-bill-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name name cost'
+      'date category actions';
+    align-items: center;
+    column-gap: 8px;
+  }
+
+  .pf-table.pf-stack tbody tr.pf-bill-row td {
+    display: block;
+    padding: 2px 0 !important;
+  }
+
+  .pf-table.pf-stack tbody tr.pf-bill-row td::before,
+  .pf-table.pf-stack tbody tr.pf-bill-row td.pf-b-extra,
+  .pf-bill-row .pf-b-history {
+    display: none;
+  }
+
+  .pf-bill-row .pf-b-name { grid-area: name; text-align: left !important; }
+  .pf-bill-row .pf-b-cost { grid-area: cost; }
+  .pf-bill-row .pf-b-date { grid-area: date; text-align: left !important; font-size: 11.5px; }
+  .pf-bill-row .pf-b-category { grid-area: category; text-align: left !important; }
+  .pf-bill-row .pf-b-actions { grid-area: actions; }
+
+  /* Icon-only here; the text stays as the button's name. */
+  .pf-bill-row .pf-b-actions button {
+    min-width: 40px;
+    justify-content: center;
+    gap: 0;
+    font-size: 0;
+  }
+
+  .pf-alert-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* This button sits near the left edge, so its list opens rightwards. */
+.pf-toolbar .pf-menu-list {
+  left: 0;
+  right: auto;
 }

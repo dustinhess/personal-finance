@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import type { DashboardPayload } from '../../server/types.js';
 import type { RecategorizeResult } from '../../server/store.js';
+import { friendlyDate } from '../dates.js';
 
 type CallTool = (name: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
@@ -139,7 +140,7 @@ export const RecategorizePanel: React.FC<Props> = ({ callServerTool, periodDays,
             <div style={{ display: 'grid', gap: 2, marginBottom: 6 }}>
               {preview.samples.slice(0, 8).map((s) => (
                 <div key={s.transactionId} style={{ display: 'flex', gap: 8, color: 'var(--pf-text-muted)' }}>
-                  <span style={{ minWidth: 78 }}>{s.date}</span>
+                  <span style={{ minWidth: 78 }}>{friendlyDate(s.date)}</span>
                   <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {s.merchantName}
                   </span>

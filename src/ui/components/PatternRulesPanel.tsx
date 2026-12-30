@@ -9,6 +9,7 @@ import type { DashboardPayload, FinanceAccount, ManagedCategory } from '../../se
 import type { PatternRule, RulePreview } from '../../server/patternRules.js';
 import { CategoryCombobox } from './CategoryCombobox.js';
 import { isBool, usePersistedState } from '../uiPrefs.js';
+import { friendlyDate } from '../dates.js';
 
 type CallTool = (name: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
@@ -603,7 +604,7 @@ const PreviewSamples: React.FC<{ preview: RulePreview }> = ({ preview }) => {
         if (removed.length) bits.push(removed.map((t) => `−#${t}`).join(' '));
         return (
           <div key={c.transactionId} style={{ display: 'flex', gap: 8, color: 'var(--pf-text-muted)' }}>
-            <span style={{ whiteSpace: 'nowrap' }}>{c.date}</span>
+            <span style={{ whiteSpace: 'nowrap' }}>{friendlyDate(c.date)}</span>
             <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {c.merchantName} ({money(c.amount)})
             </span>

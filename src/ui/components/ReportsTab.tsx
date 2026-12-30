@@ -16,6 +16,7 @@ import type {
   YearEndReport,
 } from '../../server/reports.js';
 import { nullableIntIn, oneOf, usePersistedState, type UiPrefValidator } from '../uiPrefs.js';
+import { friendlyDate } from '../dates.js';
 
 type ReportView = 'monthly' | 'year';
 type ExportFormat = 'csv' | 'html';
@@ -459,7 +460,7 @@ const YearView: React.FC<{ report: YearEndReport }> = ({ report: r }) => {
                     {openTag === t.tag &&
                       t.transactions.map((x, i) => (
                         <tr key={`${t.tag}-${i}`} style={{ fontSize: 12 }}>
-                          <td style={{ paddingLeft: 24 }}>{x.date}</td>
+                          <td style={{ paddingLeft: 24 }}>{friendlyDate(x.date)}</td>
                           <td colSpan={2}>
                             {x.merchantName}
                             {x.note ? <span className="pf-kpi-sub"> · {x.note}</span> : null}

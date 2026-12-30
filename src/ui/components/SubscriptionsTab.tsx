@@ -38,6 +38,7 @@ import type {
 } from '../../server/types.js';
 import { isBool, isFutureIsoDateOrEmpty, isString, oneOf, sortState, usePersistedState, type UiPrefValidator } from '../uiPrefs.js';
 import { PhoneSort } from './PhoneSort.js';
+import { friendlyDate } from '../dates.js';
 
 type BillSortField =
   | 'merchant'
@@ -808,12 +809,12 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
             return (
               <React.Fragment key={bill.merchantKey}>
                 <tr
-                  className="pf-table-row-clickable"
+                  className="pf-table-row-clickable pf-bill-row"
                   style={inactiveSection ? { opacity: 0.8 } : undefined}
                   onClick={() => onSelectBill(bill)}
                   title="Click to inspect bill details and charge history"
                 >
-                  <td>
+                  <td className="pf-b-name">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
                       <span>{bill.merchantName}</span>
                       {inactiveSection && (
@@ -835,31 +836,32 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                       )}
                     </div>
                     <div
+                      className="pf-b-history"
                       style={{ fontSize: 11, color: 'var(--pf-text-subtle)' }}
                       title={bill.confidenceReason}
                     >
                       {bill.occurrences} charge(s)
-                      {!inactiveSection && ` · Last ${bill.lastDate}`}
+                      {!inactiveSection && ` · Last ${friendlyDate(bill.lastDate)}`}
                       {bill.note ? ` · ${bill.note}` : ''}
                     </div>
                   </td>
-                  <td>
+                  <td className="pf-b-category">
                     <span className="pf-badge pf-badge-neutral">{bill.category}</span>
                   </td>
-                  <td>
+                  <td className="pf-b-extra">
                     <CadenceBadge cadence={bill.cadence} />
                   </td>
-                  <td>
+                  <td className="pf-b-date">
                     {inactiveSection ? (
                       <span style={{ color: 'var(--pf-text-muted)' }}>
-                        {bill.lastDate} ({bill.daysSinceLast}d ago)
+                        {friendlyDate(bill.lastDate)} ({bill.daysSinceLast}d ago)
                       </span>
                     ) : (
-                      bill.nextExpectedDate
+                      friendlyDate(bill.nextExpectedDate)
                     )}
                   </td>
                   <td
-                    className="pf-amount"
+                    className="pf-amount pf-b-extra"
                     style={{ textAlign: 'right', fontWeight: 600 }}
                     title={
                       bill.cadence === 'annual'
@@ -875,11 +877,11 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                         ? fmtMoney(bill.averageAmount)
                         : '—'}
                   </td>
-                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  <td className="pf-b-extra" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <PriceTrendBadge bill={bill} />
                   </td>
                   <td
-                    className="pf-amount"
+                    className="pf-amount pf-b-cost"
                     style={{ textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap' }}
                   >
                     {bill.cadence === 'annual' && (
@@ -893,6 +895,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                     </div>
                   </td>
                   <td
+                    className="pf-b-actions"
                     style={{ textAlign: 'right', whiteSpace: 'nowrap' }}
                     onClick={(e) => e.stopPropagation()}
                   >
@@ -986,12 +989,12 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                                 >
                                   <span>
                                     <strong>{fmtMoney(grp.averageAmount)}</strong> ·{' '}
-                                    {grp.occurrences} charge(s) · Last {grp.lastDate}
+                                    {grp.occurrences} charge(s) · Last {friendlyDate(grp.lastDate)}
                                   </span>
                                   <span style={{ color: 'var(--pf-text-subtle)', fontSize: 11 }}>
                                     {grp.transactions
                                       .slice(-3)
-                                      .map((t) => `${t.date} (${fmtMoney(Math.abs(t.amount))})`)
+                                      .map((t) => `${friendlyDate(t.date)} (${fmtMoney(Math.abs(t.amount))})`)
                                       .join(', ')}
                                   </span>
                                 </div>
@@ -1469,7 +1472,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                                 }
                               }}
                             />
-                            <span style={{ color: 'var(--pf-text-muted)' }}>{t.date}</span>
+                            <span style={{ color: 'var(--pf-text-muted)' }}>{friendlyDate(t.date)}</span>
                             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {t.merchantName}
                             </span>
@@ -1759,7 +1762,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
             )}
 
             {filteredUpcoming.length > 0 ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+              <div className="pf-upcoming-list">
                 {filteredUpcoming.map((b) => (
                   <div
                     key={`up_${b.merchantKey}`}
@@ -1767,8 +1770,8 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                     onClick={() => onSelectBill(b)}
                     style={{ cursor: 'pointer' }}
                   >
-                    <span style={{ fontWeight: 600 }}>{b.merchantName}</span>
-                    <span style={{ color: 'var(--pf-text-muted)', fontSize: 11 }}>{b.nextExpectedDate}</span>
+                    <span className="pf-upcoming-name" style={{ fontWeight: 600 }}>{b.merchantName}</span>
+                    <span className="pf-upcoming-when" style={{ color: 'var(--pf-text-muted)', fontSize: 11 }}>{friendlyDate(b.nextExpectedDate)}</span>
                     <span className="pf-amount">{fmtMoney(b.expectedAmount ?? b.latestAmount)}</span>
                     {b.isManual && b.billId && (
                       <button
@@ -1986,7 +1989,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                     <td>
                       <CadenceBadge cadence={bill.cadence} />
                     </td>
-                    <td>{bill.lastDate}</td>
+                    <td>{friendlyDate(bill.lastDate)}</td>
                     <td className="pf-amount" style={{ textAlign: 'right', fontWeight: 600 }}>
                       {fmtMoney(bill.latestAmount)}
                     </td>
@@ -2165,7 +2168,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                             <td>{s.merchantName}</td>
                             <td>{s.category}</td>
                             <td>{s.cadence}</td>
-                            <td>{s.date}</td>
+                            <td>{friendlyDate(s.date)}</td>
                             <td className="pf-amount" style={{ textAlign: 'right' }}>
                               {fmtMoney(s.amount)}
                             </td>

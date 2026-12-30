@@ -257,6 +257,7 @@ The archive is **not encrypted**. Anyone who has it can read your financial reco
 
 ### Customization, Sync & Fallbacks
 - **Draggable Navigation Tabs**: Drag and drop the top navigation tabs to reorder your layout; order is persisted locally in SQLite.
+- **Phone Layout**: In the installed app on a phone, a bottom bar holds Overview, Transactions, Spending, Bills and More, and **Manage Accounts**, **Manage Access** and the version are in the **⋯** menu next to Sync.
 - **SimpleFIN Management & Auto-Sync**: Access connections, account visibility, and direct SimpleFIN Bridge account links from the top-right **Add Accounts** / **Manage Accounts** button, with configurable sync windows and daily or weekly automatic syncing.
 - **Optional Manual & Statement Import Fallback**: Track off-platform assets or import `.csv` / `.ofx` / `.qfx` / `.qbo` / text-based `.pdf` statements (including summary-only retirement statements, which update the balance and list the funds invested in) anytime. Every import shows a preview (new vs. already-present rows, statement balance) before anything is saved. PDFs are read locally; scanned or image-only PDFs are rejected.
 - **Instant Demo Mode**: Sample bank accounts, brokerage holdings, historical snapshots, and 90 days of transactions isolated from your live data.

@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {createStore} from './load.mjs';
+
+// The app's own format, for dates within half a year of today.
+const friendlyDate=iso=>new Date(`${iso}T00:00`).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
 const {chromium} = createRequire(import.meta.url)('playwright');
 
 test('accounts and investments in the bundled dashboard', async t => {
@@ -244,7 +247,7 @@ test('accounts and investments in the bundled dashboard', async t => {
         return {position:{x:point.x-bounds.left,y:point.y-bounds.top},plotX};
       },index/(performance.points.length-1));
       await chart.hover({position});
-      const date=performance.points[index].date;
+      const date=friendlyDate(performance.points[index].date);
       assert.match(await history.innerText(),new RegExp(`As of ${date}`));
       assert.equal(Number(await chart.locator('circle').getAttribute('cx')),plotX);
     }

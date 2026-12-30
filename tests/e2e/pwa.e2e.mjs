@@ -24,6 +24,25 @@ async function addAuthenticator(page, { canVerifyUser = true } = {}) {
   });
 }
 
+/** Manage Access (or Account) sits in the header on a wide screen and in its menu on a phone. */
+async function openAccess(frame, name = 'Manage Access') {
+  const menu = frame.getByRole('button', { name: 'Menu', exact: true });
+  const direct = frame.getByRole('button', { name, exact: true });
+  await menu.or(direct).first().waitFor();
+  if (await menu.isVisible()) await menu.click();
+  await direct.click();
+}
+
+/** A section is a tab on a wide screen; on a phone it is in the bottom bar, or under More. */
+async function openSection(frame, name) {
+  const direct = frame.locator('.pf-tab, .pf-bottom-tab').filter({ hasText: name });
+  const more = frame.getByRole('button', { name: 'More sections' });
+  await direct.or(more).first().waitFor();
+  if (await direct.count()) return direct.click();
+  await more.click();
+  await frame.locator('.pf-menu-list button').filter({ hasText: name }).click();
+}
+
 /** Starts the built server (demo data, throwaway data directory) and returns its origin. */
 async function startServer(t, extraEnv = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'pf-pwa-e2e-'));
@@ -135,15 +154,11 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
     const frame = page.frameLocator('#app-frame');
     await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
-    const versionLink = frame.locator('.pf-version-link');
-    await versionLink.waitFor();
-    assert.equal(
-      await versionLink.getAttribute('href'),
-      'https://github.com/dustinhess/personal-finance/releases',
-    );
-    assert.match((await versionLink.textContent()) ?? '', /^v\d{4}\.\d{2}\.\d{2}\.\d+$/);
-    const accessBtn = frame.getByRole('button', { name: 'Manage Access' });
-    await accessBtn.waitFor();
+    const accessBtn = frame.getByRole('button', { name: 'Menu', exact: true });
+    await accessBtn.click();
+    await frame.getByRole('button', { name: /^Version \d{4}\.\d{2}\.\d{2}\.\d+/ }).waitFor();
+    await frame.getByRole('button', { name: 'Manage Access' }).waitFor();
+    await page.keyboard.press('Escape');
 
     const overflow = await frame.locator('body').evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(overflow <= 2, `Expected no horizontal overflow at 390px, got ${overflow}px`);
@@ -164,12 +179,13 @@ for (const theme of ['light', 'dark']) {
     // The panel takes focus, closes on Escape and gives focus back.
     await accessBtn.focus();
     await page.keyboard.press('Enter');
+    await frame.getByRole('button', { name: 'Manage Access' }).press('Enter');
     await page.locator('#close-modal:focus').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('#account-modal.visible').waitFor({ state: 'detached' });
     assert.equal(await accessBtn.evaluate((el) => el === el.ownerDocument.activeElement), true);
 
-    await accessBtn.click();
+    await openAccess(frame);
     await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
     const createKey = async (name, mode) => {
       await page.getByLabel('Name for a new key').fill(name);
@@ -222,9 +238,11 @@ for (const theme of ['light', 'dark']) {
     await roPage.getByRole('button', { name: 'Create passkey & sign in' }).click();
     const roFrame = roPage.frameLocator('#app-frame');
     await roFrame.getByText('View Only').waitFor();
+    await roFrame.getByRole('button', { name: 'Menu', exact: true }).click();
     assert.equal(await roFrame.getByRole('button', { name: /Manage Accounts|Add Accounts/ }).count(), 0);
+    await roPage.keyboard.press('Escape');
     assert.equal(await roFrame.getByRole('button', { name: 'Sync' }).count(), 0);
-    await roFrame.getByRole('button', { name: 'Account', exact: true }).click();
+    await openAccess(roFrame, 'Account');
     await roPage.getByText(/view-only access/i).waitFor();
     await roPage.getByRole('button', { name: 'Sign out', exact: true }).click();
     await roPage.getByRole('button', { name: 'Sign in with passkey' }).click();
@@ -258,7 +276,7 @@ for (const theme of ['light', 'dark']) {
     assert.equal(denied.result.structuredContent.applied, false);
 
     // A Read / Write key allows confirmed assistant edits while app_* stays blocked.
-    await accessBtn.click();
+    await openAccess(frame);
     await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
     mcpToken = await createKey('Writer', 'readwrite');
     await page.getByRole('button', { name: 'Done' }).click();
@@ -269,7 +287,7 @@ for (const theme of ['light', 'dark']) {
     assert.equal(appliedRw.result.structuredContent.applied, true);
 
     // Revoking a key cuts it off at once.
-    await accessBtn.click();
+    await openAccess(frame);
     await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
     const writerRow = page.locator('#mcp-key-list .list-row').filter({ hasText: 'Writer' });
     await writerRow.getByRole('button', { name: 'Revoke', exact: true }).click();
@@ -304,7 +322,7 @@ for (const theme of ['light', 'dark']) {
     await addAuthenticator(page, { canVerifyUser: false });
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
     const frame = page.frameLocator('#app-frame');
-    await frame.getByRole('button', { name: 'Manage Access' }).click();
+    await openAccess(frame);
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await page.getByRole('button', { name: 'Sign in with passkey' }).click();
     await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
@@ -327,7 +345,7 @@ for (const theme of ['light', 'dark']) {
     await page.goto(origin);
     await addAuthenticator(page);
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
-    await page.frameLocator('#app-frame').getByRole('button', { name: 'Manage Access' }).click();
+    await openAccess(page.frameLocator('#app-frame'));
     await page.getByRole('heading', { name: 'Manage Access', exact: true }).waitFor();
     const columnTops = () => page.locator('#owner-panel > .two-up > div').evaluateAll(
       (cols) => cols.map((c) => Math.round(c.getBoundingClientRect().top)));
@@ -416,12 +434,12 @@ for (const theme of ['light', 'dark']) {
       assert.equal((await page.evaluate(() => fetch('/api/tool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'get_accounts_overview' }) }).then((r) => r.status))), 200);
 
       // Turn it on (the passkey proves it can confirm fingerprint, face or PIN), then pick a place in the dashboard.
-      await frame.getByRole('button', { name: 'Manage Access' }).click();
+      await openAccess(frame);
       await page.getByLabel('Lock when idle').selectOption('5');
       await page.getByText('The app will lock after 5 minutes without use.').waitFor();
       await page.getByRole('button', { name: 'Done' }).click();
       const startText = await frame.locator('body').innerText();
-      await frame.locator('.pf-tab').filter({ hasText: 'Investments' }).click();
+      await openSection(frame, 'Investments');
       await page.waitForTimeout(300);
       const placeBefore = await frame.locator('body').innerText();
       assert.notEqual(placeBefore, startText, 'the Investments tab should be showing');
@@ -431,7 +449,7 @@ for (const theme of ['light', 'dark']) {
         // (The page reports use at most every 15 seconds, so wait past that once per run.)
         await page.waitForTimeout(16_000);
         ageSessions(dataDir, 4);
-        await frame.locator('.pf-tab').filter({ hasText: 'Investments' }).click();
+        await openSection(frame, 'Investments');
         await expectPoll(() => Date.now() - readActivity(dataDir) < 20_000, 'a tap in the dashboard should postpone the lock');
       }
 
@@ -453,7 +471,7 @@ for (const theme of ['light', 'dark']) {
       assert.equal((await page.evaluate(() => fetch('/api/tool', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'get_accounts_overview' }) }).then((r) => r.status))), 200);
 
       // A device that cannot confirm the check is refused, with a clear reason.
-      await frame.getByRole('button', { name: 'Manage Access' }).click();
+      await openAccess(frame);
       await page.getByText(/passkey reported it verified you/).waitFor();
       await page.screenshot({ path: join(SHOTS, `pwa-passkey-history-${device.name}-${theme}.png`) });
       await page.getByLabel('Lock when idle').selectOption('0');
@@ -471,7 +489,7 @@ for (const theme of ['light', 'dark']) {
     await page.goto(origin);
     await addAuthenticator(page, { canVerifyUser: false });
     await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
-    await page.frameLocator('#app-frame').getByRole('button', { name: 'Manage Access' }).click();
+    await openAccess(page.frameLocator('#app-frame'));
     await page.getByLabel('Lock when idle').selectOption('5');
     await page.getByText(/did not (report verifying|verify) you.*so the setting was left off/).waitFor();
     assert.equal(await page.getByLabel('Lock when idle').inputValue(), '0');

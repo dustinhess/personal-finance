@@ -2,7 +2,7 @@
  * Budgets card (Spending tab): monthly budgets with optional rollover, annual budgets paced
  * year-to-date, and an optional 12-month history per category.
  */
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Plus } from 'lucide-react';
 import { MAX_ROLLOVER_MONTHS, monthKeyOf, shiftMonth } from '../../server/budgets.js';
 import type { CategoryBudget, DashboardPayload } from '../../server/types.js';
@@ -43,6 +43,8 @@ interface FormState {
 }
 
 export interface BudgetsCardProps {
+  /** View-only visitors open the transactions instead of the editor. */
+  readOnly?: boolean;
   budgets: CategoryBudget[];
   categoryOptions: string[];
   managedCategories?: DashboardPayload['managedCategories'];
@@ -52,6 +54,12 @@ export interface BudgetsCardProps {
   onDashboard: (next: DashboardPayload) => void;
   notify: (kind: 'info' | 'warn' | 'error', text: string) => void;
   onDrill: (category: string, startDate: string) => void;
+}
+
+/** Green while there is room, amber from 80% used, red once over. */
+function statusColor(b: CategoryBudget): string {
+  if (b.overBudget) return 'var(--pf-danger)';
+  return b.pctUsed >= 80 ? 'var(--pf-warn)' : 'var(--pf-accent)';
 }
 
 function HistoryBars({ b }: { b: CategoryBudget }) {
@@ -124,6 +132,7 @@ export function BudgetsCard(props: BudgetsCardProps) {
   const thisMonth = monthKeyOf(new Date());
   const rolloverOptions = Array.from({ length: MAX_ROLLOVER_MONTHS + 1 }, (_, i) => shiftMonth(thisMonth, -i));
 
+  const formRef = useRef<HTMLFieldSetElement>(null);
   const openNew = () =>
     setForm((f) =>
       f && !f.editing
@@ -131,7 +140,15 @@ export function BudgetsCard(props: BudgetsCardProps) {
         : { category: 'Groceries', period: 'monthly', amount: '', rollover: false, rolloverSince: thisMonth, editing: false },
     );
 
-  const openEdit = (b: CategoryBudget) =>
+  const drill = (category: string, period: string) =>
+    props.onDrill(category, period === 'annual' ? `${new Date().getFullYear()}-01-01` : `${thisMonth}-01`);
+
+  const openEdit = (b: CategoryBudget) => {
+    // A save or delete in flight owns the form.
+    if (locked) return;
+    setConfirmDelete(null);
+    // The form sits above the list, which may be scrolled out of view.
+    requestAnimationFrame(() => formRef.current?.scrollIntoView({ block: 'nearest' }));
     setForm({
       category: b.category,
       period: b.period,
@@ -140,6 +157,7 @@ export function BudgetsCard(props: BudgetsCardProps) {
       rolloverSince: b.rolloverSince ?? thisMonth,
       editing: true,
     });
+  };
 
   const save = async () => {
     if (!form || locked) return;
@@ -202,6 +220,7 @@ export function BudgetsCard(props: BudgetsCardProps) {
 
       {form && (
         <fieldset
+          ref={formRef}
           disabled={locked}
           inert={locked}
           style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '0 0 12px', padding: 0, border: 0, minWidth: 0, alignItems: 'center' }}
@@ -280,6 +299,30 @@ export function BudgetsCard(props: BudgetsCardProps) {
           <button className="pf-btn pf-btn-sm" onClick={() => setForm(null)}>
             Cancel
           </button>
+          {form.editing && confirmDelete === form.category ? (
+            <div className="pf-confirm-row" role="alert">
+              <span>Delete the {form.category} budget?</span>
+              <button type="button" className="pf-btn pf-btn-sm pf-btn-danger" onClick={() => void deleteBudget(form.category)}>
+                Delete
+              </button>
+              <button type="button" className="pf-btn pf-btn-sm" onClick={() => setConfirmDelete(null)}>
+                Keep
+              </button>
+            </div>
+          ) : form.editing && (
+            <>
+              <button
+                type="button"
+                className="pf-btn pf-btn-sm"
+                onClick={() => drill(form.category, form.period)}
+              >
+                View transactions
+              </button>
+              <button type="button" className="pf-btn pf-btn-sm pf-btn-danger" onClick={() => setConfirmDelete(form.category)}>
+                Delete budget
+              </button>
+            </>
+          )}
         </fieldset>
       )}
 
@@ -291,8 +334,6 @@ export function BudgetsCard(props: BudgetsCardProps) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {budgets.map((b) => {
             const annual = b.period === 'annual';
-            const year = new Date().getFullYear();
-            const startDate = annual ? `${year}-01-01` : `${thisMonth}-01`;
             return (
               <div
                 key={b.category}
@@ -300,71 +341,38 @@ export function BudgetsCard(props: BudgetsCardProps) {
                 role="button"
                 tabIndex={0}
                 style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
-                onClick={() => props.onDrill(b.category, startDate)}
+                aria-label={props.readOnly ? `${b.category} budget transactions` : `Edit ${b.category} budget`}
+                aria-disabled={!props.readOnly && locked}
+                onClick={() => (props.readOnly ? drill(b.category, b.period) : openEdit(b))}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                     e.preventDefault();
-                    props.onDrill(b.category, startDate);
+                    e.currentTarget.click();
                   }
                 }}
-                title={`View ${b.category} transactions ${annual ? 'this year' : 'this month'}`}
+                title={props.readOnly ? `See ${b.category} transactions` : `Edit the ${b.category} budget`}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, fontSize: 12.5 }}>
                   <span style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                     {b.category}
                     {annual && <span className="pf-badge pf-badge-neutral">Annual</span>}
                     {b.rollover && <span className="pf-badge pf-badge-neutral">Rollover</span>}
-                    {b.overBudget && <span className="pf-badge pf-badge-danger">Over Budget</span>}
                   </span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ textAlign: 'right' }}>
+                    <strong className={b.overBudget ? 'pf-danger-text' : ''}>
+                      {b.overBudget ? `${fmtMoney(b.periodSpent - b.periodLimit)} over` : `${fmtMoney(b.periodLimit - b.periodSpent)} left`}
+                    </strong>{' '}
                     <span style={{ color: 'var(--pf-text-muted)' }}>
-                      {fmtMoney(b.periodSpent)} / {fmtMoney(b.periodLimit)} ({b.pctUsed.toFixed(0)}%)
+                      of {fmtMoney(b.periodLimit)}
                     </span>
-                    <button
-                      className="pf-btn pf-btn-sm pf-budget-btn"
-                      style={{ padding: '1px 5px' }}
-                      disabled={locked}
-                      title="Edit budget"
-                      aria-label={`Edit ${b.category} budget`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openEdit(b);
-                      }}
-                    >
-                      ✎
-                    </button>
-                    <button
-                      className="pf-btn pf-btn-sm pf-budget-btn"
-                      style={{ padding: '1px 5px' }}
-                      disabled={locked}
-                      title="Delete budget"
-                      aria-label={`Delete ${b.category} budget`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setConfirmDelete(b.category);
-                      }}
-                    >
-                      ✕
-                    </button>
-                  </div>
+                  </span>
                 </div>
-                {confirmDelete === b.category && (
-                  <div className="pf-confirm-row" role="alert" onClick={(e) => e.stopPropagation()}>
-                    <span>Delete the {b.category} budget?</span>
-                    <button type="button" className="pf-btn pf-btn-sm pf-btn-danger" disabled={locked} onClick={() => void deleteBudget(b.category)}>
-                      Delete
-                    </button>
-                    <button type="button" className="pf-btn pf-btn-sm" onClick={() => setConfirmDelete(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                )}
                 <div className="pf-budget-bar">
                   <div
                     style={{
                       width: `${Math.max(0, Math.min(100, b.pctUsed))}%`,
                       height: '100%',
-                      background: b.overBudget ? 'var(--pf-danger, #ef4444)' : b.color,
+                      background: statusColor(b),
                       borderRadius: 4,
                     }}
                   />

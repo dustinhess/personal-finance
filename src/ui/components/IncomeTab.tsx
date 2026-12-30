@@ -17,6 +17,7 @@ import type {
   PayScheduleConfig,
   SafeToPaySummary,
 } from '../../server/types.js';
+import { friendlyDate } from '../dates.js';
 
 interface IncomeTabProps {
   initialData: OtherIncomeSummary;
@@ -665,7 +666,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                     <span style={{ fontWeight: 600 }}>
                       {src.merchantName}{' '}
                       <span style={{ color: 'var(--pf-text-subtle)', fontWeight: 400 }}>
-                        ({src.count}× · last {src.lastDate})
+                        ({src.count}× · last {friendlyDate(src.lastDate)})
                       </span>
                     </span>
                     <span className="pf-amount">
@@ -742,7 +743,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 12.5 }}>{src.merchantName}</div>
                     <div style={{ fontSize: 11.5, color: 'var(--pf-text-subtle)' }}>
-                      {src.count} paystub{src.count === 1 ? '' : 's'} · last {src.lastDate}
+                      {src.count} paystub{src.count === 1 ? '' : 's'} · last {friendlyDate(src.lastDate)}
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
@@ -816,7 +817,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                     title="Click to view this transaction"
                     onClick={() => triggerDrill(`${t.merchantName} · ${t.date}`, [t.transactionId])}
                   >
-                    <td style={{ whiteSpace: 'nowrap' }}>{t.date}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{friendlyDate(t.date)}</td>
                     <td style={{ fontWeight: 600 }}>{t.merchantName}</td>
                     <td style={{ color: 'var(--pf-text-subtle)', fontSize: 12 }}>{t.name}</td>
                     <td>

@@ -34,6 +34,7 @@ import type {
 import { QUOTED_NAMES_NOTE, quotedName } from '../../server/untrusted.js';
 import { CadenceBadge, PriceTrendBadge } from './PriceTrendBadge.js';
 import { CategoryCombobox } from './CategoryCombobox.js';
+import { friendlyDate } from '../dates.js';
 
 export type DetailTarget =
   | {
@@ -536,7 +537,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                     <div className="pf-detail-label">
                       <Calendar size={11} /> Transaction Date
                     </div>
-                    <div className="pf-detail-value">{txn.date}</div>
+                    <div className="pf-detail-value">{friendlyDate(txn.date)}</div>
                   </div>
 
                   <div className="pf-detail-item">
@@ -1075,7 +1076,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                           >
                             <div>
                               <span style={{ fontWeight: isCurrent ? 700 : 500 }}>
-                                {other.date}
+                                {friendlyDate(other.date)}
                               </span>
                               <span style={{ color: 'var(--pf-text-subtle)', marginLeft: 8 }}>
                                 {other.accountName}
@@ -1311,7 +1312,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                         >
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 600 }}>
-                              {txn.date}
+                              {friendlyDate(txn.date)}
                               {txn.pending && (
                                 <span
                                   className="pf-badge pf-badge-demo"
@@ -1367,7 +1368,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                           title="Click to inspect this card payment"
                         >
                           <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 600 }}>{txn.date}</div>
+                            <div style={{ fontWeight: 600 }}>{friendlyDate(txn.date)}</div>
                             <div
                               style={{
                                 fontSize: 11,
@@ -1640,7 +1641,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                         >
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 600 }}>
-                              {txn.date} · {txn.merchantName}
+                              {friendlyDate(txn.date)} · {txn.merchantName}
                               {txn.pending && (
                                 <span
                                   className="pf-badge pf-badge-demo"

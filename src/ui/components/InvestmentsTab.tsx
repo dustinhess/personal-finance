@@ -36,6 +36,7 @@ import type {
 } from '../../server/types.js';
 import { downloadCsv, localDateStamp } from '../transactionCsv.js';
 import { isBool, isString, oneOf, sortState, usePersistedState } from '../uiPrefs.js';
+import { friendlyDate } from '../dates.js';
 
 type SortField =
   | 'symbol'
@@ -626,7 +627,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
               {fmtMoney(totals.gainLoss, true)}
             </div>
             <div className="pf-kpi-sub">
-              {fmtSignedPct(totals.gainLossPct, 2)} on positions with known cost basis ({fmtCompact(totals.costBasis)})
+              {fmtSignedPct(totals.gainLossPct, 2)} on positions with known cost basis ({fmtMoney(totals.costBasis)})
             </div>
           </div>
         )}
@@ -830,8 +831,8 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                       </div>
                       <div style={{ fontSize: 11.5, color: 'var(--pf-text-muted)', marginTop: 2 }}>
                         {isHovering
-                          ? `As of ${activePt.date} · vs. ${performance.startDate}`
-                          : `${performance.periodLabel} (${performance.startDate} → ${performance.endDate})`}
+                          ? `As of ${friendlyDate(activePt.date)} · vs. ${friendlyDate(performance.startDate)}`
+                          : `${performance.periodLabel} (${friendlyDate(performance.startDate)} → ${friendlyDate(performance.endDate)})`}
                       </div>
                     </div>
                     <div className="pf-perf-meta">
@@ -1598,7 +1599,7 @@ export const InvestmentsTab: React.FC<InvestmentsTabProps> = ({
                 {performance.dividendSummary.recentDividends.slice(0, 5).map((d, i) => (
                   <div key={`${d.date}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
                     <span style={{ color: 'var(--pf-text-muted)' }}>
-                      {d.date} · <strong style={{ color: 'var(--pf-text)' }}>{d.description}</strong>
+                      {friendlyDate(d.date)} · <strong style={{ color: 'var(--pf-text)' }}>{d.description}</strong>
                     </span>
                     <span className="pf-amount pf-positive">{fmtMoney(d.amount, true)}</span>
                   </div>

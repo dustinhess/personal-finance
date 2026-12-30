@@ -32,6 +32,7 @@ import type { AccountType, AutoSyncFrequency, DashboardPayload } from '../../ser
 import { isBool, oneOf, sortState, usePersistedState } from '../uiPrefs.js';
 import { getBalanceFreshness, getCachedSyncNotice } from '../balanceFreshness.js';
 import { investmentAccountSource } from './InvestmentBalanceSources.js';
+import { friendlyDate } from '../dates.js';
 
 interface ConnectionsTabProps {
   data: DashboardPayload;
@@ -1004,12 +1005,12 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                   {preview.total === 0 && (
                     <div style={{ marginBottom: 6 }}>
                       This {preview.format.toUpperCase()} is a summary statement with no individual transactions
-                      {preview.statementDate ? ` (as of ${preview.statementDate})` : ''}. Only the balance
+                      {preview.statementDate ? ` (as of ${friendlyDate(preview.statementDate)})` : ''}. Only the balance
                       {preview.funds?.length ? ' and fund breakdown' : ''} can be used.
                     </div>
                   )}
                   {preview.total > 0 && <><strong>{preview.newCount} new</strong> of {preview.total} {preview.format.toUpperCase()} transaction(s)</>}
-                  {preview.firstDate ? ` (${preview.firstDate} to ${preview.lastDate})` : ''}
+                  {preview.firstDate ? ` (${friendlyDate(preview.firstDate)} to ${friendlyDate(preview.lastDate)})` : ''}
                   {preview.alreadyPresentCount > 0 ? ` · ${preview.alreadyPresentCount} already present, will be skipped` : ''}
                   {preview.skippedRows > 0 ? ` · ${preview.skippedRows} unreadable row(s) skipped` : ''}
                   {preview.detectedBalance !== null ? `${preview.total > 0 ? ' · ' : ''}statement balance ${fmtMoney(preview.detectedBalance)}` : ' · no balance found'}
@@ -1040,7 +1041,7 @@ export const ConnectionsTab: React.FC<ConnectionsTabProps> = ({
                     <tbody>
                       {preview.rows.map((r, i) => (
                         <tr key={i} style={r.duplicate ? { opacity: 0.55 } : undefined}>
-                          <td>{r.date}</td>
+                          <td>{friendlyDate(r.date)}</td>
                           <td>{r.name}</td>
                           <td>{r.category}</td>
                           <td style={{ textAlign: 'right' }}>{fmtMoney(r.amount)}</td>

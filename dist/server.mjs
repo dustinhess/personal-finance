@@ -180498,6 +180498,15 @@ function buildPwaHostHtml() {
           };
         }
 
+        function safeAreaBottom() {
+          const probe = document.createElement('div');
+          probe.style.paddingBottom = 'env(safe-area-inset-bottom, 0px)';
+          document.body.appendChild(probe);
+          const px = parseFloat(getComputedStyle(probe).paddingBottom) || 0;
+          probe.remove();
+          return px;
+        }
+
         function currentTheme() {
           return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         }
@@ -181120,6 +181129,7 @@ function buildPwaHostHtml() {
                   theme: currentTheme(),
                   pwaPasskeys: true,
                   pwaRole: (currentStatus && currentStatus.role) || 'owner',
+                  safeAreaInsets: { top: 0, right: 0, left: 0, bottom: safeAreaBottom() },
                 },
               };
             } else if (msg.method === 'tools/call') {

@@ -46,6 +46,7 @@ import {
   EyeOff,
   KeyRound,
   Landmark,
+  MoreHorizontal,
   Lock,
   MessageSquare,
   PieChart,
@@ -108,6 +109,10 @@ import {
   usePersistedState,
 } from './uiPrefs.js';
 import { formatTxnDateShort, getBalanceFreshness, getCachedSyncNotice } from './balanceFreshness.js';
+import { friendlyDate } from './dates.js';
+import { usePhone } from './usePhone.js';
+import { PopMenu } from './components/PopMenu.js';
+import { BottomNav } from './components/BottomNav.js';
 
 const SPENDING_PERIODS = ['this_month', 'last_month', '30d', '60d', '90d', 'ytd', '12m'] as const;
 const NW_PERIODS = ['30d', '90d', 'ytd', '1y', 'all'] as const;
@@ -367,7 +372,7 @@ const NetWorthChart: React.FC<{ data: DashboardPayload['netWorthHistory'] }> = (
     const pt = points[0];
     return (
       <div style={{ fontSize: 12.5, color: 'var(--pf-text-muted)', padding: '6px 2px' }}>
-        Baseline snapshot recorded on <strong>{pt.date}</strong> ({fmtMoney(pt.netWorth)}). As
+        Baseline snapshot recorded on <strong>{friendlyDate(pt.date)}</strong> ({fmtMoney(pt.netWorth)}). As
         future syncs capture daily balances, your Net Worth trend will plot here automatically.
       </div>
     );
@@ -441,12 +446,12 @@ const NetWorthChart: React.FC<{ data: DashboardPayload['netWorthHistory'] }> = (
           </span>{' '}
           {isHovering ? (
             <span>
-              · {activePt.date} · Assets {fmtCompact(activePt.totalAssets)} · Liabilities{' '}
+              · {friendlyDate(activePt.date)} · Assets {fmtCompact(activePt.totalAssets)} · Liabilities{' '}
               {fmtCompact(activePt.totalLiabilities)}
             </span>
           ) : (
             <span>
-              · {first.date} – {latest.date}
+              · {friendlyDate(first.date)} – {friendlyDate(latest.date)}
             </span>
           )}
         </div>
@@ -697,6 +702,7 @@ export const AppView: React.FC = () => {
   const [combineUpdateCats, setCombineUpdateCats] = useState<boolean>(true);
   const [busy, setBusy] = useState(false);
   const tabsRef = useRef<HTMLElement | null>(null);
+  const isPhone = usePhone();
   const [showTxnFilters, setShowTxnFilters] = useState(false);
   const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ kind: 'info' | 'warn' | 'error'; text: string } | null>(
@@ -1090,6 +1096,9 @@ export const AppView: React.FC = () => {
         const roleFromHost = (ctx as { pwaRole?: string } | undefined)?.pwaRole;
         const resolvedRole = roleFromHost === 'readonly' ? 'readonly' : roleFromHost === 'owner' ? 'owner' : null;
         setCanManagePasskeys(Boolean((ctx as { pwaPasskeys?: boolean } | undefined)?.pwaPasskeys));
+        // A frame cannot read the phone's safe area itself, so the host passes it in.
+        const inset = (ctx as { safeAreaInsets?: { bottom?: number } } | undefined)?.safeAreaInsets?.bottom;
+        if (inset) document.documentElement.style.setProperty('--pf-safe-bottom', `${inset}px`);
         if (ctx?.theme) applyDocumentTheme(ctx.theme);
         else if (typeof window.matchMedia === 'function') {
           const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -2153,7 +2162,7 @@ export const AppView: React.FC = () => {
 
   if (!data) {
     return (
-      <div className="pf-shell">
+      <div className={`pf-shell ${isPhone && canManagePasskeys ? 'pf-has-bottom-nav' : ''}`}>
         <div className="pf-empty">
           <RefreshCw size={22} className="pf-spin" style={{ marginBottom: 8 }} />
           <div>
@@ -2218,11 +2227,13 @@ export const AppView: React.FC = () => {
       
   );
 
+  const openPasskeys = () => window.parent.postMessage({ type: 'pf:open-passkeys' }, '*');
+
   return (
     <div className="pf-shell">
       {/* Header */}
       <header className="pf-header">
-        <div className="pf-header-util">
+        {!isPhone && <div className="pf-header-util">
           {!isViewOnly && (
             <button
               className={`pf-btn-util${data.simplefin.connected ? '' : ' pf-btn-util-primary'}`}
@@ -2237,13 +2248,13 @@ export const AppView: React.FC = () => {
             <button
               type="button"
               className="pf-btn-util"
-              onClick={() => window.parent.postMessage({ type: 'pf:open-passkeys' }, '*')}
+              onClick={openPasskeys}
             >
               <KeyRound size={12} />
               {isViewOnly ? 'Account' : 'Manage Access'}
             </button>
           )}
-        </div>
+        </div>}
 
         <div className="pf-header-main">
           <div className="pf-brand">
@@ -2253,7 +2264,7 @@ export const AppView: React.FC = () => {
             <div className="pf-brand-text">
               <div className="pf-brand-title-row">
                 <h1>Personal Finance</h1>
-                <a
+                {!isPhone && <a
                   className="pf-version-link"
                   href={RELEASE_NOTES_URL}
                   target="_blank"
@@ -2265,7 +2276,7 @@ export const AppView: React.FC = () => {
                   }}
                 >
                   v{APP_VERSION}
-                </a>
+                </a>}
               </div>
               <div className="pf-brand-meta">
                 <span
@@ -2319,6 +2330,19 @@ export const AppView: React.FC = () => {
                 <RefreshCw size={13} className={busy ? 'pf-spin' : ''} /> Sync
               </button>
             )}
+            {isPhone && (
+              <PopMenu
+                label="Menu"
+                className="pf-header-menu"
+                buttonClass="pf-btn pf-btn-sm"
+                button={<MoreHorizontal size={16} />}
+                items={[
+                  ...(!isViewOnly ? [{ key: 'accounts', label: accountsLabel, onSelect: () => setActiveTab('connections') }] : []),
+                  ...(canManagePasskeys ? [{ key: 'access', label: isViewOnly ? 'Account' : 'Manage Access', onSelect: openPasskeys }] : []),
+                  { key: 'version', label: `Version ${APP_VERSION}: what’s new`, onSelect: () => void openExternalLink(RELEASE_NOTES_URL) },
+                ]}
+              />
+            )}
           </div>
         </div>
       </header>
@@ -2354,7 +2378,14 @@ export const AppView: React.FC = () => {
         </div>
       )}
 
-      {/* Draggable Tabs */}
+      {/* The installed app on a phone gets a bottom bar; everywhere else, draggable tabs. */}
+      {isPhone && canManagePasskeys ? (
+        <BottomNav
+          active={activeTab}
+          unread={(data.alerts ?? []).filter((a) => a.status === 'unread').length}
+          onSelect={setActiveTab}
+        />
+      ) : (
       <nav className="pf-tabs" ref={tabsRef} aria-label="Finance Sections">
         {tabOrder.map((tabId) => {
           const unreadAlerts = (data.alerts ?? []).filter((a) => a.status === 'unread');
@@ -2475,6 +2506,7 @@ export const AppView: React.FC = () => {
           );
         })}
       </nav>
+      )}
 
       {/* =================================================================== */}
       {/* TAB 1: ACCOUNTS & BALANCES OVERVIEW                                 */}
@@ -2542,10 +2574,10 @@ export const AppView: React.FC = () => {
               <div className="pf-kpi-label">
                 Liquid Cash <Wallet size={13} />
               </div>
-              <div className="pf-kpi-value">{fmtCompact(summary.liquidCash)}</div>
+              <div className="pf-kpi-value">{fmtMoney(summary.liquidCash)}</div>
               <div className="pf-kpi-sub">
-                Checking {fmtCompact(summary.checkingTotal)} · Savings{' '}
-                {fmtCompact(summary.savingsTotal)}
+                Checking {fmtMoney(summary.checkingTotal)} · Savings{' '}
+                {fmtMoney(summary.savingsTotal)}
                 {runwayMonths !== null && (
                   <span title="Household liquid cash divided by the last 30 days of net spending">
                     {runwayMonths > 99 ? ' · 99+ mo runway' : ' · ~' + runwayMonths.toFixed(1) + ' mo runway'}
@@ -2558,7 +2590,7 @@ export const AppView: React.FC = () => {
               <div className="pf-kpi-label">
                 Investment Account Balances <TrendingUp size={13} />
               </div>
-              <div className="pf-kpi-value">{fmtCompact(summary.investmentsTotal)}</div>
+              <div className="pf-kpi-value">{fmtMoney(summary.investmentsTotal)}</div>
               <InvestmentBalanceSources data={data} formatMoney={fmtMoney} />
             </div>
 
@@ -2566,10 +2598,10 @@ export const AppView: React.FC = () => {
               <div className="pf-kpi-label">
                 Credit Cards <CreditCard size={13} />
               </div>
-              <div className="pf-kpi-value">{fmtCompact(summary.creditCardDebt)}</div>
+              <div className="pf-kpi-value">{fmtMoney(summary.creditCardDebt)}</div>
               <div className="pf-kpi-sub">
                 {summary.totalCreditLimit > 0
-                  ? `${summary.creditUtilizationPct}% of ${fmtCompact(summary.totalCreditLimit)} limit${summary.cardsMissingLimit ? " (known limits only)" : ""}`
+                  ? `${summary.creditUtilizationPct}% of ${fmtMoney(summary.totalCreditLimit)} limit${summary.cardsMissingLimit ? " (known limits only)" : ""}`
                   : 'Current card balances'}
               </div>
             </div>
@@ -2586,10 +2618,10 @@ export const AppView: React.FC = () => {
               <div
                 className={`pf-kpi-value ${householdCashFlow.netCashFlow >= 0 ? 'pf-positive' : 'pf-danger-text'}`}
               >
-                {fmtCompact(householdCashFlow.netCashFlow)}
+                {fmtMoney(householdCashFlow.netCashFlow)}
               </div>
               <div className="pf-kpi-sub">
-                In {fmtCompact(householdCashFlow.totalIncome)} · Net spending {fmtCompact(householdCashFlow.totalSpending)}
+                In {fmtMoney(householdCashFlow.totalIncome)} · Net spending {fmtMoney(householdCashFlow.totalSpending)}
               </div>
             </div>
           </section>
@@ -2941,7 +2973,7 @@ export const AppView: React.FC = () => {
                           )}
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--pf-text-subtle)' }}>
-                          {t.date} · {t.category} · {t.institutionName}
+                          {friendlyDate(t.date)} · {t.category} · {t.institutionName}
                         </div>
                       </div>
                       <div
@@ -3003,7 +3035,8 @@ export const AppView: React.FC = () => {
       {!noAccounts && activeTab === 'transactions' && (
         <div className="pf-card">
           <div className="pf-toolbar">
-            <div style={{ position: 'relative', flex: '1 1 200px' }}>
+            {/* On a phone the search has its own row, so Filters and Actions share the next one. */}
+            <div style={{ position: 'relative', flex: isPhone ? '1 1 100%' : '1 1 200px' }}>
               <Search
                 size={13}
                 style={{
@@ -3207,6 +3240,30 @@ export const AppView: React.FC = () => {
                 Clear
               </button>
             )}
+            {isPhone ? (
+              <>
+              <PopMenu
+                label="More transaction actions"
+                buttonClass="pf-btn pf-btn-sm"
+                button={<><MoreHorizontal size={14} /> Actions</>}
+                items={[
+                  { key: 'export', label: exportingTransactions ? 'Exporting…' : 'Export CSV', disabled: exportingTransactions || txnLoading || !!txnError, onSelect: () => void handleExportTransactionsCsv() },
+                  { key: 'rules', label: 'Pattern rules', disabled: isViewOnly, onSelect: () => setShowPatternRules((v) => !v) },
+                  { key: 'recategorize', label: 'Re-evaluate categories', disabled: isViewOnly, onSelect: () => setShowRecategorize((v) => !v) },
+                  { key: 'categories', label: `Categories (${data.managedCategories?.length ?? allCategories.length})`, onSelect: () => setShowCategoriesPanel((v) => !v) },
+                ]}
+              />
+            {(data.merchantCategoryRules?.length ?? 0) > 0 && (
+              <button
+                className="pf-btn pf-btn-sm"
+                onClick={() => setShowMerchantRules((v) => !v)}
+              >
+                Rules ({data.merchantCategoryRules.length})
+              </button>
+            )}
+              </>
+            ) : (
+              <>
             <button className="pf-btn pf-btn-sm" disabled={exportingTransactions || txnLoading || !!txnError} onClick={handleExportTransactionsCsv}>
               <Download size={12} /> {exportingTransactions ? 'Exporting…' : 'Export CSV'}
             </button>
@@ -3239,6 +3296,8 @@ export const AppView: React.FC = () => {
             >
               <Tag size={12} /> Categories ({data.managedCategories?.length ?? allCategories.length})
             </button>
+              </>
+            )}
 
             {canMessage && (
               <button
@@ -3792,7 +3851,7 @@ export const AppView: React.FC = () => {
                           </label>
                         </td>
                         <td style={{ whiteSpace: 'nowrap', color: 'var(--pf-text-muted)' }}>
-                          {t.date}
+                          {friendlyDate(t.date)}
                         </td>
                         <td>
                           <div style={{ fontWeight: 600 }}>
@@ -3807,7 +3866,7 @@ export const AppView: React.FC = () => {
                             )}
                           </div>
                           {(t.displayName ? t.name !== t.displayName : t.name !== t.merchantName) && (
-                            <div style={{ fontSize: 11, color: 'var(--pf-text-subtle)' }}>
+                            <div className="pf-t-raw" style={{ fontSize: 11, color: 'var(--pf-text-subtle)' }}>
                               {t.name}
                             </div>
                           )}
@@ -4032,6 +4091,7 @@ export const AppView: React.FC = () => {
 
           {/* Budgets Card (monthly, rollover, annual, 12-month history) */}
           <BudgetsCard
+            readOnly={isViewOnly}
             budgets={data.budgets ?? []}
             categoryOptions={(data.availableCategories && data.availableCategories.length > 0
               ? data.availableCategories
@@ -4095,7 +4155,7 @@ export const AppView: React.FC = () => {
                   marginBottom: 10,
                 }}
               >
-                Local history retained since <strong>{data.historyStats.oldestTransactionDate}</strong>{' '}
+                Local history retained since <strong>{friendlyDate(data.historyStats.oldestTransactionDate)}</strong>{' '}
                 ({data.historyStats.totalStoredTransactions.toLocaleString()} transactions ·{' '}
                 {data.historyStats.snapshotDays} balance snapshot day(s))
               </div>
