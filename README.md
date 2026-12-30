@@ -65,8 +65,6 @@ podman rm --force personal-finance
 # then repeat the `podman run` command from the quick start
 ```
 
-`/healthz` only confirms the server is responding. Check the dashboard for sync errors and balance freshness.
-
 ### Health checks
 
 The image defines a health check that polls `/healthz` every 30 seconds using Node (the slim image has no `curl` or `wget`). Podman keeps it only for images built in Docker format, which the published image and the `--format docker` build above both are. To be sure it applies (or to tune it), pass the check explicitly:
@@ -83,6 +81,8 @@ podman run --detach --name personal-finance --restart unless-stopped \
 ```
 
 See the result with `podman ps` (the status column shows `healthy` or `unhealthy`), `podman healthcheck run personal-finance` (exit code 0 means healthy) or `podman inspect --format '{{.State.Health.Status}}' personal-finance`.
+
+`/healthz` only confirms the server is responding. Check the dashboard for sync errors and balance freshness.
 
 To run it as a systemd service, save this as `~/.config/containers/systemd/personal-finance.container` (rootless) and run `systemctl --user daemon-reload && systemctl --user start personal-finance`:
 
