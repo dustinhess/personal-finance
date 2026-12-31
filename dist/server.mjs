@@ -169438,31 +169438,66 @@ var lookupPublicAddress = (hostname3, options, callback) => {
     }
   }, (error62) => callback(error62, ""));
 };
+var MAX_SIMPLEFIN_REDIRECTS = 5;
+var SAME_URL_REDIRECT_DELAY_MS = 100;
 async function fetchSimpleFin(url2, { method = "GET", headers }) {
   try {
-    const target = new URL(url2);
+    let target = new URL(url2);
     if (target.username || target.password) throw new Error("Unexpected credentials in SimpleFIN request URL.");
-    const res = await withHttpLogging(url2, method, () => new Promise((resolve, reject) => {
-      const req = https.request(target, {
-        method,
-        headers,
-        agent: false,
-        lookup: lookupPublicAddress,
-        signal: AbortSignal.timeout(SIMPLEFIN_TIMEOUT_MS)
-      }, (body) => {
-        const status = body.statusCode ?? 0;
-        resolve({ status, ok: status >= 200 && status < 300, headers: body.headers, body });
-      });
-      req.on("error", reject);
-      req.end();
-    }));
-    if (res.status >= 300 && res.status < 400) {
-      res.body.destroy();
-      throw new Error(
-        `SimpleFIN request returned an unexpected redirect (${res.status}), which is blocked for security.`
-      );
+    const initialOrigin = target.origin;
+    const deadline = Date.now() + SIMPLEFIN_TIMEOUT_MS;
+    for (let redirects = 0; ; redirects++) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        const err = new Error("SimpleFIN request timed out");
+        err.name = "TimeoutError";
+        throw err;
+      }
+      const currentUrl = target.href;
+      const res = await withHttpLogging(currentUrl, method, () => new Promise((resolve, reject) => {
+        const req = https.request(target, {
+          method,
+          headers,
+          agent: false,
+          lookup: lookupPublicAddress,
+          signal: AbortSignal.timeout(remainingMs)
+        }, (body) => {
+          const status = body.statusCode ?? 0;
+          resolve({ status, ok: status >= 200 && status < 300, headers: body.headers, body });
+        });
+        req.on("error", reject);
+        req.end();
+      }));
+      if (res.status >= 300 && res.status < 400) {
+        res.body.destroy();
+        const rawLocation = Array.isArray(res.headers.location) ? res.headers.location[0] : res.headers.location;
+        if ((res.status === 307 || res.status === 308) && rawLocation) {
+          let next;
+          try {
+            next = new URL(rawLocation, target);
+          } catch {
+            throw new Error(
+              `SimpleFIN request returned an unexpected redirect (${res.status}), which is blocked for security.`
+            );
+          }
+          if (next.protocol === "https:" && next.origin === initialOrigin && !next.username && !next.password) {
+            if (redirects >= MAX_SIMPLEFIN_REDIRECTS) {
+              throw new Error(`SimpleFIN request returned too many redirects (${res.status}).`);
+            }
+            if (next.href === target.href) {
+              const waitMs = Math.min(SAME_URL_REDIRECT_DELAY_MS, Math.max(0, deadline - Date.now()));
+              if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+            }
+            target = next;
+            continue;
+          }
+        }
+        throw new Error(
+          `SimpleFIN request returned an unexpected redirect (${res.status}), which is blocked for security.`
+        );
+      }
+      return res;
     }
-    return res;
   } catch (err) {
     const e = err;
     if (e.name === "TimeoutError" || e.name === "AbortError") {

@@ -97,3 +97,40 @@ test('SimpleFIN uses the checked addresses for HTTPS and never follows redirects
   assert.deepEqual(await resolve(true), addresses);
   assert.deepEqual(await resolve(false), addresses[0]);
 });
+
+test('SimpleFIN follows same-origin 307/308 redirects but blocks cross-origin and loop redirects', async (t) => {
+  const store = await createStore(t);
+  const accounts = [{ id: 'a', name: 'Checking', balance: '42.00', transactions: [] }];
+
+  // Same-origin relative 307 (as SimpleFIN Bridge occasionally returns) succeeds.
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    if (calls === 1) return new Response('', { status: 307, headers: { location: '/api/accounts?version=2' } });
+    return Response.json({ accounts });
+  });
+  const summary = await syncSimpleFinConnection(store, 'item-307', url, { balancesOnly: true });
+  assert.equal(summary.accountsSynced, 1);
+  assert.equal(calls, 2);
+
+  // Cross-origin 307 is still blocked so Basic Auth headers are never leaked.
+  t.mock.method(globalThis, 'fetch', async () =>
+    new Response('', { status: 307, headers: { location: 'https://evil.example.org/api/accounts' } }),
+  );
+  await assert.rejects(
+    syncSimpleFinConnection(store, 'item-307', url, { balancesOnly: true }),
+    /unexpected redirect \(307\)/,
+  );
+
+  // Endless same-origin 307 loop stops after the hop cap.
+  let loopCalls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    loopCalls++;
+    return new Response('', { status: 307, headers: { location: '/api/accounts?version=2' } });
+  });
+  await assert.rejects(
+    syncSimpleFinConnection(store, 'item-307', url, { balancesOnly: true }),
+    /too many redirects \(307\)/,
+  );
+  assert.equal(loopCalls, 6);
+});
