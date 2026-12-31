@@ -546,6 +546,28 @@ for (const theme of ['light', 'dark']) {
     });
   }
 
+  test(`idle lock: still locks, and stays locked, when the server cannot be reached (${theme})`, async (t) => {
+    const { origin } = await startServer(t);
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    t.after(() => browser.close());
+    const context = await browser.newContext({ colorScheme: theme, viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.clock.install();
+    await page.goto(origin);
+    await addAuthenticator(page);
+    await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
+    await page.frameLocator('#app-frame').getByRole('heading', { name: 'Personal Finance' }).waitFor();
+    await context.setOffline(true);
+    // The default lock is 30 minutes.
+    await page.clock.fastForward('31:00');
+    await page.locator('#lock-view.visible').waitFor();
+    await page.locator('#lock-view').getByRole('button', { name: 'Sign out' }).click();
+    await page.getByText('Could not sign out: the server cannot be reached. Try again.').waitFor();
+    assert.equal(await page.locator('#app-shell').evaluate((el) => getComputedStyle(el).visibility), 'hidden');
+    await page.screenshot({ path: join(SHOTS, `pwa-locked-offline-${theme}.png`) });
+  });
+
   test(`idle lock: a passkey that cannot confirm the check cannot switch it on (${theme})`, async (t) => {
     const { origin } = await startServer(t);
     const browser = await chromium.launch({ channel: 'chrome', headless: true });

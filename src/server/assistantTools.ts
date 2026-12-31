@@ -170,6 +170,9 @@ function textResult(text: string, structuredContent?: Record<string, unknown>): 
     : { content: [{ type: 'text', text }] };
 }
 
+/** A name the model chose, without line breaks or other control characters. */
+const oneLine = (text: string): string => text.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim();
+
 export function registerAssistantTools(
   server: McpServer,
   store: FinanceStore,
@@ -370,8 +373,8 @@ export function registerAssistantTools(
       annotations: WRITE,
     },
     async (args, extra) => withApproval(args, extra, ({ newCategory, excludeFromSpending, rememberForMerchant, ...selector }) => {
-      const cat = newCategory.trim();
       const cats = store.getAvailableCategories();
+      const cat = cats.includes(newCategory.trim()) ? newCategory.trim() : oneLine(newCategory);
       const matches = cats.filter((c) => c.toLowerCase() === cat.toLowerCase());
       if (!cats.includes(cat) && matches.length > 1) {
         const error = 'Multiple categories match. Use the exact capitalization from list_categories.';
@@ -443,12 +446,13 @@ export function registerAssistantTools(
     },
     async (args, extra) => withApproval(args, extra, ({ addTag, removeTag, ...selector }) => {
       const norm = (t: string) => t.trim().toLowerCase().replace(/^#+/, '');
-      const add = addTag ? norm(addTag) : '';
+      // New names are kept to one line. A tag being removed must still match what is stored.
+      const add = addTag ? norm(oneLine(addTag)) : '';
       const remove = removeTag ? norm(removeTag) : '';
       if (!add && !remove) {
         return textResult('Give addTag or removeTag.', { ok: false, error: 'Give addTag or removeTag.' });
       }
-      const label = [add && `add tag #${add}`, remove && `remove tag #${remove}`].filter(Boolean).join(' and ');
+      const label = [add && `add tag #${untrustedText(add, 40)}`, remove && `remove tag #${untrustedText(remove, 40)}`].filter(Boolean).join(' and ');
       return runBulk(selector, label, (txns) => store.bulkUpdateTransactions({
         transactionIds: txns.map((t) => t.transactionId),
         addTag: add,
@@ -1005,7 +1009,7 @@ export function registerAssistantTools(
       const changed = plan.reduce((s, p) => s + p.txns.length, 0);
       const lines = plan.map(
         (p) =>
-          `- "${untrustedText(p.key, 64)}" → ${p.category}: ${p.txns.length} txn(s)${
+          `- "${untrustedText(p.key, 64)}" → ${untrustedText(p.category, 60)}: ${p.txns.length} txn(s)${
             p.handSet > 0 ? `, ${p.handSet} hand-set left as is` : ''
           }${remember ? ', save rule' : ''}`,
       );

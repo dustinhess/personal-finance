@@ -374,7 +374,11 @@ export function formatEntriesAsText(entries: DebugLogEntry[]): string {
   return entries
     .map((e) => {
       const dur = e.durationMs !== undefined ? ` (${e.durationMs} ms)` : '';
-      const head = `${e.ts} ${e.level.toUpperCase().padEnd(5)} [${e.category}] ${scrubText(e.message)}${dur}`;
+      // Continuation lines are indented, so text inside a message cannot pose as another entry.
+      const message = scrubText(e.message)
+        .replace(/\r\n|[\r\n\u2028\u2029]/g, '\n    ')
+        .replace(/(?![\n\t])\p{Cc}/gu, '\uFFFD');
+      const head = `${e.ts} ${e.level.toUpperCase().padEnd(5)} [${e.category}] ${message}${dur}`;
       if (e.details === undefined) return head;
       const body = JSON.stringify(redactValue(e.details), null, 2)
         .split('\n')

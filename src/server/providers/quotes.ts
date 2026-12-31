@@ -354,3 +354,23 @@ export async function fetchHistoricalPrices(
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
   return out;
 }
+
+/**
+ * A forced refresh skips the cache, and read-only callers can ask for one. So refreshes run one at a
+ * time, and a symbol fetched within `floorMs` is not fetched again.
+ */
+export function createRefreshGate(floorMs: number) {
+  const fetchedAt = new Map<string, number>();
+  let queue: Promise<unknown> = Promise.resolve();
+  return {
+    run<T>(task: () => Promise<T>): Promise<T> {
+      const result = queue.then(task);
+      queue = result.catch(() => {});
+      return result;
+    },
+    due: (symbol: string): boolean => (fetchedAt.get(symbol) ?? 0) + floorMs <= Date.now(),
+    fetched(symbols: Iterable<string>): void {
+      for (const symbol of symbols) fetchedAt.set(symbol, Date.now());
+    },
+  };
+}

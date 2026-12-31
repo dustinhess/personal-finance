@@ -160839,9 +160839,7 @@ function pdfLinesToCsv(rawLines) {
       amtRaw = nums[nums.length - 2];
       bal = toNum(nums[nums.length - 1]);
     } else amtRaw = nums[0];
-    let desc = rest;
-    for (const n of nums) desc = desc.replace(n, " ");
-    desc = desc.replace(/\s+/g, " ").trim();
+    let desc = rest.replace(MONEY_G, " ").replace(/\s+/g, " ").trim();
     if (!desc) desc = "Bank Transaction";
     let amt = toNum(amtRaw);
     const explicitSign = /^\(|^-|-$|CR$|DR$/i.test(amtRaw.trim());
@@ -161101,11 +161099,19 @@ function sniffDelimiter(text) {
   const candidates = [",", ";", "	"].map((delimiter) => {
     const rows = parseCsvRows(text, delimiter, 25).map((row) => row.map((cell) => normalizeLocaleCell(cell, delimiter)));
     const hasHeader = rows.some(isCsvHeader);
-    const dataRows = rows.filter(
-      (row) => row.some(
-        (cell, dateIndex) => (parseDateString(cell) || parseDateString(cell, true)) && row.some((value, index) => index !== dateIndex && parseMoney(value) !== null)
-      )
-    ).length;
+    const dataRows = rows.filter((row) => {
+      let dates = 0;
+      let money2 = 0;
+      let both = 0;
+      for (const cell of row) {
+        const isDate = Boolean(parseDateString(cell) || parseDateString(cell, true));
+        const isMoney = parseMoney(cell) !== null;
+        if (isDate) dates++;
+        if (isMoney) money2++;
+        if (isDate && isMoney) both++;
+      }
+      return dates > 0 && money2 > 0 && !(dates === 1 && money2 === 1 && both === 1);
+    }).length;
     return { delimiter, hasHeader, dataRows };
   });
   candidates.sort((a, b) => Number(b.hasHeader) - Number(a.hasHeader) || b.dataRows - a.dataRows);
@@ -162500,6 +162506,22 @@ async function fetchHistoricalPrices(symbols, options) {
   };
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
   return out;
+}
+function createRefreshGate(floorMs) {
+  const fetchedAt = /* @__PURE__ */ new Map();
+  let queue = Promise.resolve();
+  return {
+    run(task) {
+      const result = queue.then(task);
+      queue = result.catch(() => {
+      });
+      return result;
+    },
+    due: (symbol2) => (fetchedAt.get(symbol2) ?? 0) + floorMs <= Date.now(),
+    fetched(symbols) {
+      for (const symbol2 of symbols) fetchedAt.set(symbol2, Date.now());
+    }
+  };
 }
 
 // src/server/store.ts
@@ -169178,7 +169200,8 @@ var DebugLog = class {
 function formatEntriesAsText(entries) {
   return entries.map((e) => {
     const dur = e.durationMs !== void 0 ? ` (${e.durationMs} ms)` : "";
-    const head = `${e.ts} ${e.level.toUpperCase().padEnd(5)} [${e.category}] ${scrubText(e.message)}${dur}`;
+    const message = scrubText(e.message).replace(/\r\n|[\r\n\u2028\u2029]/g, "\n    ").replace(new RegExp("(?![\\n\\t])\\p{Cc}", "gu"), "\uFFFD");
+    const head = `${e.ts} ${e.level.toUpperCase().padEnd(5)} [${e.category}] ${message}${dur}`;
     if (e.details === void 0) return head;
     const body = JSON.stringify(redactValue(e.details), null, 2).split("\n").map((l) => `    ${l}`).join("\n");
     return `${head}
@@ -170458,6 +170481,7 @@ function selectTransactions(store2, args) {
 function textResult(text, structuredContent) {
   return structuredContent ? { content: [{ type: "text", text }], structuredContent } : { content: [{ type: "text", text }] };
 }
+var oneLine = (text) => text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim();
 function registerAssistantTools(server, store2, deps) {
   const { formatMoney: formatMoney2, buildCappedReadResult: buildCappedReadResult2 } = deps;
   const line = (t) => `- ${t.date} | ${untrustedText(t.merchantName, 64)} | ${formatMoney2(t.amount)} | ${untrustedText(t.category, 60)}${t.tags && t.tags.length > 0 ? ` | #${t.tags.map((x) => untrustedText(x, 40)).join(" #")}` : ""}${t.note ? ` | note: ${untrustedText(t.note, 200)}` : ""} [${untrustedText(t.transactionId, 200)}]`;
@@ -170598,8 +170622,8 @@ ${shown.join("\n")}`,
       annotations: WRITE
     },
     async (args, extra) => withApproval(args, extra, ({ newCategory, excludeFromSpending, rememberForMerchant, ...selector }) => {
-      const cat = newCategory.trim();
       const cats = store2.getAvailableCategories();
+      const cat = cats.includes(newCategory.trim()) ? newCategory.trim() : oneLine(newCategory);
       const matches = cats.filter((c) => c.toLowerCase() === cat.toLowerCase());
       if (!cats.includes(cat) && matches.length > 1) {
         const error62 = "Multiple categories match. Use the exact capitalization from list_categories.";
@@ -170661,12 +170685,12 @@ ${shown.join("\n")}`,
     },
     async (args, extra) => withApproval(args, extra, ({ addTag, removeTag, ...selector }) => {
       const norm = (t) => t.trim().toLowerCase().replace(/^#+/, "");
-      const add = addTag ? norm(addTag) : "";
+      const add = addTag ? norm(oneLine(addTag)) : "";
       const remove = removeTag ? norm(removeTag) : "";
       if (!add && !remove) {
         return textResult("Give addTag or removeTag.", { ok: false, error: "Give addTag or removeTag." });
       }
-      const label = [add && `add tag #${add}`, remove && `remove tag #${remove}`].filter(Boolean).join(" and ");
+      const label = [add && `add tag #${untrustedText(add, 40)}`, remove && `remove tag #${untrustedText(remove, 40)}`].filter(Boolean).join(" and ");
       return runBulk(selector, label, (txns) => store2.bulkUpdateTransactions({
         transactionIds: txns.map((t) => t.transactionId),
         addTag: add,
@@ -171132,7 +171156,7 @@ ${errors.map((e) => `- ${e}`).join("\n")}`;
       }
       const changed = plan.reduce((s, p) => s + p.txns.length, 0);
       const lines = plan.map(
-        (p) => `- "${untrustedText(p.key, 64)}" \u2192 ${p.category}: ${p.txns.length} txn(s)${p.handSet > 0 ? `, ${p.handSet} hand-set left as is` : ""}${remember ? ", save rule" : ""}`
+        (p) => `- "${untrustedText(p.key, 64)}" \u2192 ${untrustedText(p.category, 60)}: ${p.txns.length} txn(s)${p.handSet > 0 ? `, ${p.handSet} hand-set left as is` : ""}${remember ? ", save rule" : ""}`
       );
       const revision = createHash("sha256").update(JSON.stringify({
         mode,
@@ -171305,8 +171329,7 @@ function csvCell(value, digits) {
   if (value == null) return "";
   if (typeof value === "number") return digits == null ? String(value) : value.toFixed(digits);
   const text = String(value);
-  const start = text.length - text.trimStart().length;
-  const body = text.slice(0, start) + text.slice(start).replace(/([;|\t\r\n]\s*)(?=[=+@\-＝＋－＠])/gu, "$1'");
+  const body = text.replace(/([;|\t\r\n][\s"]*)(?=[=+@\-＝＋－＠])/gu, "$1'");
   const safe = /^\s*[=+@\-\t\r\n＝＋－＠]/u.test(text) ? "'" + body : body;
   return /[",\n\r]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
 }
@@ -179371,10 +179394,11 @@ var WebAuthManager = class {
   signSessionCookie(now = Date.now(), meta3) {
     const sid = meta3?.sid ?? crypto5.randomBytes(16).toString("base64url");
     if (!meta3?.sid) this.store.touchWebSession(sid, now);
+    const origIat = meta3?.origIat ?? now;
     const payload = {
       iat: now,
-      origIat: meta3?.origIat ?? now,
-      exp: meta3?.exp ?? now + this.sessionTtlMs,
+      origIat,
+      exp: meta3?.exp ?? Math.min(now + this.sessionTtlMs, origIat + this.maxAbsoluteMs()),
       v: this.getSessionEpoch(),
       sid,
       ...meta3?.credentialId ? { cid: meta3.credentialId } : {},
@@ -179383,6 +179407,10 @@ var WebAuthManager = class {
     const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
     const sig = crypto5.createHmac("sha256", this.sessionSecret).update(encoded).digest("base64url");
     return `${encoded}.${sig}`;
+  }
+  /** No session outlives this, however often it is renewed. */
+  maxAbsoluteMs() {
+    return Math.max(this.sessionTtlMs * 3, 90 * 864e5);
   }
   formatSessionSetCookie(token) {
     const maxAge = Math.floor(this.sessionTtlMs / 1e3);
@@ -179425,6 +179453,7 @@ var WebAuthManager = class {
       return null;
     }
     if (payload.exp <= now || payload.iat + this.sessionTtlMs <= now) return null;
+    if ((payload.origIat ?? payload.iat) + this.maxAbsoluteMs() <= now) return null;
     if (payload.v !== this.getSessionEpoch()) return null;
     if (this.store.isWebSessionRevoked(payload.sid)) return null;
     return payload;
@@ -179443,8 +179472,7 @@ var WebAuthManager = class {
     const now = Date.now();
     const lock = this.lockState(payload.sid, payload.iat, now);
     const origIat = payload.origIat ?? payload.iat;
-    const maxAbsoluteMs = Math.max(this.sessionTtlMs * 3, 90 * 864e5);
-    if (res && !res.headersSent && !lock.locked && now < origIat + maxAbsoluteMs && now - payload.iat >= Math.min(ROLLING_REFRESH_AFTER_MS, this.sessionTtlMs / 2)) {
+    if (res && !res.headersSent && !lock.locked && now < origIat + this.maxAbsoluteMs() && now - payload.iat >= Math.min(ROLLING_REFRESH_AFTER_MS, this.sessionTtlMs / 2)) {
       res.setHeader(
         "Set-Cookie",
         this.formatSessionSetCookie(
@@ -179687,6 +179715,11 @@ var WebAuthManager = class {
     const signIn = isSignIn(kind, extra?.uvTarget);
     const same = [...this.challenges].filter(([, c]) => isSignIn(c.kind, c.uvTarget) === signIn);
     for (const [oldest] of same.slice(0, Math.max(0, same.length - MAX_PENDING_CHALLENGES + 1))) this.challenges.delete(oldest);
+    if (extra?.uvSid) {
+      for (const [old, c] of this.challenges) {
+        if (c.uvSid === extra.uvSid && c.uvTarget === extra.uvTarget) this.challenges.delete(old);
+      }
+    }
     const id = crypto5.randomBytes(16).toString("base64url");
     this.challenges.set(id, {
       challenge,
@@ -179804,7 +179837,7 @@ var WebAuthManager = class {
     const { credential } = verification.registrationInfo;
     const transports = credential.transports ?? response.response.transports ?? [];
     const role = pending.role === "readonly" ? "readonly" : "owner";
-    const label = (typeof labelOverride === "string" && labelOverride.trim() ? labelOverride : pending.label) || "Passkey";
+    const label = (!pending.inviteId && typeof labelOverride === "string" && labelOverride.trim() ? labelOverride : pending.label) || "Passkey";
     const credRecord = {
       credentialId: credential.id,
       publicKey: Buffer.from(credential.publicKey).toString("base64url"),
@@ -180068,7 +180101,9 @@ async function readBody2(req, maxBytes) {
 async function readJsonBody(req, maxBytes) {
   const raw = await readBody2(req, maxBytes);
   if (!raw.trim()) return {};
-  return JSON.parse(raw);
+  const body = JSON.parse(raw);
+  if (body === null || typeof body !== "object") throw new HttpStatusError(400, "Expected a JSON object.");
+  return body;
 }
 function extractBearerToken(req) {
   const header = req.headers.authorization;
@@ -180901,14 +180936,24 @@ function buildPwaHostHtml() {
         // reports real use (taps, keys, scrolling) and asks the server again when the page comes back.
         let isLocked = false;
         let lockTimer = null;
+        let lockDeadline = null;
         let lockWaiters = [];
         let lastActivityPing = 0;
 
         function scheduleLock(seconds) {
           clearTimeout(lockTimer);
           lockTimer = null;
+          lockDeadline = null;
           if (seconds === null || seconds === undefined) return;
-          lockTimer = setTimeout(() => { refresh(); }, Math.max(1, seconds) * 1000 + 300);
+          lockDeadline = Date.now() + Math.max(1, seconds) * 1000;
+          lockTimer = setTimeout(checkLock, Math.max(1, seconds) * 1000 + 300);
+        }
+
+        // Lock on our own clock once the time is up, in case the server cannot be reached.
+        // Its answer lifts the screen again if the session turns out to be unlocked.
+        function checkLock() {
+          if (lockDeadline !== null && Date.now() >= lockDeadline) showLock();
+          refresh();
         }
 
         function showLock() {
@@ -180967,9 +181012,9 @@ function buildPwaHostHtml() {
         });
         // Phones pause timers in the background, so ask the server again when the page returns.
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible' && currentStatus && currentStatus.authenticated) refresh();
+          if (document.visibilityState === 'visible' && currentStatus && currentStatus.authenticated) checkLock();
         });
-        window.addEventListener('pageshow', () => { if (currentStatus && currentStatus.authenticated) refresh(); });
+        window.addEventListener('pageshow', () => { if (currentStatus && currentStatus.authenticated) checkLock(); });
 
         function showInviteEnroll(token, invite) {
           appShell.classList.remove('visible');
@@ -181395,6 +181440,8 @@ function buildPwaHostHtml() {
             if (currentStatus.authenticated) {
               showApp(currentStatus);
             } else {
+              scheduleLock(null);
+              if (isLocked) hideLock();
               accountModal.classList.remove('visible');
               inviteResult.classList.remove('visible');
               inviteUrl.value = '';
@@ -181740,7 +181787,11 @@ function buildPwaHostHtml() {
         lockSignoutBtn.addEventListener('click', async () => {
           try {
             await apiJson('/auth/logout', { method: 'POST', body: '{}' });
-          } catch (err) { /* the session may already be gone */ }
+          } catch (err) {
+            // Lifting the lock without the server would show the loaded data to whoever is holding the device.
+            setMsg(lockError, 'Could not sign out: the server cannot be reached. Try again.');
+            return;
+          }
           hideLock();
           await refresh();
         });
@@ -181903,7 +181954,16 @@ async function startHttpServer(options) {
           req,
           MAX_AUTH_BODY_BYTES
         );
-        if (body.role === "owner" && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(session.sid)) {
+        const current = webAuth.getSessionInfo(req);
+        if (!current.authenticated || current.role !== "owner") {
+          sendJson(res, 403, { error: "Owner access is required to create enrollment links." });
+          return;
+        }
+        if (current.locked) {
+          sendJson(res, 423, LOCKED_BODY);
+          return;
+        }
+        if (body.role === "owner" && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(current.sid)) {
           sendJson(res, 403, { error: "Confirm with your passkey to continue.", stepUpRequired: true });
           return;
         }
@@ -181945,7 +182005,8 @@ async function startHttpServer(options) {
           return;
         }
         const started = await webAuth.beginRegistration({
-          label: body.label ?? gate.defaultLabel,
+          // An invite is named by the owner who made it, not by whoever redeems it.
+          label: gate.inviteId ? gate.defaultLabel : body.label ?? gate.defaultLabel,
           role: gate.role,
           inviteId: gate.inviteId,
           firstRun: gate.firstRun
@@ -182188,7 +182249,16 @@ async function startHttpServer(options) {
           sendJson(res, 400, { error: "Tool name is required." });
           return;
         }
-        if (session.role === "readonly" && !READONLY_ALLOWED_TOOLS.has(body.name)) {
+        const current = webAuth.getSessionInfo(req);
+        if (!current.authenticated) {
+          sendJson(res, 401, { error: "Authentication required." });
+          return;
+        }
+        if (current.locked) {
+          sendJson(res, 423, LOCKED_BODY);
+          return;
+        }
+        if (current.role === "readonly" && !READONLY_ALLOWED_TOOLS.has(body.name)) {
           const errorText = "Read-only access: changes are disabled for this passkey.";
           sendJson(res, 403, {
             error: errorText,
@@ -182307,11 +182377,16 @@ async function startHttpServer(options) {
           return;
         }
         const parsedBody = await readJsonBody(req, MAX_MCP_BODY_BYTES);
+        const currentMode = options.store.useMcpKey(hashMcpKey(bearer), Date.now());
+        if (!currentMode) {
+          sendJson(res, 401, { error: "Invalid or missing bearer token." });
+          return;
+        }
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: void 0,
           enableJsonResponse: true
         });
-        const mcpServer = options.createMcpServer(mcpMode === "readwrite" ? "remote-rw" : "remote");
+        const mcpServer = options.createMcpServer(currentMode === "readwrite" ? "remote-rw" : "remote");
         res.on("close", () => {
           void transport.close();
           void mcpServer.close();
@@ -182670,7 +182745,11 @@ function ensureLocalStore() {
 }
 var HISTORY_RETRY_MS = 15 * 6e4;
 var historyRetryAt = /* @__PURE__ */ new Map();
-async function ensureInvestmentHistoryFresh(mode, accountId, forceRefresh = false, includeBenchmark = true) {
+var historyGate = createRefreshGate(6e4);
+function ensureInvestmentHistoryFresh(...args) {
+  return historyGate.run(() => refreshInvestmentHistory(...args));
+}
+async function refreshInvestmentHistory(mode, accountId, forceRefresh = false, includeBenchmark = true) {
   if (mode !== "live") return;
   const holdings = store.getHoldings("live", accountId ?? void 0).filter((h) => h.shares > 0);
   const uniqueSymbols = [...new Set(holdings.map((h) => h.symbol.trim().toUpperCase()).filter(Boolean))];
@@ -182678,7 +182757,7 @@ async function ensureInvestmentHistoryFresh(mode, accountId, forceRefresh = fals
     uniqueSymbols.push("SPY");
   }
   if (uniqueSymbols.length === 0) return;
-  const symbolsToFetch = forceRefresh ? uniqueSymbols : store.getStaleHistorySymbols(uniqueSymbols, "live", 12).filter((sym) => (historyRetryAt.get(sym) ?? 0) <= Date.now());
+  const symbolsToFetch = forceRefresh ? uniqueSymbols.filter((sym) => historyGate.due(sym)) : store.getStaleHistorySymbols(uniqueSymbols, "live", 12).filter((sym) => (historyRetryAt.get(sym) ?? 0) <= Date.now());
   if (symbolsToFetch.length === 0) return;
   for (const sym of symbolsToFetch) historyRetryAt.delete(sym);
   const results = await fetchHistoricalPrices(symbolsToFetch, {
@@ -182687,6 +182766,7 @@ async function ensureInvestmentHistoryFresh(mode, accountId, forceRefresh = fals
   if (results.size > 0) {
     store.saveSymbolPriceHistory(results, "live");
   }
+  historyGate.fetched(results.keys());
 }
 var PREVIEW_TOOLS = /* @__PURE__ */ new Set([
   "categorize_transactions",

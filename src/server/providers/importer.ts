@@ -439,12 +439,20 @@ function sniffDelimiter(text: string): string {
   const candidates = [',', ';', '\t'].map((delimiter) => {
     const rows = parseCsvRows(text, delimiter, 25).map((row) => row.map((cell) => normalizeLocaleCell(cell, delimiter)));
     const hasHeader = rows.some(isCsvHeader);
-    const dataRows = rows.filter((row) =>
-      row.some((cell, dateIndex) =>
-        (parseDateString(cell) || parseDateString(cell, true)) &&
-        row.some((value, index) => index !== dateIndex && parseMoney(value) !== null),
-      ),
-    ).length;
+    // A data row has a date cell and a money cell that is not the same cell. One pass per row.
+    const dataRows = rows.filter((row) => {
+      let dates = 0;
+      let money = 0;
+      let both = 0;
+      for (const cell of row) {
+        const isDate = Boolean(parseDateString(cell) || parseDateString(cell, true));
+        const isMoney = parseMoney(cell) !== null;
+        if (isDate) dates++;
+        if (isMoney) money++;
+        if (isDate && isMoney) both++;
+      }
+      return dates > 0 && money > 0 && !(dates === 1 && money === 1 && both === 1);
+    }).length;
     return { delimiter, hasHeader, dataRows };
   });
   candidates.sort((a, b) => Number(b.hasHeader) - Number(a.hasHeader) || b.dataRows - a.dataRows);

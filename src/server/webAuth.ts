@@ -279,10 +279,11 @@ export class WebAuthManager {
     const sid = meta?.sid ?? crypto.randomBytes(16).toString('base64url');
     // A brand-new sign-in counts as use, so it starts with a full idle window.
     if (!meta?.sid) this.store.touchWebSession(sid, now);
+    const origIat = meta?.origIat ?? now;
     const payload: SessionPayload = {
       iat: now,
-      origIat: meta?.origIat ?? now,
-      exp: meta?.exp ?? now + this.sessionTtlMs,
+      origIat,
+      exp: meta?.exp ?? Math.min(now + this.sessionTtlMs, origIat + this.maxAbsoluteMs()),
       v: this.getSessionEpoch(),
       sid,
       ...(meta?.credentialId ? { cid: meta.credentialId } : {}),
@@ -291,6 +292,11 @@ export class WebAuthManager {
     const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
     const sig = crypto.createHmac('sha256', this.sessionSecret).update(encoded).digest('base64url');
     return `${encoded}.${sig}`;
+  }
+
+  /** No session outlives this, however often it is renewed. */
+  private maxAbsoluteMs(): number {
+    return Math.max(this.sessionTtlMs * 3, 90 * 86_400_000);
   }
 
   public formatSessionSetCookie(token: string): string {
@@ -344,6 +350,7 @@ export class WebAuthManager {
       return null;
     }
     if (payload.exp <= now || payload.iat + this.sessionTtlMs <= now) return null;
+    if ((payload.origIat ?? payload.iat) + this.maxAbsoluteMs() <= now) return null;
     if (payload.v !== this.getSessionEpoch()) return null;
     if (this.store.isWebSessionRevoked(payload.sid)) return null;
     return payload;
@@ -363,14 +370,13 @@ export class WebAuthManager {
     const now = Date.now();
     const lock = this.lockState(payload.sid, payload.iat, now);
     const origIat = payload.origIat ?? payload.iat;
-    const maxAbsoluteMs = Math.max(this.sessionTtlMs * 3, 90 * 86_400_000);
 
     // Never extend an idle-locked session or roll past the absolute session lifetime.
     if (
       res &&
       !res.headersSent &&
       !lock.locked &&
-      now < origIat + maxAbsoluteMs &&
+      now < origIat + this.maxAbsoluteMs() &&
       now - payload.iat >= Math.min(ROLLING_REFRESH_AFTER_MS, this.sessionTtlMs / 2)
     ) {
       res.setHeader(
@@ -668,6 +674,12 @@ export class WebAuthManager {
     const signIn = isSignIn(kind, extra?.uvTarget);
     const same = [...this.challenges].filter(([, c]) => isSignIn(c.kind, c.uvTarget) === signIn);
     for (const [oldest] of same.slice(0, Math.max(0, same.length - MAX_PENDING_CHALLENGES + 1))) this.challenges.delete(oldest);
+    // One pending check of each kind per session, so one session cannot crowd out everyone else's.
+    if (extra?.uvSid) {
+      for (const [old, c] of this.challenges) {
+        if (c.uvSid === extra.uvSid && c.uvTarget === extra.uvTarget) this.challenges.delete(old);
+      }
+    }
     const id = crypto.randomBytes(16).toString('base64url');
     this.challenges.set(id, {
       challenge,
@@ -815,7 +827,7 @@ export class WebAuthManager {
     const { credential } = verification.registrationInfo;
     const transports = credential.transports ?? response.response.transports ?? [];
     const role: PasskeyRole = pending.role === 'readonly' ? 'readonly' : 'owner';
-    const label = (typeof labelOverride === 'string' && labelOverride.trim() ? labelOverride : pending.label) || 'Passkey';
+    const label = (!pending.inviteId && typeof labelOverride === 'string' && labelOverride.trim() ? labelOverride : pending.label) || 'Passkey';
     const credRecord = {
       credentialId: credential.id,
       publicKey: Buffer.from(credential.publicKey).toString('base64url'),

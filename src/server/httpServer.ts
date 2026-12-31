@@ -225,7 +225,10 @@ async function readBody(req: IncomingMessage, maxBytes: number): Promise<string>
 async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage, maxBytes: number): Promise<T> {
   const raw = await readBody(req, maxBytes);
   if (!raw.trim()) return {} as T;
-  return JSON.parse(raw) as T;
+  const body: unknown = JSON.parse(raw);
+  // Routes read properties off the body, so `null` and friends must not reach them. Arrays are MCP batches.
+  if (body === null || typeof body !== 'object') throw new HttpStatusError(400, 'Expected a JSON object.');
+  return body as T;
 }
 
 function extractBearerToken(req: IncomingMessage): string | null {
@@ -1069,14 +1072,24 @@ function buildPwaHostHtml(): string {
         // reports real use (taps, keys, scrolling) and asks the server again when the page comes back.
         let isLocked = false;
         let lockTimer = null;
+        let lockDeadline = null;
         let lockWaiters = [];
         let lastActivityPing = 0;
 
         function scheduleLock(seconds) {
           clearTimeout(lockTimer);
           lockTimer = null;
+          lockDeadline = null;
           if (seconds === null || seconds === undefined) return;
-          lockTimer = setTimeout(() => { refresh(); }, Math.max(1, seconds) * 1000 + 300);
+          lockDeadline = Date.now() + Math.max(1, seconds) * 1000;
+          lockTimer = setTimeout(checkLock, Math.max(1, seconds) * 1000 + 300);
+        }
+
+        // Lock on our own clock once the time is up, in case the server cannot be reached.
+        // Its answer lifts the screen again if the session turns out to be unlocked.
+        function checkLock() {
+          if (lockDeadline !== null && Date.now() >= lockDeadline) showLock();
+          refresh();
         }
 
         function showLock() {
@@ -1135,9 +1148,9 @@ function buildPwaHostHtml(): string {
         });
         // Phones pause timers in the background, so ask the server again when the page returns.
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible' && currentStatus && currentStatus.authenticated) refresh();
+          if (document.visibilityState === 'visible' && currentStatus && currentStatus.authenticated) checkLock();
         });
-        window.addEventListener('pageshow', () => { if (currentStatus && currentStatus.authenticated) refresh(); });
+        window.addEventListener('pageshow', () => { if (currentStatus && currentStatus.authenticated) checkLock(); });
 
         function showInviteEnroll(token, invite) {
           appShell.classList.remove('visible');
@@ -1563,6 +1576,8 @@ function buildPwaHostHtml(): string {
             if (currentStatus.authenticated) {
               showApp(currentStatus);
             } else {
+              scheduleLock(null);
+              if (isLocked) hideLock();
               accountModal.classList.remove('visible');
               inviteResult.classList.remove('visible');
               inviteUrl.value = '';
@@ -1908,7 +1923,11 @@ function buildPwaHostHtml(): string {
         lockSignoutBtn.addEventListener('click', async () => {
           try {
             await apiJson('/auth/logout', { method: 'POST', body: '{}' });
-          } catch (err) { /* the session may already be gone */ }
+          } catch (err) {
+            // Lifting the lock without the server would show the loaded data to whoever is holding the device.
+            setMsg(lockError, 'Could not sign out: the server cannot be reached. Try again.');
+            return;
+          }
           hideLock();
           await refresh();
         });
@@ -2100,7 +2119,17 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           req,
           MAX_AUTH_BODY_BYTES,
         );
-        if (body.role === 'owner' && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(session.sid)) {
+        // The body can arrive slowly. Recheck access just before issuing a link.
+        const current = webAuth.getSessionInfo(req);
+        if (!current.authenticated || current.role !== 'owner') {
+          sendJson(res, 403, { error: 'Owner access is required to create enrollment links.' });
+          return;
+        }
+        if (current.locked) {
+          sendJson(res, 423, LOCKED_BODY);
+          return;
+        }
+        if (body.role === 'owner' && webAuth.getRequireUserVerification() && !webAuth.hasRecentStepUp(current.sid)) {
           sendJson(res, 403, { error: 'Confirm with your passkey to continue.', stepUpRequired: true });
           return;
         }
@@ -2148,7 +2177,8 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           return;
         }
         const started = await webAuth.beginRegistration({
-          label: body.label ?? gate.defaultLabel,
+          // An invite is named by the owner who made it, not by whoever redeems it.
+          label: gate.inviteId ? gate.defaultLabel : body.label ?? gate.defaultLabel,
           role: gate.role,
           inviteId: gate.inviteId,
           firstRun: gate.firstRun,
@@ -2420,7 +2450,17 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           sendJson(res, 400, { error: 'Tool name is required.' });
           return;
         }
-        if (session.role === 'readonly' && !READONLY_ALLOWED_TOOLS.has(body.name)) {
+        // The body can arrive slowly: the session may have been revoked, locked or demoted since.
+        const current = webAuth.getSessionInfo(req);
+        if (!current.authenticated) {
+          sendJson(res, 401, { error: 'Authentication required.' });
+          return;
+        }
+        if (current.locked) {
+          sendJson(res, 423, LOCKED_BODY);
+          return;
+        }
+        if (current.role === 'readonly' && !READONLY_ALLOWED_TOOLS.has(body.name)) {
           const errorText = 'Read-only access: changes are disabled for this passkey.';
           sendJson(res, 403, {
             error: errorText,
@@ -2556,11 +2596,17 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         }
 
         const parsedBody = await readJsonBody<unknown>(req, MAX_MCP_BODY_BYTES);
+        // Look the key up again: it may have been revoked while the body was uploading.
+        const currentMode = options.store.useMcpKey(hashMcpKey(bearer!), Date.now());
+        if (!currentMode) {
+          sendJson(res, 401, { error: 'Invalid or missing bearer token.' });
+          return;
+        }
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: undefined,
           enableJsonResponse: true,
         });
-        const mcpServer = options.createMcpServer(mcpMode === 'readwrite' ? 'remote-rw' : 'remote');
+        const mcpServer = options.createMcpServer(currentMode === 'readwrite' ? 'remote-rw' : 'remote');
         res.on('close', () => {
           void transport.close();
           void mcpServer.close();

@@ -42,7 +42,7 @@ import {
 } from './providers/simplefin.js';
 import { MAX_STATEMENT_CHARS, parseStatementAny } from './providers/importer.js';
 import { registerPatternRuleTools } from './patternRuleTools.js';
-import { fetchHistoricalPrices, fetchLiveQuotes } from './providers/quotes.js';
+import { fetchHistoricalPrices, fetchLiveQuotes, createRefreshGate } from './providers/quotes.js';
 import { registerAssistantTools } from './assistantTools.js';
 import { modelSafeTransaction, sanitizeDeep, untrustedText, UNTRUSTED_DATA_INSTRUCTIONS } from './untrusted.js';
 import { registerReportTools } from './reportTools.js';
@@ -220,8 +220,13 @@ function ensureLocalStore(): FinanceStore {
 // Symbols Yahoo has no history for, so each view of the Investments tab doesn't wait on them again.
 const HISTORY_RETRY_MS = 15 * 60_000;
 const historyRetryAt = new Map<string, number>();
+const historyGate = createRefreshGate(60_000);
 
-async function ensureInvestmentHistoryFresh(
+function ensureInvestmentHistoryFresh(...args: Parameters<typeof refreshInvestmentHistory>): Promise<void> {
+  return historyGate.run(() => refreshInvestmentHistory(...args));
+}
+
+async function refreshInvestmentHistory(
   mode: DataMode,
   accountId?: string | null,
   forceRefresh = false,
@@ -236,7 +241,7 @@ async function ensureInvestmentHistoryFresh(
   if (uniqueSymbols.length === 0) return;
 
   const symbolsToFetch = forceRefresh
-    ? uniqueSymbols
+    ? uniqueSymbols.filter((sym) => historyGate.due(sym))
     : store.getStaleHistorySymbols(uniqueSymbols, 'live', 12).filter((sym) => (historyRetryAt.get(sym) ?? 0) <= Date.now());
   if (symbolsToFetch.length === 0) return;
 
@@ -247,6 +252,7 @@ async function ensureInvestmentHistoryFresh(
   if (results.size > 0) {
     store.saveSymbolPriceHistory(results, 'live');
   }
+  historyGate.fetched(results.keys());
 }
 
 const PREVIEW_TOOLS = new Set([

@@ -285,9 +285,8 @@ export function pdfLinesToCsv(rawLines: string[]): PdfStatementRows {
       amtRaw = nums[nums.length - 2];
       bal = toNum(nums[nums.length - 1]);
     } else amtRaw = nums[0];
-    let desc = rest;
-    for (const n of nums) desc = desc.replace(n, ' ');
-    desc = desc.replace(/\s+/g, ' ').trim();
+    // One pass: replacing amount by amount is quadratic on a very long line.
+    let desc = rest.replace(MONEY_G, ' ').replace(/\s+/g, ' ').trim();
     if (!desc) desc = 'Bank Transaction';
     let amt = toNum(amtRaw);
     const explicitSign = /^\(|^-|-$|CR$|DR$/i.test(amtRaw.trim());
