@@ -3266,3 +3266,62 @@ body,
     font-size: 11px;
   }
 }
+
+/* Pull-to-refresh indicator for touch devices and installed PWAs. */
+html,
+body {
+  overscroll-behavior-y: contain;
+}
+
+.pf-ptr {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: height 0.18s ease, opacity 0.18s ease;
+}
+
+.pf-ptr-active {
+  opacity: 1;
+}
+
+.pf-ptr-pulling {
+  transition: none;
+}
+
+.pf-ptr-refreshing {
+  transition: height 0.18s ease, opacity 0.18s ease;
+}
+
+.pf-ptr-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--pf-text-muted);
+}
+
+.pf-ptr-ready .pf-ptr-inner,
+.pf-ptr-refreshing .pf-ptr-inner {
+  color: var(--pf-accent-text);
+}
+
+.pf-ptr-arrow {
+  transition: transform 0.15s ease;
+}
+
+.pf-ptr-ready .pf-ptr-arrow {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-ptr,
+  .pf-ptr-arrow {
+    transition: none;
+  }
+}

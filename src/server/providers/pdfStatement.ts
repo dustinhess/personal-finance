@@ -26,6 +26,24 @@ export interface PositionedLine { text: string; y: number }
 
 export const MAX_PDF_PAGES = 200;
 export const MAX_PDF_LINES = 100_000;
+/** Decoded PDF bytes: MAX_STATEMENT_CHARS (7 MiB) of base64 decodes to at most 5,502,592 bytes. */
+export const MAX_PDF_BYTES = 5_502_592;
+/** A statement should extract in well under a second; bound a pathological file's CPU instead of stalling the server. */
+export const PDF_READ_TIMEOUT_MS = 30_000;
+/** Text items across the whole document, well above any real statement's, to stop a page of millions of items. */
+const MAX_PDF_ITEMS = 1_000_000;
+
+/** Races `work` against a timeout. The underlying work cannot be cancelled (pdf.js has no abort signal), so this bounds the response, not the CPU. */
+function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+    timer.unref();
+  });
+  return Promise.race([work, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
 
 async function extractPositionedLines(bytes: Uint8Array): Promise<PositionedLine[]> {
   // Bundled builds have no worker file on disk; hand pdf.js its in-process worker handler.
@@ -41,7 +59,11 @@ async function extractPositionedLines(bytes: Uint8Array): Promise<PositionedLine
     ...({ isEvalSupported: false } as Record<string, unknown>),
   });
   try {
-    return await readDocumentLines(await loading.promise);
+    return await withTimeout(
+      readDocumentLines(await loading.promise),
+      PDF_READ_TIMEOUT_MS,
+      `This PDF took more than ${Math.round(PDF_READ_TIMEOUT_MS / 1000)} seconds to read. Export a shorter statement or use CSV/OFX.`,
+    );
   } finally {
     await loading.destroy();
   }
@@ -52,9 +74,14 @@ async function readDocumentLines(doc: PDFDocumentProxy): Promise<PositionedLine[
     throw new Error(`This PDF has ${doc.numPages} pages (limit ${MAX_PDF_PAGES}). Export a shorter statement or use CSV/OFX.`);
   }
   const lines: PositionedLine[] = [];
+  let itemCount = 0;
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);
     const content = await page.getTextContent();
+    if (itemCount + content.items.length > MAX_PDF_ITEMS) {
+      throw new Error(`This PDF has more than ${MAX_PDF_ITEMS.toLocaleString('en-US')} text items. Export a shorter statement or use CSV/OFX.`);
+    }
+    itemCount += content.items.length;
     const items: TextItem[] = [];
     for (const it of content.items as Array<{ str?: string; transform?: number[]; width?: number }>) {
       if (!it.str || !it.str.trim() || !it.transform) continue;
@@ -309,6 +336,9 @@ export function pdfLinesToCsv(rawLines: string[]): PdfStatementRows {
 
 export async function pdfPayloadToCsv(payload: string): Promise<PdfStatementRows> {
   const bytes = Uint8Array.from(Buffer.from(payload.slice(PDF_PREFIX.length), 'base64'));
+  if (bytes.length > MAX_PDF_BYTES) {
+    throw new Error(`This PDF is more than 5.25 MiB. Export a shorter statement or use CSV/OFX.`);
+  }
   if (bytes.length < 8 || Buffer.from(bytes.subarray(0, 5)).toString() !== '%PDF-') {
     throw new Error('That file is not a valid PDF.');
   }

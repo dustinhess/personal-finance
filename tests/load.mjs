@@ -11,8 +11,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Tests never look up real host names. This is a documentation address that counts as public.
-dns.promises.lookup = async () => [{ address: '203.0.113.10', family: 4 }];
+// Tests never look up real host names. A real public address (example.com) stands in,
+// since documentation ranges such as TEST-NET-3 are now blocked as reserved.
+dns.promises.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
 
 // Exercise the socket lookup, then use each test's existing fetch fixture for the HTTP response.
 https.request = (url, options, onResponse) => {

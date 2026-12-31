@@ -182,6 +182,7 @@ Set these with `--env` on `podman run`.
 | `PF_HTTP_HOST` / `PF_HTTP_PORT` | `0.0.0.0` / `3847` | Listen address inside the container. |
 | `PF_SESSION_DAYS` | `30` | Rolling session lifetime in days (1–365). Sessions stop refreshing while idle-locked and expire after an absolute cap of 90 days or `3× PF_SESSION_DAYS`, whichever is longer. Shortening it also caps existing cookies from their last issuance. |
 | `PF_SESSION_SECRET` | generated | Optional session signing secret (must be at least 16 characters; shorter values prevent startup). Otherwise one is stored in SQLite. |
+| `PF_TRUST_PROXY` | off | Set to `1` only when a reverse proxy sets `X-Forwarded-For`, so per-IP rate limits use the real client instead of the proxy's address. The header is ignored otherwise. |
 
 A bind mount instead of a named volume must be writable by the container user (UID 1000).
 
@@ -309,6 +310,8 @@ You do not need to set anything up at install time. Create a key in the app when
 The same list shows when each key was last used, and **Revoke** cuts it off at once.
 
 Edits are always previewed first (`previewId`) and applied only with `confirm: true`.
+
+Stdio (`node dist/server.mjs`) is trusted local access, like shell access to the host: the server cannot tell a dashboard call from a model call on that transport, so `app_*` admin, sync and import tools stay enabled there and hiding them from the model relies on the MCP Apps host enforcing their `app`-only visibility. For model-only access, use `/mcp` (or the stdio proxy) instead — `app_*` tools are blocked server-side there.
 
 ### Example prompts
 

@@ -160614,6 +160614,19 @@ function isPdfPayload(content) {
 }
 var MAX_PDF_PAGES = 200;
 var MAX_PDF_LINES = 1e5;
+var MAX_PDF_BYTES = 5502592;
+var PDF_READ_TIMEOUT_MS = 3e4;
+var MAX_PDF_ITEMS = 1e6;
+function withTimeout(work, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+    timer.unref();
+  });
+  return Promise.race([work, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
 async function extractPositionedLines(bytes) {
   const worker = await Promise.resolve().then(() => (init_pdf_worker(), pdf_worker_exports));
   globalThis.pdfjsWorker = worker;
@@ -160627,7 +160640,11 @@ async function extractPositionedLines(bytes) {
     ...{ isEvalSupported: false }
   });
   try {
-    return await readDocumentLines(await loading.promise);
+    return await withTimeout(
+      readDocumentLines(await loading.promise),
+      PDF_READ_TIMEOUT_MS,
+      `This PDF took more than ${Math.round(PDF_READ_TIMEOUT_MS / 1e3)} seconds to read. Export a shorter statement or use CSV/OFX.`
+    );
   } finally {
     await loading.destroy();
   }
@@ -160637,9 +160654,14 @@ async function readDocumentLines(doc) {
     throw new Error(`This PDF has ${doc.numPages} pages (limit ${MAX_PDF_PAGES}). Export a shorter statement or use CSV/OFX.`);
   }
   const lines = [];
+  let itemCount = 0;
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);
     const content = await page.getTextContent();
+    if (itemCount + content.items.length > MAX_PDF_ITEMS) {
+      throw new Error(`This PDF has more than ${MAX_PDF_ITEMS.toLocaleString("en-US")} text items. Export a shorter statement or use CSV/OFX.`);
+    }
+    itemCount += content.items.length;
     const items = [];
     for (const it of content.items) {
       if (!it.str || !it.str.trim() || !it.transform) continue;
@@ -160860,6 +160882,9 @@ function pdfLinesToCsv(rawLines) {
 }
 async function pdfPayloadToCsv(payload) {
   const bytes = Uint8Array.from(Buffer.from(payload.slice(PDF_PREFIX.length), "base64"));
+  if (bytes.length > MAX_PDF_BYTES) {
+    throw new Error(`This PDF is more than 5.25 MiB. Export a shorter statement or use CSV/OFX.`);
+  }
   if (bytes.length < 8 || Buffer.from(bytes.subarray(0, 5)).toString() !== "%PDF-") {
     throw new Error("That file is not a valid PDF.");
   }
@@ -161033,6 +161058,9 @@ function parseOfxStatement(content, accountId) {
   const detectedBalance = balText ? parseMoney(balText) : null;
   const balanceDate = ledgerMatch ? parseDateString(readOfxTag(ledgerMatch[1], "DTASOF")) : null;
   const blocks = content.split(/<STMTTRN>/i).slice(1);
+  if (blocks.length > MAX_STATEMENT_ROWS + 1) {
+    throw new Error(`The statement has more than ${MAX_STATEMENT_ROWS.toLocaleString("en-US")} transactions. Export a shorter date range and retry.`);
+  }
   const seenKeys = /* @__PURE__ */ new Map();
   const seenFitIds = /* @__PURE__ */ new Map();
   for (const block of blocks) {
@@ -161170,7 +161198,7 @@ function parseCsvRows(text, delimiter, rowLimit = Infinity) {
 }
 function parseCsvStatement(content, accountId, invertCreditCardSigns) {
   const delimiter = sniffDelimiter(content);
-  const rows = parseCsvRows(content, delimiter);
+  const rows = parseCsvRows(content, delimiter, MAX_STATEMENT_ROWS + 2);
   const readDate = (cell, dayFirst2 = false) => parseDateString(normalizeLocaleCell(cell, delimiter), dayFirst2);
   const readMoney = (cell) => parseMoney(normalizeLocaleCell(cell, delimiter));
   if (rows.length === 0) {
@@ -169451,7 +169479,16 @@ for (const [address, bits] of [
   ["192.168.0.0", 16],
   ["198.18.0.0", 15],
   ["224.0.0.0", 4],
-  ["240.0.0.0", 4]
+  ["240.0.0.0", 4],
+  // Documentation, benchmarking and anycast relay ranges: never routable to a real bank,
+  // but block them anyway so a literal or DNS answer can never reach a reserved address.
+  ["192.0.2.0", 24],
+  ["192.31.196.0", 24],
+  ["192.52.193.0", 24],
+  ["192.88.99.0", 24],
+  ["192.175.48.0", 24],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24]
 ]) {
   NON_PUBLIC_ADDRESSES.addSubnet(address, bits, "ipv4");
   NON_PUBLIC_ADDRESSES.addSubnet(`64:ff9b::${address}`, 96 + bits, "ipv6");
@@ -169463,6 +169500,12 @@ for (const [address, bits] of [
   ["2001::", 32],
   ["2001:db8::", 32],
   ["2002::", 16],
+  // Benchmarking, ORCHID, documentation-adjacent DART and SRv6 SID ranges.
+  ["2001:2::", 48],
+  ["2001:10::", 28],
+  ["2001:20::", 28],
+  ["3fff::", 20],
+  ["5f00::", 16],
   ["fc00::", 7],
   ["fe80::", 10],
   ["fec0::", 10],
@@ -179793,7 +179836,9 @@ var WebAuthManager = class {
       userID: uniqueUserId,
       userName: safeLabel,
       userDisplayName: safeLabel,
-      attestationType: "none",
+      // Direct attestation binds the credential to the authenticator model that created it,
+      // so a rogue or swapped authenticator cannot silently take over a new passkey.
+      attestationType: "direct",
       excludeCredentials: existing.map((c) => ({
         id: c.credentialId,
         transports: c.transports
@@ -179992,6 +180037,14 @@ function safeDecodeParam(raw) {
   } catch {
     throw new HttpStatusError(400, "Malformed path parameter.");
   }
+}
+function resolveClientIp(req) {
+  if (process.env.PF_TRUST_PROXY === "1") {
+    const forwarded = req.headers["x-forwarded-for"];
+    const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  return req.socket.remoteAddress ?? "unknown";
 }
 function recordBoundedRate(map2, ip, now, windowMs) {
   const existing = (map2.get(ip) ?? []).filter((t) => now - t < windowMs);
@@ -181845,7 +181898,7 @@ async function startHttpServer(options) {
         throw new HttpStatusError(400, "Malformed request URL.");
       }
       const pathname = url2.pathname;
-      const clientIp = req.socket.remoteAddress ?? "unknown";
+      const clientIp = resolveClientIp(req);
       res.setHeader("Referrer-Policy", "no-referrer");
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
@@ -182359,6 +182412,7 @@ async function startHttpServer(options) {
         }
         const bearer = extractBearerToken(req);
         const mcpMode = bearer && MCP_KEY_PATTERN.test(bearer) ? options.store.useMcpKey(hashMcpKey(bearer), now) : null;
+        if (mcpMode) mcpFailuresByIp.delete(clientIp);
         if (!mcpMode) {
           failures.push(now);
           mcpFailuresByIp.set(clientIp, failures);
@@ -182448,6 +182502,7 @@ import fs7 from "node:fs";
 import os4 from "node:os";
 import path7 from "node:path";
 var DEFAULT_TIMEOUT_MS = 6e4;
+var MAX_PROXY_MESSAGE_BYTES = 20 * 1024 * 1024;
 function isLoopbackHost(hostname3) {
   const h = hostname3.replace(/^\[|\]$/g, "").toLowerCase();
   return h === "localhost" || h === "127.0.0.1" || h === "::1";
@@ -182560,7 +182615,7 @@ async function forwardJsonRpcLine(line, config2, fetchImpl = fetch) {
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs)
     });
-    const bodyText = await res.text();
+    const bodyText = await readCappedResponseText(res);
     if (!hasId) return [];
     if (!res.ok) {
       return [makeRpcError(parsed.id, `Remote Personal Finance server returned HTTP ${res.status}.`)];
@@ -182575,6 +182630,39 @@ async function forwardJsonRpcLine(line, config2, fetchImpl = fetch) {
     if (!hasId) return [];
     return [makeRpcError(parsed.id, "Failed to reach remote Personal Finance server or read its response.")];
   }
+}
+async function readCappedResponseText(res) {
+  if (res.body && typeof res.body.getReader === "function") {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_PROXY_MESSAGE_BYTES) {
+          await reader.cancel();
+          throw new Error("Remote Personal Finance response was too large.");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(merged);
+  }
+  const text = await res.text();
+  if (Buffer.byteLength(text, "utf8") > MAX_PROXY_MESSAGE_BYTES) {
+    throw new Error("Remote Personal Finance response was too large.");
+  }
+  return text;
 }
 async function runRemoteProxy(cliUrl) {
   const config2 = loadRemoteConfig(cliUrl);
@@ -182607,6 +182695,10 @@ async function runRemoteProxy(cliUrl) {
           handleLine(line);
         }
         idx = buffer.indexOf("\n");
+      }
+      if (buffer.length > MAX_PROXY_MESSAGE_BYTES) {
+        buffer = "";
+        emitLine(makeRpcError(null, "Request line was too large."));
       }
     });
     process.stdin.on("end", () => {

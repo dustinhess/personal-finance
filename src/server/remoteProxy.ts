@@ -17,6 +17,8 @@ export interface RemoteConfig {
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
+/** One JSON-RPC line / one remote response may not grow the proxy's memory without bound. */
+export const MAX_PROXY_MESSAGE_BYTES = 20 * 1024 * 1024;
 
 function isLoopbackHost(hostname: string): boolean {
   const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
@@ -160,7 +162,7 @@ export async function forwardJsonRpcLine(
       redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const bodyText = await res.text();
+    const bodyText = await readCappedResponseText(res);
     if (!hasId) return [];
     if (!res.ok) {
       return [makeRpcError(parsed.id, `Remote Personal Finance server returned HTTP ${res.status}.`)];
@@ -178,6 +180,41 @@ export async function forwardJsonRpcLine(
     if (!hasId) return [];
     return [makeRpcError(parsed.id, 'Failed to reach remote Personal Finance server or read its response.')];
   }
+}
+
+/** Reads a remote response body up to the cap, cancelling the stream instead of buffering an unbounded reply. */
+async function readCappedResponseText(res: Response): Promise<string> {
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_PROXY_MESSAGE_BYTES) {
+          await reader.cancel();
+          throw new Error('Remote Personal Finance response was too large.');
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(merged);
+  }
+  const text = await res.text();
+  if (Buffer.byteLength(text, 'utf8') > MAX_PROXY_MESSAGE_BYTES) {
+    throw new Error('Remote Personal Finance response was too large.');
+  }
+  return text;
 }
 
 /** Starts the stdio-to-HTTP MCP proxy loop until stdin closes. */
@@ -217,6 +254,12 @@ export async function runRemoteProxy(cliUrl?: string): Promise<void> {
           handleLine(line);
         }
         idx = buffer.indexOf('\n');
+      }
+      // No newline within the cap: the sender is not speaking newline-delimited JSON-RPC.
+      // Drop the buffer instead of letting it grow without bound.
+      if (buffer.length > MAX_PROXY_MESSAGE_BYTES) {
+        buffer = '';
+        emitLine(makeRpcError(null, 'Request line was too large.'));
       }
     });
     process.stdin.on('end', () => {

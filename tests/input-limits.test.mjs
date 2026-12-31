@@ -4,6 +4,7 @@ import { createStore, load } from './load.mjs';
 
 const { syncSimpleFinConnection, claimSimpleFinSetupToken } = await load('src/server/providers/simplefin.ts');
 const { parseStatementAny } = await load('src/server/providers/importer.ts');
+const { pdfPayloadToCsv, PDF_PREFIX } = await load('src/server/providers/pdfStatement.ts');
 const { fetchLiveQuotes, fetchHistoricalPrices } = await load('src/server/providers/quotes.ts');
 const { DASHBOARD_PAYLOAD_LIMIT } = await load('src/server/store.ts');
 
@@ -47,6 +48,16 @@ test('the store refuses an amount that cannot be stored in cents', async (t) => 
 test('a statement with too many rows is refused', async () => {
   const csv = 'Date,Description,Amount\n' + '01/05/2026,Cafe,-5.00\n'.repeat(50_001);
   await assert.rejects(parseStatementAny(csv, 'account'), /more than 50,000 transactions/);
+});
+
+test('an OFX file with too many transactions is refused before it is scanned', async () => {
+  const block = '<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20260105</DTPOSTED><TRNAMT>-5.00</TRNAMT><NAME>Cafe</NAME><FITID>1</FITID></STMTTRN>';
+  await assert.rejects(parseStatementAny(block.repeat(50_002), 'account'), /more than 50,000 transactions/);
+});
+
+test('a PDF over the decoded size cap is refused before it is parsed', async () => {
+  const oversized = Buffer.alloc(5_502_593, 0x20).toString('base64');
+  await assert.rejects(pdfPayloadToCsv(`${PDF_PREFIX}${oversized}`), /more than 5\.25 MiB/);
 });
 
 test('a sync skips absurd amounts and cuts overlong names', async (t) => {

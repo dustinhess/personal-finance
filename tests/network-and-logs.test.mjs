@@ -61,7 +61,7 @@ test('a SimpleFIN name that leads to a private address is never contacted', asyn
   const store = await createStore(t);
   let address;
   t.mock.method(globalThis, 'fetch', async () => Response.json({ accounts: [] }));
-  t.mock.method(dns.promises, 'lookup', async () => [{ address: '203.0.113.10', family: 4 }, address]);
+  t.mock.method(dns.promises, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }, address]);
   for (const [ip, family] of [['10.0.0.5', 4], ['127.0.0.1', 4], ['169.254.169.254', 4], ['::1', 6], ['fd00::5', 6], ['::ffff:c0a8:105', 6], ['64:ff9b::a00:5', 6]]) {
     address = { address: ip, family };
     await assert.rejects(syncSimpleFinConnection(store, 'item', url), /local or private network/, ip);
@@ -82,7 +82,7 @@ test('a failed claim does not repeat what the server answered', async (t) => {
 });
 
 test('SimpleFIN uses the checked addresses for HTTPS and never follows redirects', async t => {
-  const addresses = [{ address: '203.0.113.10', family: 4 }, { address: '2001:4860:4860::8888', family: 6 }];
+  const addresses = [{ address: '93.184.216.34', family: 4 }, { address: '2001:4860:4860::8888', family: 6 }];
   const lookup = t.mock.method(dns.promises, 'lookup', async () => addresses);
   const request = t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 302 }));
   const claim = token('https://bridge.example.org/claim/x');

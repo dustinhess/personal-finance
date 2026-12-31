@@ -114,6 +114,7 @@ import { usePhone } from './usePhone.js';
 import { PopMenu } from './components/PopMenu.js';
 import { BottomNav, PHONE_ORDER, SECTIONS } from './components/BottomNav.js';
 import { TabArranger } from './components/TabArranger.js';
+import { PullToRefresh } from './components/PullToRefresh.js';
 
 const SPENDING_PERIODS = ['this_month', 'last_month', '30d', '60d', '90d', 'ytd', '12m'] as const;
 const NW_PERIODS = ['30d', '90d', 'ytd', '1y', 'all'] as const;
@@ -934,6 +935,31 @@ export const AppView: React.FC = () => {
     },
     [callServerTool, notify],
   );
+
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  // Refresh stale dashboard data when the installed PWA returns from the background.
+  useEffect(() => {
+    if (!connected || !canManagePasskeys) return;
+    let lastRefreshAt = 0;
+    const refreshOnResume = () => {
+      if (document.visibilityState !== 'visible' || busyRef.current) return;
+      const now = Date.now();
+      if (now - lastRefreshAt < 2_000) return;
+      lastRefreshAt = now;
+      void fetchDashboard(periodDaysRef.current);
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) refreshOnResume();
+    };
+    document.addEventListener('visibilitychange', refreshOnResume);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshOnResume);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [connected, canManagePasskeys, fetchDashboard]);
 
   // Mutations often return a default rolling dashboard. Never install that
   // response under a calendar, custom, account or fixed Safe-to-Pay selection.
@@ -2245,6 +2271,7 @@ export const AppView: React.FC = () => {
 
   return (
     <div className="pf-shell">
+      <PullToRefresh onRefresh={() => fetchDashboard(periodDaysRef.current)} disabled={busy} />
       {/* Header */}
       <header className="pf-header">
         {!isPhone && <div className="pf-header-util">

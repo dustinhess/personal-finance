@@ -75,6 +75,21 @@ function safeDecodeParam(raw: string): string {
   }
 }
 
+/**
+ * The client IP for rate limiting. Behind a reverse proxy every request shares
+ * the proxy's socket address, so only when PF_TRUST_PROXY=1 is the first
+ * X-Forwarded-For entry trusted — otherwise that header is attacker-controlled
+ * and would let one client evade the limits by rotating it.
+ */
+function resolveClientIp(req: IncomingMessage): string {
+  if (process.env.PF_TRUST_PROXY === '1') {
+    const forwarded = req.headers['x-forwarded-for'];
+    const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return req.socket.remoteAddress ?? 'unknown';
+}
+
 function recordBoundedRate(map: Map<string, number[]>, ip: string, now: number, windowMs: number): number[] {
   const existing = (map.get(ip) ?? []).filter((t) => now - t < windowMs);
   if (existing.length === 0) map.delete(ip);
@@ -1988,7 +2003,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         throw new HttpStatusError(400, 'Malformed request URL.');
       }
       const pathname = url.pathname;
-      const clientIp = req.socket.remoteAddress ?? 'unknown';
+      const clientIp = resolveClientIp(req);
 
       res.setHeader('Referrer-Policy', 'no-referrer');
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -2577,6 +2592,9 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
         const mcpMode = bearer && MCP_KEY_PATTERN.test(bearer)
           ? options.store.useMcpKey(hashMcpKey(bearer), now)
           : null;
+        // A good key clears the IP's earlier misses, so stray typos do not lock out
+        // every client behind a shared address for a whole minute.
+        if (mcpMode) mcpFailuresByIp.delete(clientIp);
         if (!mcpMode) {
           failures.push(now);
           mcpFailuresByIp.set(clientIp, failures);

@@ -585,4 +585,84 @@ for (const theme of ['light', 'dark']) {
     await page.getByText(/did not (report verifying|verify) you.*so the setting was not changed/).waitFor();
     assert.equal(await page.getByLabel('Lock when idle').inputValue(), '30');
   });
+
+  test(`pull-to-refresh reloads dashboard data on mobile touch (${theme})`, async (t) => {
+    const { origin } = await startServer(t);
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    t.after(() => browser.close());
+    const context = await browser.newContext({
+      colorScheme: theme,
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto(origin);
+    await addAuthenticator(page);
+    await page.getByRole('button', { name: 'Create passkey & sign in' }).click();
+    const frame = page.frameLocator('#app-frame');
+    await frame.getByRole('heading', { name: 'Personal Finance' }).waitFor();
+
+    let dashboardCalls = 0;
+    page.on('request', (req) => {
+      if (req.url().endsWith('/api/tool') && req.method() === 'POST') {
+        try {
+          const body = JSON.parse(req.postData() || '{}');
+          if (body.name === 'app_get_dashboard') dashboardCalls += 1;
+        } catch { /* ignore non-JSON */ }
+      }
+    });
+
+    const ptr = frame.locator('.pf-ptr');
+    const dispatchTouch = (type, x, y) =>
+      frame.locator('.pf-header').evaluate((el, { type, x, y }) => {
+        const touch = new Touch({ identifier: 1, target: el, clientX: x, clientY: y, pageX: x, pageY: y });
+        const touches = type === 'touchend' || type === 'touchcancel' ? [] : [touch];
+        el.dispatchEvent(new TouchEvent(type, {
+          bubbles: true, cancelable: true, touches, targetTouches: touches, changedTouches: [touch],
+        }));
+      }, { type, x, y });
+
+    // Short pull shows "Pull to refresh" without firing a refresh on release.
+    const callsBeforeShort = dashboardCalls;
+    await dispatchTouch('touchstart', 195, 140);
+    await dispatchTouch('touchmove', 195, 190);
+    assert.equal(await ptr.getAttribute('data-ptr-state'), 'pulling');
+    await dispatchTouch('touchend', 195, 190);
+    assert.equal(await ptr.getAttribute('data-ptr-state'), 'idle');
+    assert.equal(dashboardCalls, callsBeforeShort);
+
+    // Pull past the threshold shows "Release to refresh" and reloads on release.
+    const callsBeforeRefresh = dashboardCalls;
+    await dispatchTouch('touchstart', 195, 140);
+    await dispatchTouch('touchmove', 195, 290);
+    assert.equal(await ptr.getAttribute('data-ptr-state'), 'ready');
+    mkdirSync(SHOTS, { recursive: true });
+    await page.screenshot({ path: join(SHOTS, `pwa-pull-to-refresh-${theme}.png`) });
+    await dispatchTouch('touchend', 195, 290);
+    await expectPoll(() => dashboardCalls > callsBeforeRefresh, 'pull-to-refresh should call app_get_dashboard');
+    await frame.locator('.pf-ptr[data-ptr-state="idle"]').waitFor();
+
+    // Pulling while scrolled down must not trigger a refresh.
+    const callsBeforeScrolled = dashboardCalls;
+    await frame.locator('body').evaluate(() => { window.scrollTo(0, 120); });
+    await dispatchTouch('touchstart', 195, 140);
+    await dispatchTouch('touchmove', 195, 290);
+    assert.equal(await ptr.getAttribute('data-ptr-state'), 'idle');
+    await dispatchTouch('touchend', 195, 290);
+    assert.equal(dashboardCalls, callsBeforeScrolled);
+
+    // Returning from the background (visibilitychange) refreshes stale data automatically.
+    const callsBeforeResume = dashboardCalls;
+    await frame.locator('body').evaluate(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expectPoll(() => dashboardCalls > callsBeforeResume, 'visibilitychange should call app_get_dashboard');
+
+    assert.deepEqual(errors, []);
+  });
 }

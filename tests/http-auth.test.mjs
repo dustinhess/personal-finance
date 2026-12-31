@@ -7,7 +7,7 @@ import { createStore, load } from './load.mjs';
 
 const { createMcpKey } = await load('src/server/mcpKeys.ts');
 const { buildCsp, startHttpServer } = await load('src/server/httpServer.ts');
-const { forwardJsonRpcLine, extractJsonRpcMessages } = await load('src/server/remoteProxy.ts');
+const { forwardJsonRpcLine, extractJsonRpcMessages, MAX_PROXY_MESSAGE_BYTES } = await load('src/server/remoteProxy.ts');
 const { WebAuthManager, resolveWebAuthConfig, hashInviteToken, MAX_PENDING_CHALLENGES } = await load('src/server/webAuth.ts');
 
 function inviteSecret(url) {
@@ -490,6 +490,68 @@ test('proxy returns a correlated error after a dropped response or invalid gatew
   }
   assert.deepEqual(await forwardJsonRpcLine('{"jsonrpc":"2.0","method":"notifications/initialized"}',
     config, async () => new Response(null, { status: 202 })), []);
+});
+
+test('PF_TRUST_PROXY decides whether X-Forwarded-For separates rate-limit buckets', async (t) => {
+  const previous = process.env.PF_TRUST_PROXY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PF_TRUST_PROXY;
+    else process.env.PF_TRUST_PROXY = previous;
+  });
+  const hit = async (base, xff) => (await fetch(`${base}/auth/login/options`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:3847', ...(xff ? { 'X-Forwarded-For': xff } : {}) },
+    body: '{}',
+  })).status;
+
+  process.env.PF_TRUST_PROXY = '1';
+  const trusted = await startAuthServer(t);
+  let status;
+  for (let i = 0; i < 61; i++) status = await hit(`http://127.0.0.1:${trusted.started.port}`, '198.51.100.10');
+  assert.equal(status, 429);
+  assert.notEqual(await hit(`http://127.0.0.1:${trusted.started.port}`, '198.51.100.11'), 429);
+
+  delete process.env.PF_TRUST_PROXY;
+  const untrusted = await startAuthServer(t);
+  for (let i = 0; i < 60; i++) await hit(`http://127.0.0.1:${untrusted.started.port}`, i % 2 ? '198.51.100.10' : '198.51.100.11');
+  assert.equal(await hit(`http://127.0.0.1:${untrusted.started.port}`, '198.51.100.12'), 429);
+});
+
+test('a successful /mcp request clears earlier failures from the same address', async (t) => {
+  const store = await createStore(t);
+  const { key: mcpToken } = createMcpKey(store, 'FailureClear', 'readonly');
+  const started = await startHttpServer({
+    store,
+    createMcpServer: () => makeTestMcpServer(store),
+    appHtmlPath: join(root, 'dist/app.html'),
+    assetsDir: join(root, 'assets'),
+    host: '127.0.0.1',
+    port: 0,
+    authConfig: { rpId: 'localhost', origin: 'http://localhost:3847', sessionSecret: randomBytes(32).toString('hex'), sessionDays: 90 },
+    logStartup: () => {},
+  });
+  t.after(() => started.close());
+  const base = `http://127.0.0.1:${started.port}`;
+  const call = async (token) => (await fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+  })).status;
+  for (let i = 0; i < 19; i++) assert.equal(await call('pfk_' + 'x'.repeat(43)), 401);
+  assert.equal(await call(mcpToken), 200);
+  for (let i = 0; i < 19; i++) assert.equal(await call('pfk_' + 'x'.repeat(43)), 401);
+  assert.equal(await call(mcpToken), 200);
+});
+
+test('proxy returns a correlated error instead of buffering an oversized remote response', async () => {
+  const config = { url: 'https://finance.example.org/mcp', token: randomBytes(32).toString('hex') };
+  const request = JSON.stringify({ jsonrpc: '2.0', method: 'tools/list', id: 21 });
+  const [line] = await forwardJsonRpcLine(request, config, async () =>
+    new Response('x'.repeat(MAX_PROXY_MESSAGE_BYTES + 1), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  const parsed = JSON.parse(line);
+  assert.equal(parsed.id, 21);
+  assert.ok(parsed.error);
+  assert.ok(!line.includes(config.token));
 });
 
 async function startAuthServer(t, extra = {}) {

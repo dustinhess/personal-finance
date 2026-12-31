@@ -291,6 +291,14 @@ if (isRemote) {
   };
 }
 
+// Plain stdio has no session or bearer scope, and a tools/call from the dashboard
+// iframe (via an MCP Apps host) is indistinguishable from one from the model on
+// that transport, so app-only tools stay enabled here: hiding them from the model
+// relies on the host enforcing `visibility: ['app']`, as MCP Apps hosts do. Where
+// the server does have an identity — the /mcp bearer scope above and the PWA
+// session/readonly allowlist — app-only tools are enforced server-side instead.
+// Treat a stdio client as trusted local access, like shell access to the host.
+
 // ---------------------------------------------------------------------------
 // MCP App HTML Resource (`ui://personal-finance/app.html`)
 // ---------------------------------------------------------------------------

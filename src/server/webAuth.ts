@@ -774,7 +774,9 @@ export class WebAuthManager {
       userID: uniqueUserId,
       userName: safeLabel,
       userDisplayName: safeLabel,
-      attestationType: 'none',
+      // Direct attestation binds the credential to the authenticator model that created it,
+      // so a rogue or swapped authenticator cannot silently take over a new passkey.
+      attestationType: 'direct',
       excludeCredentials: existing.map((c) => ({
         id: c.credentialId,
         transports: c.transports as AuthenticatorTransport[],

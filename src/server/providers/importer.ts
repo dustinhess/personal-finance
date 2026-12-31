@@ -345,6 +345,11 @@ function parseOfxStatement(content: string, accountId: string): StatementImportR
   const balanceDate = ledgerMatch ? parseDateString(readOfxTag(ledgerMatch[1], 'DTASOF')) : null;
 
   const blocks = content.split(/<STMTTRN>/i).slice(1);
+  // Fail before scanning a file that cannot fit the row cap, instead of
+  // building an unbounded transactions array first.
+  if (blocks.length > MAX_STATEMENT_ROWS + 1) {
+    throw new Error(`The statement has more than ${MAX_STATEMENT_ROWS.toLocaleString('en-US')} transactions. Export a shorter date range and retry.`);
+  }
   const seenKeys = new Map<string, number>();
   const seenFitIds = new Map<string, number>();
 
@@ -524,7 +529,9 @@ function parseCsvStatement(
   invertCreditCardSigns: boolean,
 ): StatementImportResult {
   const delimiter = sniffDelimiter(content);
-  const rows = parseCsvRows(content, delimiter);
+  // Cap the parsed rows up front (header plus slack, so a file at the transaction
+  // cap still reaches parseStatementAny's check instead of being silently cut).
+  const rows = parseCsvRows(content, delimiter, MAX_STATEMENT_ROWS + 2);
   const readDate = (cell: string, dayFirst = false) => parseDateString(normalizeLocaleCell(cell, delimiter), dayFirst);
   const readMoney = (cell: string) => parseMoney(normalizeLocaleCell(cell, delimiter));
   if (rows.length === 0) {
