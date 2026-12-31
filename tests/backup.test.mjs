@@ -32,10 +32,11 @@ test('backup restores WAL data and key, rejects incorrect passphrases and saves 
   const pass = join(dir, 'pass');
   const opts = {stdio: 'pipe', env: {...process.env, HOME: dir}};
   store.setSetting('test', 'from WAL');
+  store.setSetting('web_session_secret', 'ab'.repeat(32));
   writeFileSync(pass, 'temporary test secret');
   execFileSync('bash', ['backup.sh', '--data-dir', dir, '--out', archive, '--passphrase-file', pass], opts);
   const members = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' }).trim().split('\n');
-  assert.ok(members.includes('restore.sh'), 'archive should include restore.sh');
+  assert.ok(!members.includes('restore.sh'), 'a script inside an unauthenticated archive must not be offered to run');
   mkdirSync(dest);
   const key = join(dest, '.master.key');
   writeFileSync(key, 'a'.repeat(64));
@@ -57,6 +58,8 @@ test('backup restores WAL data and key, rejects incorrect passphrases and saves 
   const restored = new FinanceStore(dest);
   try {
     assert.equal(restored.getSetting('test'), 'from WAL');
+    assert.equal(restored.getSetting('web_session_secret'), null);
+    assert.ok(!readFileSync(join(dest, 'finance.db')).includes('ab'.repeat(32)), 'no leftover copy in free pages');
   } finally {
     restored.db.close();
   }

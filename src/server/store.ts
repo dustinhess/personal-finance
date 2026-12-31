@@ -8666,16 +8666,21 @@ export class FinanceStore {
         | undefined;
       if (!target) return false;
       this.db.prepare('DELETE FROM mcp_keys WHERE created_by = ?').run(credentialId);
-      if (target.role === 'owner') this.db.exec('DELETE FROM mcp_keys WHERE created_by IS NULL');
+      if (target.role === 'owner') {
+        this.db.exec('DELETE FROM mcp_keys WHERE created_by IS NULL');
+        // Invites do not record their creator, so any owner may have made a pending one.
+        this.db.exec('DELETE FROM webauthn_invites WHERE used_at IS NULL');
+      }
       this.db.prepare('DELETE FROM webauthn_credentials WHERE credential_id = ?').run(credentialId);
       return true;
     });
   }
 
-  /** "Sign out all devices": ends every session and revokes every MCP key. */
+  /** "Sign out all devices": ends every session, revokes every MCP key and cancels pending invite links. */
   public revokeAllAccess(epochSetting: string): void {
     this.runInTransaction(() => {
       this.db.exec('DELETE FROM mcp_keys');
+      this.db.exec('DELETE FROM webauthn_invites WHERE used_at IS NULL');
       this.setSetting(epochSetting, String(Number(this.getSetting(epochSetting) || 0) + 1));
     });
   }

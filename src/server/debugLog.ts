@@ -45,6 +45,9 @@ const MAX_STRING_CHARS = 2000;
 const MAX_ARRAY_ITEMS = 25;
 const MAX_OBJECT_KEYS = 60;
 const MAX_DEPTH = 6;
+const MAX_KEY_CHARS = 100;
+const MAX_TOOL_NAME_CHARS = 100;
+const MAX_DETAILS_CHARS = 16_000;
 
 // ---------------------------------------------------------------------------
 // Redaction
@@ -144,7 +147,9 @@ export function redactValue(value: unknown, maxString = MAX_STRING_CHARS, depth 
     const entries = Object.entries(value as Record<string, unknown>);
     // {name: 'password', value: 'abc'} splits the secret's label and value across two fields.
     const splitSecret = entries.some(([k, v]) => NAME_KEYS.has(k.toLowerCase()) && isSecretLabel(v));
-    for (const [k, v] of entries.slice(0, MAX_OBJECT_KEYS)) {
+    for (const [rawKey, v] of entries.slice(0, MAX_OBJECT_KEYS)) {
+      // Callers choose key names, so they need a length limit too.
+      const k = rawKey.length > MAX_KEY_CHARS ? `${rawKey.slice(0, MAX_KEY_CHARS)}…` : rawKey;
       if (splitSecret && VALUE_KEYS.has(k.toLowerCase()) && v !== null && v !== undefined && v !== '') {
         out[k] = '[redacted]';
       } else if (k === OMITTED_KEY) {
@@ -161,6 +166,12 @@ export function redactValue(value: unknown, maxString = MAX_STRING_CHARS, depth 
     return out;
   }
   return String(value);
+}
+
+/** Caps one entry's details, so the 2000-entry ring also has a size limit. */
+function boundDetails(details: unknown): unknown {
+  const size = details === undefined ? 0 : (JSON.stringify(details)?.length ?? 0);
+  return size > MAX_DETAILS_CHARS ? `[details omitted, ${size} chars]` : details;
 }
 
 /** host + path of a URL with credentials, secret query values and token-like path parts removed. */
@@ -251,8 +262,9 @@ export class DebugLog {
       if (durationMs !== undefined && Number.isFinite(durationMs)) {
         entry.durationMs = Math.round(durationMs);
       }
-      if (details !== undefined) entry.details = redactValue(details);
-      this.entries.push(entry);
+      if (details !== undefined) entry.details = boundDetails(redactValue(details));
+      // Copy through JSON: a sliced string can otherwise keep its whole request body in memory.
+      this.entries.push(JSON.parse(JSON.stringify(entry)) as DebugLogEntry);
       if (this.entries.length > MAX_ENTRIES) {
         this.entries.splice(0, this.entries.length - MAX_ENTRIES);
       }
@@ -343,7 +355,7 @@ export class DebugLog {
           typeof e.message === 'string'
         ) {
           // Re-scrub in case the file predates a redaction rule.
-          parsed.push({ ...e, message: scrubText(e.message), details: redactValue(e.details) });
+          parsed.push({ ...e, message: scrubText(e.message), details: boundDetails(redactValue(e.details)) });
         }
       } catch {
         // skip a torn line
@@ -406,7 +418,8 @@ export function installToolCallLogging(server: McpServer, log: DebugLog): void {
       | { isError?: boolean; content?: Array<{ text?: string }> }
       | undefined;
     const handled = typeof extra === 'object' && extra !== null && reachedCallback.has(extra);
-    const name = String(request?.params?.name ?? 'unknown');
+    const rawName = String(request?.params?.name ?? 'unknown');
+    const name = rawName.length > MAX_TOOL_NAME_CHARS ? `${rawName.slice(0, MAX_TOOL_NAME_CHARS)}…` : rawName;
     if (!handled && result?.isError && !UNLOGGED_TOOLS.has(name)) {
       log.record(
         'warn',

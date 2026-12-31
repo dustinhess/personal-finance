@@ -25,7 +25,7 @@ const REPORT_INPUT = {
   kind: z.enum(['monthly', 'year']),
   month: z
     .string()
-    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Expected month in YYYY-MM format')
+    .regex(/^(19[7-9]\d|2[01]\d\d)-(0[1-9]|1[0-2])$/, 'Expected month in YYYY-MM format, 1970 or later')
     .optional(),
   year: z.number().int().min(1970).max(2200).optional(),
   expectedMode: z.enum(['live', 'demo']).optional(),

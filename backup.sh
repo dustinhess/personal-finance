@@ -168,6 +168,11 @@ if [[ -n "$VOLUME" ]]; then
     const db = new DatabaseSync('/data/finance.db');
     db.exec('PRAGMA busy_timeout = 10000');
     db.prepare('VACUUM INTO ?').run('/tmp/snapshot.db');
+    const copy = new DatabaseSync('/tmp/snapshot.db');
+    if (copy.prepare(\"SELECT 1 FROM sqlite_master WHERE name = 'settings'\").get()) {
+      copy.exec(\"PRAGMA secure_delete = ON; DELETE FROM settings WHERE key = 'web_session_secret'; VACUUM\");
+    }
+    copy.close();
     const row = new DatabaseSync('/tmp/snapshot.db', { readOnly: true }).prepare('PRAGMA integrity_check').get();
     if (!row || row.integrity_check !== 'ok') throw new Error('SQLite integrity check failed');
     process.stdout.write(require('node:fs').readFileSync('/tmp/snapshot.db'));
@@ -177,6 +182,12 @@ elif command -v node >/dev/null 2>&1; then
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(process.argv[1], { readOnly: true });
     db.prepare('VACUUM INTO ?').run(process.argv[2]);
+    // The sign-in signing key stays out of backups; the server makes a new one after a restore.
+    const copy = new DatabaseSync(process.argv[2]);
+    if (copy.prepare(\"SELECT 1 FROM sqlite_master WHERE name = 'settings'\").get()) {
+      copy.exec(\"PRAGMA secure_delete = ON; DELETE FROM settings WHERE key = 'web_session_secret'; VACUUM\");
+    }
+    copy.close();
     const check = new DatabaseSync(process.argv[2], { readOnly: true });
     const row = check.prepare('PRAGMA integrity_check').get();
     if (!row || row.integrity_check !== 'ok') {
@@ -186,6 +197,9 @@ elif command -v node >/dev/null 2>&1; then
 elif command -v sqlite3 >/dev/null 2>&1; then
   ESCAPED_STAGED_DB="${STAGED_DB//\'/\'\'}"
   sqlite3 "$DB_PATH" ".backup '$ESCAPED_STAGED_DB'"
+  if [[ -n "$(sqlite3 "$STAGED_DB" "SELECT 1 FROM sqlite_master WHERE name = 'settings';")" ]]; then
+    sqlite3 "$STAGED_DB" "PRAGMA secure_delete = ON; DELETE FROM settings WHERE key = 'web_session_secret'; VACUUM;" >/dev/null
+  fi
   INTEGRITY="$(sqlite3 "$STAGED_DB" "PRAGMA integrity_check;" | head -n 1)"
   if [[ "$INTEGRITY" != "ok" ]]; then
     echo "Error: SQLite integrity check failed: $INTEGRITY" >&2
@@ -278,12 +292,6 @@ FILES_TO_PACK=("finance.db" "manifest.json")
 if [[ "$KEY_INCLUDED" == "true" ]]; then
   FILES_TO_PACK+=("master.key.enc")
 fi
-if [[ -f "$SCRIPT_DIR/restore.sh" ]]; then
-  cp "$SCRIPT_DIR/restore.sh" "$STAGE_DIR/restore.sh"
-  chmod 700 "$STAGE_DIR/restore.sh"
-  FILES_TO_PACK+=("restore.sh")
-fi
-
 tar -czf "$OUT_PATH" -C "$STAGE_DIR" "${FILES_TO_PACK[@]}"
 chmod 600 "$OUT_PATH"
 

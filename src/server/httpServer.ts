@@ -1785,10 +1785,10 @@ function buildPwaHostHtml(): string {
           setMsg(modalNotice, '');
           try {
             const label = inviteLabel.value.trim() || 'Owner Passkey';
-            const { challengeId, options } = await apiJson('/auth/register/options', {
+            const { challengeId, options } = await withStepUp(() => apiJson('/auth/register/options', {
               method: 'POST',
               body: JSON.stringify({ label, role: 'owner' }),
-            });
+            }));
             const cred = await navigator.credentials.create({ publicKey: toCreationOptions(options) });
             if (!cred) throw new Error('Passkey creation was cancelled.');
             await apiJson('/auth/register/verify', {
@@ -2144,7 +2144,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
           role: body.role,
         });
         if (!gate.ok) {
-          sendJson(res, gate.status, { error: gate.error });
+          sendJson(res, gate.status, { error: gate.error, stepUpRequired: gate.stepUpRequired });
           return;
         }
         const started = await webAuth.beginRegistration({

@@ -43,13 +43,16 @@ function round2(n: number): number {
 }
 
 export function monthKeyOf(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  return `${String(d.getFullYear()).padStart(4, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
 /** Month key shifted by `delta` months (negative = earlier). */
 export function shiftMonth(monthKey: string, delta: number): string {
   const [y, m] = monthKey.split('-').map(Number);
-  return monthKeyOf(new Date(y, m - 1 + delta, 1));
+  // setFullYear, unlike the Date constructor, does not read years 0-99 as 1900-1999.
+  const d = new Date(2000, 0, 1);
+  d.setFullYear(y, m - 1 + delta, 1);
+  return monthKeyOf(d);
 }
 
 /** First and last calendar day (YYYY-MM-DD) of a month key. */

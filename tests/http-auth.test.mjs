@@ -976,6 +976,40 @@ test('step-up is required to disable active security settings and for privileged
   assert.equal((await call('/auth/passkeys/owner2', 'DELETE')).status, 200);
 });
 
+test('adding an owner passkey needs a recent step-up when UV is on', async (t) => {
+  const { store, started, base, origin } = await startAuthServer(t);
+  const auth = started.webAuth;
+  const token = auth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' });
+  const add = () => fetch(`${base}/auth/register/options`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: `pf_session=${token}` },
+    body: JSON.stringify({ label: 'Second', role: 'owner' }),
+  });
+  assert.equal((await add()).status, 200);
+  store.setSetting('signin_require_uv', 'true');
+  const refused = await add();
+  assert.equal(refused.status, 403);
+  assert.equal((await refused.json()).stepUpRequired, true);
+  auth.recordStepUp(auth.verifySessionToken(token).sid);
+  assert.equal((await add()).status, 200);
+});
+
+test('removing an owner or signing out everywhere cancels pending invite links', async (t) => {
+  const { store, started } = await startAuthServer(t);
+  const auth = started.webAuth;
+  const pending = () => auth.createInvite('Guest', 'owner').url.split('enroll=')[1];
+  store.saveWebAuthnCredential({ credentialId: 'owner2', label: 'Owner 2', counter: 0, publicKey: 'test', transports: [], role: 'owner' });
+  const first = pending();
+  assert.equal(auth.deletePasskey('owner2').ok, true);
+  assert.equal(auth.inspectInvite(first).ok, false);
+
+  const second = pending();
+  const cookie = auth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' });
+  auth.revokeAllAccess();
+  assert.equal(auth.inspectInvite(second).ok, false);
+  assert.equal(auth.verifySessionToken(cookie), null);
+});
+
 test('unauthenticated /auth/login/options is rate-limited per IP', async (t) => {
   const { base, origin } = await startAuthServer(t);
   let lastStatus = 200;

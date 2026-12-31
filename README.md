@@ -189,7 +189,7 @@ A bind mount instead of a named volume must be writable by the container user (U
 
 Under **Manage Access → People Access** in the header, owners can create one-time enrollment links (valid for 1 hour, 24 hours or 7 days) that grant **Owner** or **Read-only** rights. Read-only users can view data but cannot change anything. **Remove** on a passkey ends its sessions and revokes the MCP keys it created, **Revoke** cancels a link that has not been used, and both ask for a second tap. The last owner passkey cannot be removed. To add a passkey for yourself, choose **Add passkey on this device**.
 
-**Require passkey verification at sign-in (off by default).** In **Manage Access → Sign-in security**, owners can require all passkeys to report user verification during registration and sign-in. Turning this on or off requires proof from your current passkey, and when it is on, creating owner invites, creating or rotating Read / Write MCP keys, and removing owner passkeys also require recent passkey confirmation. Existing sessions stay signed in. Earlier versions’ retired verification setting is ignored. Check that everyone has a compatible passkey before enabling it, including read-only users.
+**Require passkey verification at sign-in (off by default).** In **Manage Access → Sign-in security**, owners can require all passkeys to report user verification during registration and sign-in. Turning this on or off requires proof from your current passkey, and when it is on, creating owner invites, adding an owner passkey, creating or rotating Read / Write MCP keys, and removing owner passkeys also require recent passkey confirmation. Existing sessions stay signed in. Earlier versions’ retired verification setting is ignored. Check that everyone has a compatible passkey before enabling it, including read-only users.
 
 **Lock when idle (30 minutes by default).** Owners can select 5, 15 or 30 minutes, or Off. Upgrades preserve saved choices, including Off. The server blocks dashboard data and `/app` when the session locks, and stops refreshing the session cookie until unlocked. Unlocking restores your place. Taps, typing and scrolling postpone the lock. Background refreshes do not. The lock covers both roles and leaves MCP clients unaffected.
 
@@ -201,7 +201,7 @@ If you lose access to a compatible passkey, run this on the host to turn off the
 podman exec personal-finance node dist/server.mjs --disable-user-verification --data-dir=/data
 ```
 
-Signing out revokes that session on the server, so a copied session cookie stops working too. **Sign out all devices** revokes every session and every MCP key.
+Signing out revokes that session on the server, so a copied session cookie stops working too. **Sign out all devices** revokes every session and every MCP key, cancels pending invite links and replaces the session signing key (unless `PF_SESSION_SECRET` sets it). Removing an owner passkey also cancels pending invite links.
 
 ### Locked out? Reset sign-in
 
@@ -241,9 +241,9 @@ bash restore.sh ~/Backups/personal-finance/personal-finance-backup-YYYYMMDD-HHMM
 podman start personal-finance
 ```
 
-With the systemd unit, use `systemctl --user stop personal-finance` and `start` instead. On a new computer, take the script out of the archive with `tar -xzf <archive> restore.sh`, run the same restore command before starting the app for the first time, then open it at the same address so your passkey still works.
+With the systemd unit, use `systemctl --user stop personal-finance` and `start` instead. On a new computer, get the script from the app image with `podman run --rm --entrypoint cat ghcr.io/dustinhess/personal-finance:latest /app/restore.sh > restore.sh` (never run a script found inside a backup archive), run the same restore command before starting the app for the first time, then open it at the same address so your passkey still works.
 
-The archive is **not encrypted**. Anyone who has it can read your financial records. The passphrase protects only the exported master key. Store backups somewhere private. If you use Docker, replace `podman` with `docker`, and set `PF_ENGINE=docker` if both are installed. If you run the server without a container, or with a bind mount your user can read, pass `--data-dir <dir>` instead of `--volume`. Run either script with `--help` for the other options. On macOS without a container, the master key is kept in the Keychain under the service `personal-finance`; if your key is stored under another name, set `PERSONAL_FINANCE_KEYCHAIN_SERVICE` to it for the server and both scripts.
+Backups leave out the key that signs sign-in sessions, so everyone signs in again after a restore. The archive is **not encrypted**. Anyone who has it can read your financial records. The passphrase protects only the exported master key. Store backups somewhere private. If you use Docker, replace `podman` with `docker`, and set `PF_ENGINE=docker` if both are installed. If you run the server without a container, or with a bind mount your user can read, pass `--data-dir <dir>` instead of `--volume`. Run either script with `--help` for the other options. On macOS without a container, the master key is kept in the Keychain under the service `personal-finance`; if your key is stored under another name, set `PERSONAL_FINANCE_KEYCHAIN_SERVICE` to it for the server and both scripts.
 
 ## Features
 

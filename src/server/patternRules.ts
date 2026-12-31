@@ -18,6 +18,7 @@
  */
 
 import type { DatabaseSync } from 'node:sqlite';
+import vm from 'node:vm';
 import { categorizeMerchant } from './providers/importer.js';
 
 export type PatternMatchMode = 'contains' | 'regex';
@@ -73,6 +74,7 @@ export interface RulePreview {
 interface CompiledRule {
   rule: PatternRule;
   test: (text: string) => boolean;
+  tooSlow?: () => boolean;
 }
 
 interface TxnRow {
@@ -100,6 +102,44 @@ const MAX_UNBOUNDED_REPEATS = 3;
 const TOO_MANY_REPEATS = 'more than 3 unbounded repeats (*, + or {n,}) can hang on long text';
 /** Regex rules only see this much of a transaction's text, bounding polynomial backtracking. */
 const MAX_REGEX_INPUT = 512;
+/** One match running this long is interrupted, and the rule stops matching. */
+const REGEX_TIMEOUT_MS = 250;
+/** Matches slower than REGEX_SLOW_MS count towards a total; past REGEX_SLOW_BUDGET_MS the rule stops. */
+const REGEX_SLOW_MS = 5;
+const REGEX_SLOW_BUDGET_MS = 1000;
+
+const regexSandbox = vm.createContext(Object.create(null)) as { re?: RegExp; text?: string };
+const regexScript = new vm.Script('re.test(text)');
+
+/**
+ * A matcher that cannot hang the server. The static check below cannot catch every slow pattern
+ * (e.g. many optional or bounded repeats, or chained alternations), so matching is time-limited.
+ * A pattern with no group and at most one repeat is cheap on capped input and runs directly.
+ */
+function timedRegex(re: RegExp): { test: (s: string) => boolean; tooSlow: () => boolean } {
+  const simple = !re.source.includes('(') && (re.source.match(/[*+?{]/g)?.length ?? 0) <= 1;
+  let slowMs = 0;
+  const tooSlow = () => slowMs >= REGEX_SLOW_BUDGET_MS;
+  const test = (s: string) => {
+    if (simple) return re.test(s);
+    if (tooSlow()) return false;
+    regexSandbox.re = re;
+    regexSandbox.text = s;
+    const start = performance.now();
+    try {
+      const matched = regexScript.runInContext(regexSandbox as vm.Context, { timeout: REGEX_TIMEOUT_MS }) as boolean;
+      const ms = performance.now() - start;
+      if (ms > REGEX_SLOW_MS) slowMs += ms;
+      return matched;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err;
+      slowMs = REGEX_SLOW_BUDGET_MS;
+      console.warn('[personal-finance] A regex category rule was too slow and is being skipped. Edit or delete it.');
+      return false;
+    }
+  };
+  return { test, tooSlow };
+}
 
 /**
  * Returns why a regex could backtrack catastrophically (ReDoS), or null if it looks safe.
@@ -257,7 +297,9 @@ function compile(rule: PatternRule): CompiledRule {
         re = null;
       }
     }
-    return { rule, test: (s) => (re ? re.test(s.slice(0, MAX_REGEX_INPUT)) : false) };
+    if (!re) return { rule, test: () => false };
+    const timed = timedRegex(re);
+    return { rule, test: (s) => timed.test(s.slice(0, MAX_REGEX_INPUT)), tooSlow: timed.tooSlow };
   }
   const needle = text.toLowerCase();
   return { rule, test: (s) => s.toLowerCase().includes(needle) };
@@ -555,6 +597,7 @@ export class PatternRuleService {
 
   private run(isDemo: number, write: boolean, draft: PatternRuleInput | undefined, sampleLimit: number): RulePreview {
     let rules = this.compiled(isDemo);
+    let draftCompiled: CompiledRule | undefined;
     if (draft) {
       validatePatternRule(draft);
       const draftRule: PatternRule = {
@@ -570,6 +613,7 @@ export class PatternRuleService {
       };
       const idx = rules.findIndex((c) => c.rule.ruleId === draftRule.ruleId);
       const compiledDraft = compile(draftRule);
+      draftCompiled = compiledDraft;
       rules = idx >= 0 ? rules.map((c, i) => (i === idx ? compiledDraft : c)) : [...rules, compiledDraft];
       if (!draft.enabled) rules = rules.filter((c) => c !== compiledDraft);
     }
@@ -599,6 +643,9 @@ export class PatternRuleService {
       if (change.after.excluded !== change.before.excluded) result.excludeChanges++;
       if (change.after.displayName !== change.before.displayName) result.displayNameChanges++;
       if (result.samples.length < sampleLimit) result.samples.push(change);
+    }
+    if (draftCompiled?.tooSlow?.()) {
+      throw new Error('Regex rejected: it is too slow on your transactions. Simplify it.');
     }
     if (write && changes.length > 0) {
       this.runInTransaction(() => changes.forEach((c) => this.writeChange(c)));

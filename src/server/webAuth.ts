@@ -208,7 +208,8 @@ export class WebAuthManager {
   public readonly sessionTtlMs: number;
   public secureCookie: boolean;
   private readonly store: FinanceStore;
-  private readonly sessionSecret: Buffer;
+  private sessionSecret: Buffer;
+  private readonly sessionSecretFromEnv: boolean;
   private readonly challenges = new Map<string, PendingChallenge>();
   private readonly stepUpVerifiedAt = new Map<string, number>();
 
@@ -219,6 +220,7 @@ export class WebAuthManager {
     this.sessionTtlMs = config.sessionDays * 86_400_000;
     this.secureCookie = this.origin.startsWith('https://');
     this.sessionSecret = this.loadSessionSecret(config.sessionSecret);
+    this.sessionSecretFromEnv = config.sessionSecret !== undefined;
 
     if (this.store.listWebAuthnCredentials().length === 0) {
       const msg =
@@ -251,6 +253,11 @@ export class WebAuthManager {
 
   public revokeAllAccess(): void {
     this.store.revokeAllAccess(SESSION_EPOCH_SETTING);
+    // A new signing key also voids cookies forged with a key read from an old copy of the database.
+    if (!this.sessionSecretFromEnv) {
+      this.store.setSetting(SESSION_SECRET_SETTING, '');
+      this.sessionSecret = this.loadSessionSecret();
+    }
   }
 
   public hasPasskeys(): boolean {
@@ -698,7 +705,7 @@ export class WebAuthManager {
     opts?: { inviteToken?: string; role?: unknown },
   ):
     | { ok: true; role: PasskeyRole; inviteId?: string; defaultLabel?: string; firstRun?: boolean }
-    | { ok: false; status: number; error: string } {
+    | { ok: false; status: number; error: string; stepUpRequired?: boolean } {
     if (opts?.inviteToken) {
       const invite = this.inspectInvite(opts.inviteToken);
       if (!invite.ok) return invite;
@@ -716,7 +723,11 @@ export class WebAuthManager {
 
     const session = this.getSessionInfo(req);
     if (session.authenticated && session.role === 'owner' && !session.locked) {
-      return { ok: true, role: normalizePasskeyRole(opts?.role, 'owner') };
+      const role = normalizePasskeyRole(opts?.role, 'owner');
+      if (this.needsStepUpToAdd(role, session.sid)) {
+        return { ok: false, status: 403, error: 'Confirm with your passkey to continue.', stepUpRequired: true };
+      }
+      return { ok: true, role };
     }
 
     return {
@@ -724,6 +735,11 @@ export class WebAuthManager {
       status: 403,
       error: 'Passkey registration is locked. Ask an owner for a one-time enrollment link.',
     };
+  }
+
+  /** Adding an owner passkey is as powerful as an owner invite, so it needs the same step-up. */
+  private needsStepUpToAdd(role: PasskeyRole, sid: string): boolean {
+    return role === 'owner' && this.getRequireUserVerification() && !this.hasRecentStepUp(sid);
   }
 
   public async beginRegistration(
@@ -824,6 +840,9 @@ export class WebAuthManager {
       const session = this.getSessionInfo(req);
       if (!session.authenticated || session.role !== 'owner' || session.locked) {
         return { ok: false as const, status: 403, error: 'Owner access is required to add a passkey.' };
+      }
+      if (this.needsStepUpToAdd(role, session.sid)) {
+        return { ok: false as const, status: 403, error: 'Confirm with your passkey to continue.', stepUpRequired: true };
       }
       this.store.saveWebAuthnCredential(credRecord);
     }

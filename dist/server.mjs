@@ -158461,11 +158461,13 @@ function round2(n) {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 function monthKeyOf(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return `${String(d.getFullYear()).padStart(4, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 function shiftMonth(monthKey2, delta) {
   const [y, m] = monthKey2.split("-").map(Number);
-  return monthKeyOf(new Date(y, m - 1 + delta, 1));
+  const d = new Date(2e3, 0, 1);
+  d.setFullYear(y, m - 1 + delta, 1);
+  return monthKeyOf(d);
 }
 function monthBounds(monthKey2) {
   const [y, m] = monthKey2.split("-").map(Number);
@@ -161818,11 +161820,41 @@ function runMigrations(db, migrations = MIGRATIONS) {
 }
 
 // src/server/patternRules.ts
+import vm from "node:vm";
 var MAX_TAGS = 12;
 var MAX_REGEX_LENGTH = 300;
 var MAX_UNBOUNDED_REPEATS = 3;
 var TOO_MANY_REPEATS = "more than 3 unbounded repeats (*, + or {n,}) can hang on long text";
 var MAX_REGEX_INPUT = 512;
+var REGEX_TIMEOUT_MS = 250;
+var REGEX_SLOW_MS = 5;
+var REGEX_SLOW_BUDGET_MS = 1e3;
+var regexSandbox = vm.createContext(/* @__PURE__ */ Object.create(null));
+var regexScript = new vm.Script("re.test(text)");
+function timedRegex(re) {
+  const simple = !re.source.includes("(") && (re.source.match(/[*+?{]/g)?.length ?? 0) <= 1;
+  let slowMs = 0;
+  const tooSlow = () => slowMs >= REGEX_SLOW_BUDGET_MS;
+  const test = (s) => {
+    if (simple) return re.test(s);
+    if (tooSlow()) return false;
+    regexSandbox.re = re;
+    regexSandbox.text = s;
+    const start = performance.now();
+    try {
+      const matched = regexScript.runInContext(regexSandbox, { timeout: REGEX_TIMEOUT_MS });
+      const ms = performance.now() - start;
+      if (ms > REGEX_SLOW_MS) slowMs += ms;
+      return matched;
+    } catch (err) {
+      if (err.code !== "ERR_SCRIPT_EXECUTION_TIMEOUT") throw err;
+      slowMs = REGEX_SLOW_BUDGET_MS;
+      console.warn("[personal-finance] A regex category rule was too slow and is being skipped. Edit or delete it.");
+      return false;
+    }
+  };
+  return { test, tooSlow };
+}
 function unsafeRegexReason(pattern) {
   let unbounded = 0;
   const countUnbounded = (i2, len) => {
@@ -161955,7 +161987,9 @@ function compile2(rule) {
         re = null;
       }
     }
-    return { rule, test: (s) => re ? re.test(s.slice(0, MAX_REGEX_INPUT)) : false };
+    if (!re) return { rule, test: () => false };
+    const timed = timedRegex(re);
+    return { rule, test: (s) => timed.test(s.slice(0, MAX_REGEX_INPUT)), tooSlow: timed.tooSlow };
   }
   const needle = text.toLowerCase();
   return { rule, test: (s) => s.toLowerCase().includes(needle) };
@@ -162201,6 +162235,7 @@ var PatternRuleService = class {
   }
   run(isDemo, write, draft, sampleLimit) {
     let rules = this.compiled(isDemo);
+    let draftCompiled;
     if (draft) {
       validatePatternRule(draft);
       const draftRule = {
@@ -162216,6 +162251,7 @@ var PatternRuleService = class {
       };
       const idx = rules.findIndex((c) => c.rule.ruleId === draftRule.ruleId);
       const compiledDraft = compile2(draftRule);
+      draftCompiled = compiledDraft;
       rules = idx >= 0 ? rules.map((c, i) => i === idx ? compiledDraft : c) : [...rules, compiledDraft];
       if (!draft.enabled) rules = rules.filter((c) => c !== compiledDraft);
     }
@@ -162243,6 +162279,9 @@ var PatternRuleService = class {
       if (change.after.excluded !== change.before.excluded) result.excludeChanges++;
       if (change.after.displayName !== change.before.displayName) result.displayNameChanges++;
       if (result.samples.length < sampleLimit) result.samples.push(change);
+    }
+    if (draftCompiled?.tooSlow?.()) {
+      throw new Error("Regex rejected: it is too slow on your transactions. Simplify it.");
     }
     if (write && changes.length > 0) {
       this.runInTransaction(() => changes.forEach((c) => this.writeChange(c)));
@@ -168657,15 +168696,19 @@ var FinanceStore = class {
       const target = this.db.prepare("SELECT role FROM webauthn_credentials WHERE credential_id = ?").get(credentialId);
       if (!target) return false;
       this.db.prepare("DELETE FROM mcp_keys WHERE created_by = ?").run(credentialId);
-      if (target.role === "owner") this.db.exec("DELETE FROM mcp_keys WHERE created_by IS NULL");
+      if (target.role === "owner") {
+        this.db.exec("DELETE FROM mcp_keys WHERE created_by IS NULL");
+        this.db.exec("DELETE FROM webauthn_invites WHERE used_at IS NULL");
+      }
       this.db.prepare("DELETE FROM webauthn_credentials WHERE credential_id = ?").run(credentialId);
       return true;
     });
   }
-  /** "Sign out all devices": ends every session and revokes every MCP key. */
+  /** "Sign out all devices": ends every session, revokes every MCP key and cancels pending invite links. */
   revokeAllAccess(epochSetting) {
     this.runInTransaction(() => {
       this.db.exec("DELETE FROM mcp_keys");
+      this.db.exec("DELETE FROM webauthn_invites WHERE used_at IS NULL");
       this.setSetting(epochSetting, String(Number(this.getSetting(epochSetting) || 0) + 1));
     });
   }
@@ -168895,6 +168938,9 @@ var MAX_STRING_CHARS = 2e3;
 var MAX_ARRAY_ITEMS = 25;
 var MAX_OBJECT_KEYS = 60;
 var MAX_DEPTH2 = 6;
+var MAX_KEY_CHARS = 100;
+var MAX_TOOL_NAME_CHARS = 100;
+var MAX_DETAILS_CHARS = 16e3;
 var SECRET_KEY_RE = /token|secret|passw|passwd|credential|access_?url|accessurl|authorization|cookie|api_?key|apikey|auth(?:_|(?=[A-Z]|$))|setup|master_?key|private_?key|session_?id|signature/i;
 var ACCOUNT_KEY_RE = /account_?number|acct_?num|routing|(?:^|_)ssn(?:_|$)|card_?number|\biban\b|^number$/i;
 var OMITTED_KEY = "statementText";
@@ -168957,7 +169003,8 @@ function redactValue(value, maxString = MAX_STRING_CHARS, depth = 0) {
     const out = {};
     const entries = Object.entries(value);
     const splitSecret = entries.some(([k, v]) => NAME_KEYS.has(k.toLowerCase()) && isSecretLabel(v));
-    for (const [k, v] of entries.slice(0, MAX_OBJECT_KEYS)) {
+    for (const [rawKey, v] of entries.slice(0, MAX_OBJECT_KEYS)) {
+      const k = rawKey.length > MAX_KEY_CHARS ? `${rawKey.slice(0, MAX_KEY_CHARS)}\u2026` : rawKey;
       if (splitSecret && VALUE_KEYS.has(k.toLowerCase()) && v !== null && v !== void 0 && v !== "") {
         out[k] = "[redacted]";
       } else if (k === OMITTED_KEY) {
@@ -168974,6 +169021,10 @@ function redactValue(value, maxString = MAX_STRING_CHARS, depth = 0) {
     return out;
   }
   return String(value);
+}
+function boundDetails(details) {
+  const size = details === void 0 ? 0 : JSON.stringify(details)?.length ?? 0;
+  return size > MAX_DETAILS_CHARS ? `[details omitted, ${size} chars]` : details;
 }
 function sanitizeUrl(raw) {
   try {
@@ -169043,8 +169094,8 @@ var DebugLog = class {
       if (durationMs !== void 0 && Number.isFinite(durationMs)) {
         entry.durationMs = Math.round(durationMs);
       }
-      if (details !== void 0) entry.details = redactValue(details);
-      this.entries.push(entry);
+      if (details !== void 0) entry.details = boundDetails(redactValue(details));
+      this.entries.push(JSON.parse(JSON.stringify(entry)));
       if (this.entries.length > MAX_ENTRIES) {
         this.entries.splice(0, this.entries.length - MAX_ENTRIES);
       }
@@ -169115,7 +169166,7 @@ var DebugLog = class {
       try {
         const e = JSON.parse(line);
         if (typeof e.id === "number" && typeof e.ts === "string" && LOG_LEVELS.includes(e.level) && LOG_CATEGORIES.includes(e.category) && typeof e.message === "string") {
-          parsed.push({ ...e, message: scrubText(e.message), details: redactValue(e.details) });
+          parsed.push({ ...e, message: scrubText(e.message), details: boundDetails(redactValue(e.details)) });
         }
       } catch {
       }
@@ -169148,7 +169199,8 @@ function installToolCallLogging(server, log) {
     const extra = reqArgs[1];
     const result = await handler(...reqArgs);
     const handled = typeof extra === "object" && extra !== null && reachedCallback.has(extra);
-    const name = String(request?.params?.name ?? "unknown");
+    const rawName = String(request?.params?.name ?? "unknown");
+    const name = rawName.length > MAX_TOOL_NAME_CHARS ? `${rawName.slice(0, MAX_TOOL_NAME_CHARS)}\u2026` : rawName;
     if (!handled && result?.isError && !UNLOGGED_TOOLS.has(name)) {
       log.record(
         "warn",
@@ -171700,7 +171752,7 @@ function reportToHtml(report) {
 var APP_ONLY_META2 = { ui: { visibility: ["app"] } };
 var REPORT_INPUT = {
   kind: external_exports.enum(["monthly", "year"]),
-  month: external_exports.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Expected month in YYYY-MM format").optional(),
+  month: external_exports.string().regex(/^(19[7-9]\d|2[01]\d\d)-(0[1-9]|1[0-2])$/, "Expected month in YYYY-MM format, 1970 or later").optional(),
   year: external_exports.number().int().min(1970).max(2200).optional(),
   expectedMode: external_exports.enum(["live", "demo"]).optional()
 };
@@ -179263,6 +179315,7 @@ var WebAuthManager = class {
   secureCookie;
   store;
   sessionSecret;
+  sessionSecretFromEnv;
   challenges = /* @__PURE__ */ new Map();
   stepUpVerifiedAt = /* @__PURE__ */ new Map();
   constructor(store2, config2, logStartup) {
@@ -179272,6 +179325,7 @@ var WebAuthManager = class {
     this.sessionTtlMs = config2.sessionDays * 864e5;
     this.secureCookie = this.origin.startsWith("https://");
     this.sessionSecret = this.loadSessionSecret(config2.sessionSecret);
+    this.sessionSecretFromEnv = config2.sessionSecret !== void 0;
     if (this.store.listWebAuthnCredentials().length === 0) {
       const msg = `[personal-finance] No passkeys registered yet. Open ${this.origin} on your trusted LAN to create the owner passkey. Registration locks automatically afterward.`;
       (logStartup ?? console.error)(msg);
@@ -179299,6 +179353,10 @@ var WebAuthManager = class {
   }
   revokeAllAccess() {
     this.store.revokeAllAccess(SESSION_EPOCH_SETTING);
+    if (!this.sessionSecretFromEnv) {
+      this.store.setSetting(SESSION_SECRET_SETTING, "");
+      this.sessionSecret = this.loadSessionSecret();
+    }
   }
   hasPasskeys() {
     return this.store.listWebAuthnCredentials().length > 0;
@@ -179675,13 +179733,21 @@ var WebAuthManager = class {
     }
     const session = this.getSessionInfo(req);
     if (session.authenticated && session.role === "owner" && !session.locked) {
-      return { ok: true, role: normalizePasskeyRole(opts?.role, "owner") };
+      const role = normalizePasskeyRole(opts?.role, "owner");
+      if (this.needsStepUpToAdd(role, session.sid)) {
+        return { ok: false, status: 403, error: "Confirm with your passkey to continue.", stepUpRequired: true };
+      }
+      return { ok: true, role };
     }
     return {
       ok: false,
       status: 403,
       error: "Passkey registration is locked. Ask an owner for a one-time enrollment link."
     };
+  }
+  /** Adding an owner passkey is as powerful as an owner invite, so it needs the same step-up. */
+  needsStepUpToAdd(role, sid) {
+    return role === "owner" && this.getRequireUserVerification() && !this.hasRecentStepUp(sid);
   }
   async beginRegistration(params = {}) {
     const existing = this.store.listWebAuthnCredentials();
@@ -179761,6 +179827,9 @@ var WebAuthManager = class {
       const session = this.getSessionInfo(req);
       if (!session.authenticated || session.role !== "owner" || session.locked) {
         return { ok: false, status: 403, error: "Owner access is required to add a passkey." };
+      }
+      if (this.needsStepUpToAdd(role, session.sid)) {
+        return { ok: false, status: 403, error: "Confirm with your passkey to continue.", stepUpRequired: true };
       }
       this.store.saveWebAuthnCredential(credRecord);
     }
@@ -181548,10 +181617,10 @@ function buildPwaHostHtml() {
           setMsg(modalNotice, '');
           try {
             const label = inviteLabel.value.trim() || 'Owner Passkey';
-            const { challengeId, options } = await apiJson('/auth/register/options', {
+            const { challengeId, options } = await withStepUp(() => apiJson('/auth/register/options', {
               method: 'POST',
               body: JSON.stringify({ label, role: 'owner' }),
-            });
+            }));
             const cred = await navigator.credentials.create({ publicKey: toCreationOptions(options) });
             if (!cred) throw new Error('Passkey creation was cancelled.');
             await apiJson('/auth/register/verify', {
@@ -181872,7 +181941,7 @@ async function startHttpServer(options) {
           role: body.role
         });
         if (!gate.ok) {
-          sendJson(res, gate.status, { error: gate.error });
+          sendJson(res, gate.status, { error: gate.error, stepUpRequired: gate.stepUpRequired });
           return;
         }
         const started = await webAuth.beginRegistration({
