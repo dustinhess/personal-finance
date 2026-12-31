@@ -2278,6 +2278,27 @@ body,
   opacity: 0.85;
 }
 
+.pf-debug-logs-card {
+  padding: 0;
+}
+
+.pf-debug-log-search {
+  width: 180px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.pf-debug-log-pre {
+  margin: 0;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
 .pf-alert-dot {
   display: inline-block;
   width: 8px;
@@ -2573,6 +2594,102 @@ body,
 
   .pf-txn .pf-t-raw {
     display: none;
+  }
+
+  /* Debug & Logs: stack entries into readable cards with natural page scrolling on mobile. */
+  .pf-debug-logs-card {
+    padding: 8px;
+  }
+
+  .pf-debug-log-search {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .pf-stack.pf-debug-logs tbody tr.pf-debug-log-row {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'level type time chevron'
+      'message message message message'
+      'duration duration duration duration';
+    align-items: center;
+    gap: 4px 8px;
+    padding: 10px;
+    margin-bottom: 8px;
+  }
+
+  .pf-stack.pf-debug-logs tbody tr.pf-debug-log-row-open {
+    margin-bottom: 0;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  .pf-table.pf-stack.pf-debug-logs tbody td {
+    display: block;
+    padding: 0 !important;
+    text-align: left !important;
+  }
+
+  .pf-stack.pf-debug-logs td.pf-debug-log-level {
+    grid-area: level;
+  }
+
+  .pf-stack.pf-debug-logs td.pf-debug-log-type {
+    grid-area: type;
+    font-size: 11.5px;
+    color: var(--pf-text-muted);
+  }
+
+  .pf-stack.pf-debug-logs td.pf-debug-log-time {
+    grid-area: time;
+    font-size: 11px;
+    text-align: right !important;
+  }
+
+  .pf-stack.pf-debug-logs td.pf-debug-log-chevron {
+    grid-area: chevron;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
+
+  .pf-stack.pf-debug-logs td.pf-debug-log-chevron:empty {
+    display: none;
+  }
+
+  .pf-stack.pf-debug-logs td.pf-debug-log-message {
+    grid-area: message;
+    font-size: 12.5px;
+    line-height: 1.45;
+    padding-top: 4px !important;
+  }
+
+  .pf-stack.pf-debug-logs td.pf-debug-log-duration {
+    grid-area: duration;
+    font-size: 11px;
+    padding-top: 2px !important;
+  }
+
+  .pf-stack.pf-debug-logs td.pf-debug-log-duration:empty {
+    display: none;
+  }
+
+  .pf-stack.pf-debug-logs tbody tr.pf-debug-log-details-row {
+    border-top: none;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    background: var(--pf-bg);
+    padding: 8px 10px;
+    margin-bottom: 8px;
+  }
+
+  .pf-stack.pf-debug-logs td.pf-debug-log-details-spacer {
+    display: none;
+  }
+
+  .pf-debug-log-pre {
+    max-height: 50vh;
   }
 
   .pf-check-hit {

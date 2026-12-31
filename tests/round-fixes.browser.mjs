@@ -43,8 +43,16 @@ test('round of functional fixes in the bundled dashboard', async t => {
     }
     if (name === 'app_set_alert_status') return {structuredContent:{dashboard:dashboard({})}};
     if (name === 'app_get_debug_logs') {
-      const stats = {total:5, byLevel:{debug:0, info:5, warn:0, error:0}, byCategory:{tool:5, http:0, sync:0, system:0}};
-      const entries = args.levels ? [] : [{id:1, ts:new Date().toISOString(), level:'info', category:'tool', message:'app_get_dashboard ok'}];
+      const stats = {total:12, byLevel:{debug:0, info:12, warn:0, error:0}, byCategory:{tool:12, http:0, sync:0, system:0}};
+      const entries = args.levels ? [] : Array.from({length:12}, (_, i) => ({
+        id: i + 1,
+        ts: new Date().toISOString(),
+        level: 'info',
+        category: 'tool',
+        message: `app_get_dashboard ok (${i + 1}) https://bridge.example.org/simplefin/accounts?balances-only=1&version=2`,
+        durationMs: 42 + i,
+        details: i === 0 ? {tool: 'app_get_dashboard', caller: 'app', url: 'https://bridge.example.org/simplefin/accounts?version=2'} : undefined,
+      }));
       return {structuredContent:{enabled:false, stats, entries, matched:entries.length, logFile:'/tmp/debug-log.jsonl'}};
     }
     return {structuredContent:{}};
@@ -153,8 +161,37 @@ test('round of functional fixes in the bundled dashboard', async t => {
   await t.test('debug logs say when filters hide stored entries', async () => {
     await f.getByRole('tab', {name:/Debug/}).click();
     await f.getByRole('button', {name:'Errors', exact:true}).click();
-    await f.getByText('None of the 5 stored entries match the current filters.').waitFor();
+    await f.getByText('None of the 12 stored entries match the current filters.').waitFor();
     await f.getByRole('button', {name:'All levels'}).click();
+    await f.locator('.pf-debug-log-row').first().waitFor();
+  });
+
+  await t.test('debug logs stack into cards on mobile with no nested scroll trap or horizontal overflow', async () => {
+    await page.evaluate(() => {
+      const frame = document.querySelector('iframe');
+      frame.width = 390;
+      frame.height = 844;
+    });
+    await f.locator('.pf-debug-log-row').first().click();
+    await f.locator('.pf-debug-log-pre').waitFor();
+    const layout = await f.locator('.pf-debug-logs-card .pf-table-wrap').evaluate((wrap) => {
+      const cs = getComputedStyle(wrap);
+      return {
+        maxHeight: cs.maxHeight,
+        overflowY: cs.overflowY,
+        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        wrapOverflow: wrap.scrollWidth - wrap.clientWidth,
+      };
+    });
+    assert.equal(layout.maxHeight, 'none');
+    assert.equal(layout.overflowY, 'visible');
+    assert.ok(layout.docOverflow <= 1, `expected no document horizontal overflow, got ${layout.docOverflow}px`);
+    assert.ok(layout.wrapOverflow <= 1, `expected no table wrapper horizontal overflow, got ${layout.wrapOverflow}px`);
+    await page.evaluate(() => {
+      const frame = document.querySelector('iframe');
+      frame.width = 1200;
+      frame.height = 900;
+    });
     await f.getByRole('tab', {name:/Financial Alerts/}).click();
   });
 

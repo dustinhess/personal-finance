@@ -406,8 +406,7 @@ export const DebugLogsPanel: React.FC<DebugLogsPanelProps> = ({ callServerTool, 
               ))}
             </div>
             <input
-              className="pf-input"
-              style={{ width: 180, padding: '4px 8px', fontSize: 12 }}
+              className="pf-input pf-debug-log-search"
               placeholder="Search logs…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -435,9 +434,9 @@ export const DebugLogsPanel: React.FC<DebugLogsPanelProps> = ({ callServerTool, 
           </div>
         </section>
       ) : (
-        <section className="pf-card" style={{ padding: 0 }}>
-          <div className="pf-table-wrap">
-            <table className="pf-table" style={{ fontSize: 12 }}>
+        <section className="pf-card pf-debug-logs-card">
+          <div className="pf-table-wrap" tabIndex={0} role="region" aria-label="System logs and calls">
+            <table className="pf-table pf-stack pf-debug-logs" style={{ fontSize: 12 }}>
               <thead>
                 <tr>
                   <th style={{ width: 18 }} />
@@ -455,36 +454,36 @@ export const DebugLogsPanel: React.FC<DebugLogsPanelProps> = ({ callServerTool, 
                   return (
                     <React.Fragment key={e.id}>
                       <tr
-                        className={hasDetails ? 'pf-table-row-clickable' : undefined}
+                        className={`pf-debug-log-row${hasDetails ? ' pf-table-row-clickable' : ''}${isOpen ? ' pf-debug-log-row-open' : ''}`}
                         onClick={hasDetails ? () => toggleExpanded(e.id) : undefined}
                       >
-                        <td>{hasDetails ? isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}</td>
-                        <td style={{ whiteSpace: 'nowrap', opacity: 0.8 }}>{fmtTime(e.ts)}</td>
-                        <td>
+                        <td className="pf-debug-log-chevron">
+                          {hasDetails ? isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}
+                        </td>
+                        <td className="pf-debug-log-time" style={{ whiteSpace: 'nowrap', opacity: 0.8 }}>
+                          {fmtTime(e.ts)}
+                        </td>
+                        <td className="pf-debug-log-level">
                           <span className={LEVEL_BADGE[e.level]}>{e.level}</span>
                         </td>
-                        <td style={{ whiteSpace: 'nowrap' }}>{CATEGORY_LABELS[e.category]}</td>
-                        <td style={{ wordBreak: 'break-word' }}>{e.message}</td>
-                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap', opacity: 0.8 }}>
+                        <td className="pf-debug-log-type" style={{ whiteSpace: 'nowrap' }}>
+                          {CATEGORY_LABELS[e.category]}
+                        </td>
+                        <td className="pf-debug-log-message" style={{ wordBreak: 'break-word' }}>
+                          {e.message}
+                        </td>
+                        <td
+                          className="pf-debug-log-duration"
+                          style={{ textAlign: 'right', whiteSpace: 'nowrap', opacity: 0.8 }}
+                        >
                           {e.durationMs !== undefined ? `${e.durationMs} ms` : ''}
                         </td>
                       </tr>
                       {isOpen && hasDetails && (
-                        <tr>
-                          <td />
-                          <td colSpan={5}>
-                            <pre
-                              style={{
-                                margin: 0,
-                                fontSize: 11.5,
-                                whiteSpace: 'pre-wrap',
-                                wordBreak: 'break-word',
-                                maxHeight: 320,
-                                overflow: 'auto',
-                              }}
-                            >
-                              {JSON.stringify(e.details, null, 2)}
-                            </pre>
+                        <tr className="pf-debug-log-details-row">
+                          <td className="pf-debug-log-details-spacer" />
+                          <td colSpan={5} className="pf-debug-log-details-cell">
+                            <pre className="pf-debug-log-pre">{JSON.stringify(e.details, null, 2)}</pre>
                           </td>
                         </tr>
                       )}

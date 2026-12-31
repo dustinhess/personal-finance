@@ -102,16 +102,36 @@ test('SimpleFIN follows same-origin 307/308 redirects but blocks cross-origin an
   const store = await createStore(t);
   const accounts = [{ id: 'a', name: 'Checking', balance: '42.00', transactions: [] }];
 
-  // Same-origin relative 307 (as SimpleFIN Bridge occasionally returns) succeeds.
-  let calls = 0;
+  // Same-URL 307 polling ("Response not ready yet.") succeeds when SimpleFIN finishes.
+  let pollCalls = 0;
   t.mock.method(globalThis, 'fetch', async () => {
-    calls++;
-    if (calls === 1) return new Response('', { status: 307, headers: { location: '/api/accounts?version=2' } });
+    pollCalls++;
+    if (pollCalls <= 2) {
+      return new Response('{"x-api-message":["Response not ready yet."]}', {
+        status: 307,
+        headers: { location: '/api/accounts?version=2&balances-only=1', 'retry-after': '0' },
+      });
+    }
     return Response.json({ accounts });
   });
   const summary = await syncSimpleFinConnection(store, 'item-307', url, { balancesOnly: true });
   assert.equal(summary.accountsSynced, 1);
-  assert.equal(calls, 2);
+  assert.equal(pollCalls, 3);
+
+  // Endless same-URL 307 polling reports a clear retry message instead of a security error.
+  let endlessPolls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    endlessPolls++;
+    return new Response('{"x-api-message":["Response not ready yet."]}', {
+      status: 307,
+      headers: { location: '/api/accounts?version=2&balances-only=1', 'retry-after': '0' },
+    });
+  });
+  await assert.rejects(
+    syncSimpleFinConnection(store, 'item-307', url, { balancesOnly: true }),
+    /still refreshing your bank data/,
+  );
+  assert.equal(endlessPolls, 26);
 
   // Cross-origin 307 is still blocked so Basic Auth headers are never leaked.
   t.mock.method(globalThis, 'fetch', async () =>
@@ -122,15 +142,15 @@ test('SimpleFIN follows same-origin 307/308 redirects but blocks cross-origin an
     /unexpected redirect \(307\)/,
   );
 
-  // Endless same-origin 307 loop stops after the hop cap.
-  let loopCalls = 0;
+  // Endless path-changing same-origin 307 loop stops after the 5-hop cap.
+  let pathLoops = 0;
   t.mock.method(globalThis, 'fetch', async () => {
-    loopCalls++;
-    return new Response('', { status: 307, headers: { location: '/api/accounts?version=2' } });
+    pathLoops++;
+    return new Response('', { status: 307, headers: { location: `/api/accounts/hop-${pathLoops}` } });
   });
   await assert.rejects(
     syncSimpleFinConnection(store, 'item-307', url, { balancesOnly: true }),
     /too many redirects \(307\)/,
   );
-  assert.equal(loopCalls, 6);
+  assert.equal(pathLoops, 6);
 });

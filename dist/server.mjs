@@ -169439,16 +169439,30 @@ var lookupPublicAddress = (hostname3, options, callback) => {
   }, (error62) => callback(error62, ""));
 };
 var MAX_SIMPLEFIN_REDIRECTS = 5;
-var SAME_URL_REDIRECT_DELAY_MS = 100;
+var MAX_SIMPLEFIN_POLL_REDIRECTS = 25;
+var SAME_URL_POLL_DELAY_MS = 2e3;
+var MAX_POLL_DELAY_MS = 1e4;
+var SIMPLEFIN_STILL_REFRESHING_MSG = "SimpleFIN Bridge is still refreshing your bank data (response not ready yet). Please wait a minute and try syncing again.";
+function parseRetryAfterMs(header) {
+  const raw = Array.isArray(header) ? header[0] : header;
+  if (!raw) return null;
+  const seconds = Number(raw.trim());
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.min(MAX_POLL_DELAY_MS, Math.round(seconds * 1e3));
+}
 async function fetchSimpleFin(url2, { method = "GET", headers }) {
+  let sawPendingPoll = false;
   try {
     let target = new URL(url2);
     if (target.username || target.password) throw new Error("Unexpected credentials in SimpleFIN request URL.");
     const initialOrigin = target.origin;
     const deadline = Date.now() + SIMPLEFIN_TIMEOUT_MS;
-    for (let redirects = 0; ; redirects++) {
+    let pathRedirects = 0;
+    let sameUrlPolls = 0;
+    while (true) {
       const remainingMs = deadline - Date.now();
       if (remainingMs <= 0) {
+        if (sawPendingPoll) throw new Error(SIMPLEFIN_STILL_REFRESHING_MSG);
         const err = new Error("SimpleFIN request timed out");
         err.name = "TimeoutError";
         throw err;
@@ -169481,12 +169495,20 @@ async function fetchSimpleFin(url2, { method = "GET", headers }) {
             );
           }
           if (next.protocol === "https:" && next.origin === initialOrigin && !next.username && !next.password) {
-            if (redirects >= MAX_SIMPLEFIN_REDIRECTS) {
-              throw new Error(`SimpleFIN request returned too many redirects (${res.status}).`);
-            }
-            if (next.href === target.href) {
-              const waitMs = Math.min(SAME_URL_REDIRECT_DELAY_MS, Math.max(0, deadline - Date.now()));
+            if (res.status === 307 && next.href === target.href) {
+              sawPendingPoll = true;
+              if (sameUrlPolls >= MAX_SIMPLEFIN_POLL_REDIRECTS) {
+                throw new Error(SIMPLEFIN_STILL_REFRESHING_MSG);
+              }
+              sameUrlPolls++;
+              const delayMs = parseRetryAfterMs(res.headers["retry-after"]) ?? SAME_URL_POLL_DELAY_MS;
+              const waitMs = Math.min(delayMs, Math.max(0, deadline - Date.now()));
               if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+            } else {
+              if (pathRedirects >= MAX_SIMPLEFIN_REDIRECTS) {
+                throw new Error(`SimpleFIN request returned too many redirects (${res.status}).`);
+              }
+              pathRedirects++;
             }
             target = next;
             continue;
@@ -169501,6 +169523,9 @@ async function fetchSimpleFin(url2, { method = "GET", headers }) {
   } catch (err) {
     const e = err;
     if (e.name === "TimeoutError" || e.name === "AbortError") {
+      if (sawPendingPoll) {
+        throw new Error(SIMPLEFIN_STILL_REFRESHING_MSG);
+      }
       throw new Error(
         `SimpleFIN request timed out after ${Math.round(SIMPLEFIN_TIMEOUT_MS / 1e3)}s. Please try again.`
       );

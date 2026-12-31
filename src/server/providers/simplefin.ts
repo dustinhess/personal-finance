@@ -210,21 +210,39 @@ interface SimpleFinHttpResponse {
 }
 
 const MAX_SIMPLEFIN_REDIRECTS = 5;
-const SAME_URL_REDIRECT_DELAY_MS = 100;
+// SimpleFIN Bridge returns HTTP 307 to the same URL ("Response not ready yet.") while an
+// upstream bank refresh is in flight. Poll with a short pause until ready or the 60s deadline.
+const MAX_SIMPLEFIN_POLL_REDIRECTS = 25;
+const SAME_URL_POLL_DELAY_MS = 2_000;
+const MAX_POLL_DELAY_MS = 10_000;
+const SIMPLEFIN_STILL_REFRESHING_MSG =
+  'SimpleFIN Bridge is still refreshing your bank data (response not ready yet). Please wait a minute and try syncing again.';
+
+function parseRetryAfterMs(header: string | string[] | undefined): number | null {
+  const raw = Array.isArray(header) ? header[0] : header;
+  if (!raw) return null;
+  const seconds = Number(raw.trim());
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.min(MAX_POLL_DELAY_MS, Math.round(seconds * 1000));
+}
 
 async function fetchSimpleFin(
   url: string,
   { method = 'GET', headers }: { method?: string; headers: Record<string, string> },
 ): Promise<SimpleFinHttpResponse> {
+  let sawPendingPoll = false;
   try {
     let target = new URL(url);
     if (target.username || target.password) throw new Error('Unexpected credentials in SimpleFIN request URL.');
     const initialOrigin = target.origin;
     const deadline = Date.now() + SIMPLEFIN_TIMEOUT_MS;
+    let pathRedirects = 0;
+    let sameUrlPolls = 0;
 
-    for (let redirects = 0; ; redirects++) {
+    while (true) {
       const remainingMs = deadline - Date.now();
       if (remainingMs <= 0) {
+        if (sawPendingPoll) throw new Error(SIMPLEFIN_STILL_REFRESHING_MSG);
         const err = new Error('SimpleFIN request timed out');
         err.name = 'TimeoutError';
         throw err;
@@ -247,7 +265,7 @@ async function fetchSimpleFin(
       }));
 
       // https.request never follows redirects. Only follow 307/308 redirects that stay on the
-      // exact same HTTPS origin (SimpleFIN Bridge occasionally self-redirects /accounts with 307).
+      // exact same HTTPS origin (SimpleFIN Bridge polls /accounts with same-URL 307 while refreshing).
       if (res.status >= 300 && res.status < 400) {
         res.body.destroy();
         const rawLocation = Array.isArray(res.headers.location) ? res.headers.location[0] : res.headers.location;
@@ -261,12 +279,20 @@ async function fetchSimpleFin(
             );
           }
           if (next.protocol === 'https:' && next.origin === initialOrigin && !next.username && !next.password) {
-            if (redirects >= MAX_SIMPLEFIN_REDIRECTS) {
-              throw new Error(`SimpleFIN request returned too many redirects (${res.status}).`);
-            }
-            if (next.href === target.href) {
-              const waitMs = Math.min(SAME_URL_REDIRECT_DELAY_MS, Math.max(0, deadline - Date.now()));
+            if (res.status === 307 && next.href === target.href) {
+              sawPendingPoll = true;
+              if (sameUrlPolls >= MAX_SIMPLEFIN_POLL_REDIRECTS) {
+                throw new Error(SIMPLEFIN_STILL_REFRESHING_MSG);
+              }
+              sameUrlPolls++;
+              const delayMs = parseRetryAfterMs(res.headers['retry-after']) ?? SAME_URL_POLL_DELAY_MS;
+              const waitMs = Math.min(delayMs, Math.max(0, deadline - Date.now()));
               if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+            } else {
+              if (pathRedirects >= MAX_SIMPLEFIN_REDIRECTS) {
+                throw new Error(`SimpleFIN request returned too many redirects (${res.status}).`);
+              }
+              pathRedirects++;
             }
             target = next;
             continue;
@@ -281,6 +307,9 @@ async function fetchSimpleFin(
   } catch (err) {
     const e = err as Error;
     if (e.name === 'TimeoutError' || e.name === 'AbortError') {
+      if (sawPendingPoll) {
+        throw new Error(SIMPLEFIN_STILL_REFRESHING_MSG);
+      }
       throw new Error(
         `SimpleFIN request timed out after ${Math.round(SIMPLEFIN_TIMEOUT_MS / 1000)}s. Please try again.`,
       );
