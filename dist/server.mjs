@@ -169289,7 +169289,7 @@ function installConsoleCapture(log) {
   console.error = (...args) => {
     origError(...args);
     const text = util2.format(...args);
-    const level = /\b(Experimental|Deprecation)Warning\b/.test(text) ? "debug" : "error";
+    const level = /\b(Experimental|Deprecation)Warning\b/.test(text) ? "debug" : /^\[personal-finance\] (?:HTTP\/PWA server listening on |No passkeys registered yet\.)/.test(text) ? "info" : /^\[personal-finance\] PF_MCP_TOKEN is no longer used\b/.test(text) ? "warn" : "error";
     log.record(level, "system", text);
   };
 }

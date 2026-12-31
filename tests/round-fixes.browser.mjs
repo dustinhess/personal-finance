@@ -176,15 +176,18 @@ test('round of functional fixes in the bundled dashboard', async t => {
     await f.locator('.pf-debug-log-pre').waitFor();
     const layout = await f.locator('.pf-debug-logs-card .pf-table-wrap').evaluate((wrap) => {
       const cs = getComputedStyle(wrap);
+      const cellBefore = getComputedStyle(wrap.querySelector('.pf-debug-log-message'), '::before');
       return {
         maxHeight: cs.maxHeight,
         overflowY: cs.overflowY,
+        beforeDisplay: cellBefore.display,
         docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         wrapOverflow: wrap.scrollWidth - wrap.clientWidth,
       };
     });
     assert.equal(layout.maxHeight, 'none');
     assert.equal(layout.overflowY, 'visible');
+    assert.equal(layout.beforeDisplay, 'none');
     assert.ok(layout.docOverflow <= 1, `expected no document horizontal overflow, got ${layout.docOverflow}px`);
     assert.ok(layout.wrapOverflow <= 1, `expected no table wrapper horizontal overflow, got ${layout.wrapOverflow}px`);
     await page.evaluate(() => {

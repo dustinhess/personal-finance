@@ -2631,6 +2631,10 @@ body,
     text-align: left !important;
   }
 
+  .pf-table.pf-debug-logs tbody td::before {
+    display: none;
+  }
+
   .pf-stack.pf-debug-logs td.pf-debug-log-level {
     grid-area: level;
   }

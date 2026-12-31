@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createStore, load } from './load.mjs';
 
 const { claimSimpleFinSetupToken, syncSimpleFinConnection } = await load('src/server/providers/simplefin.ts');
-const { redactValue, scrubText } = await load('src/server/debugLog.ts');
+const { DebugLog, installConsoleCapture, redactValue, scrubText } = await load('src/server/debugLog.ts');
 const { csvCell } = await load('src/csv.ts');
 
 const url = 'https://test:example@bridge.example.org/api';
@@ -153,4 +156,31 @@ test('SimpleFIN follows same-origin 307/308 redirects but blocks cross-origin an
     /too many redirects \(307\)/,
   );
   assert.equal(pathLoops, 6);
+});
+
+test('console capture classifies startup banners as info and deprecated token notice as warn', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pf-console-log-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = new DebugLog(dir, true);
+  const origError = console.error;
+  const origWarn = console.warn;
+  const hadCaptured = console.__pfCaptured;
+  t.after(() => {
+    console.error = origError;
+    console.warn = origWarn;
+    console.__pfCaptured = hadCaptured;
+  });
+  console.error = () => {};
+  console.__pfCaptured = false;
+  installConsoleCapture(log);
+
+  console.error('[personal-finance] HTTP/PWA server listening on http://127.0.0.1:3847 (origin: https://example.org)');
+  console.error('[personal-finance] PF_MCP_TOKEN is no longer used and is ignored.');
+  console.error('[personal-finance] Auto-sync error: upstream failure');
+
+  const { entries } = log.query({ limit: 10 });
+  const byMsg = (sub) => entries.find((e) => e.message.includes(sub));
+  assert.equal(byMsg('HTTP/PWA server listening')?.level, 'info');
+  assert.equal(byMsg('PF_MCP_TOKEN is no longer used')?.level, 'warn');
+  assert.equal(byMsg('Auto-sync error')?.level, 'error');
 });

@@ -573,7 +573,14 @@ export function installConsoleCapture(log: DebugLog): void {
     origError(...args);
     const text = util.format(...args);
     // Node runtime notices (e.g. node:sqlite ExperimentalWarning) are noise, not errors.
-    const level: LogLevel = /\b(Experimental|Deprecation)Warning\b/.test(text) ? 'debug' : 'error';
+    // Startup banners go to stderr because stdout is reserved for MCP JSON-RPC.
+    const level: LogLevel = /\b(Experimental|Deprecation)Warning\b/.test(text)
+      ? 'debug'
+      : /^\[personal-finance\] (?:HTTP\/PWA server listening on |No passkeys registered yet\.)/.test(text)
+        ? 'info'
+        : /^\[personal-finance\] PF_MCP_TOKEN is no longer used\b/.test(text)
+          ? 'warn'
+          : 'error';
     log.record(level, 'system', text);
   };
 }
