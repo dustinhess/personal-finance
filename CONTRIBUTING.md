@@ -25,6 +25,23 @@ To run the server from a checkout without a container:
 PF_ORIGIN=http://localhost:3847 PF_DATA_DIR=./data node dist/server.mjs --http
 ```
 
+## Dependency updates
+
+Dependabot checks npm monthly, grouping minor and patch updates into one PR and opening major upgrades separately. Security updates run independently. GitHub Actions and Docker checks remain weekly.
+
+CI tests the rebuilt app before checking the committed bundles. If only the bundle check fails on a Dependabot npm PR, the run provides a `dependabot-dist` artifact for seven days. Review the dependency changes first. In a clean checkout of the PR branch updated to the same base as the CI run, stage the patch from that run and compare it with a local build.
+
+```bash
+patch_dir=$(mktemp -d)
+gh run download RUN_ID -n dependabot-dist -D "$patch_dir"
+git apply --cached --include=dist/app.html --include=dist/server.mjs "$patch_dir/dist.patch"
+npm ci && npm test
+git diff --exit-code -- dist
+git diff --cached --stat -- dist
+```
+
+Replace `RUN_ID` with the numeric CI run ID. Investigate any mismatch before committing. If the base changed or the patch expired, run `npm ci` and `npm test` on the updated branch and stage the rebuilt bundles locally. Review the staged changes, commit to the PR branch and push. CI checks the result again.
+
 ## Releases
 
 Releases use `YYYY.MM.DD.N` calendar versioning (local date plus a 1-based daily sequence number, e.g., `2026.12.18.1`, `2026.12.18.2`, ..., `2026.12.18.12`).

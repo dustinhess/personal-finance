@@ -27,18 +27,29 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
-      - run: npm run typecheck
-      - run: npm run build
+      - run: npx playwright install --with-deps chrome
+      # npm test type checks and rebuilds before testing, even when a PR needs new bundles.
+      - run: npm test
       - name: Committed dist/ matches a fresh build
+        id: dist
         run: |
           if [ -n "$(git status --porcelain -- dist)" ]; then
             git status --short -- dist
             git diff --stat -- dist
+            git diff --binary HEAD -- dist/app.html dist/server.mjs > "$RUNNER_TEMP/dist.patch"
             echo "::error::dist/ is stale. Run 'npm run build' and commit dist/."
             exit 1
           fi
-      - run: npx playwright install --with-deps chrome
-      - run: npm test
+      - name: Save the tested bundle changes for review
+        if: >-
+          failure() && steps.dist.outcome == 'failure' &&
+          github.event.pull_request.user.login == 'dependabot[bot]' &&
+          startsWith(github.head_ref, 'dependabot/npm_and_yarn/')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependabot-dist
+          path: ${{ runner.temp }}/dist.patch
+          retention-days: 7
 
   codeql:
     runs-on: ubuntu-latest

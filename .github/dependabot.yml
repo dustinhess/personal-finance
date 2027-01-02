@@ -4,10 +4,13 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
-    # Disable routine npm version PRs (Dependabot cannot rebuild committed dist/ bundles);
-    # Dependabot security updates, CI npm audit, and Trivy lockfile scans still catch CVEs.
-    open-pull-requests-limit: 0
+      interval: monthly
+    # Major versions get individual PRs. Security updates keep their own schedule.
+    groups:
+      npm-minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -19,6 +22,6 @@ updates:
     ignore:
       # Stay on the Node release line the app is built and tested with.
       - dependency-name: library/node
-        update-types: [version-update:semver-major]
+        update-types: ["version-update:semver-major"]
       - dependency-name: node
-        update-types: [version-update:semver-major]
+        update-types: ["version-update:semver-major"]
