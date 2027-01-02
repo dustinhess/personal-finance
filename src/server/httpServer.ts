@@ -76,18 +76,28 @@ function safeDecodeParam(raw: string): string {
 }
 
 /**
- * The client IP for rate limiting. Behind a reverse proxy every request shares
- * the proxy's socket address, so only when PF_TRUST_PROXY=1 is the first
- * X-Forwarded-For entry trusted — otherwise that header is attacker-controlled
- * and would let one client evade the limits by rotating it.
+ * The client IP for rate limiting. Behind a single trusted reverse proxy every
+ * request shares the proxy's socket address, so when PF_TRUST_PROXY=1 we read
+ * the rightmost X-Forwarded-For entry appended by that proxy — reading the
+ * leftmost entry would trust client-prepended headers and allow limit evasion.
  */
 function resolveClientIp(req: IncomingMessage): string {
   if (process.env.PF_TRUST_PROXY === '1') {
     const forwarded = req.headers['x-forwarded-for'];
-    const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
-    if (first) return first;
+    const raw = Array.isArray(forwarded) ? forwarded.at(-1) : forwarded;
+    const last = raw
+      ?.split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .at(-1);
+    if (last) return last;
   }
   return req.socket.remoteAddress ?? 'unknown';
+}
+
+function isLoopbackBindHost(host: string): boolean {
+  const normalized = host.replace(/^\[|\]$/g, '').toLowerCase();
+  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
 }
 
 function recordBoundedRate(map: Map<string, number[]>, ip: string, now: number, windowMs: number): number[] {
@@ -2670,6 +2680,11 @@ export async function startHttpServer(options: HttpServerOptions): Promise<Start
     const normalizedHost = host === '0.0.0.0' || host === '::' ? 'localhost' : host;
     webAuth.origin = `http://${normalizedHost}:${actualPort}`;
     webAuth.secureCookie = webAuth.origin.startsWith('https://');
+  }
+  if (!hasExplicitOrigin && !isLoopbackBindHost(host)) {
+    (options.logStartup ?? console.error)(
+      `[personal-finance] PF_ORIGIN is not set while listening on ${host}; defaulting to ${webAuth.origin}. Set PF_ORIGIN to your permanent HTTPS URL for network or phone access.`,
+    );
   }
   const origin = webAuth.origin;
 

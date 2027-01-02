@@ -205,6 +205,9 @@ elif command -v sqlite3 >/dev/null 2>&1; then
     echo "Error: SQLite integrity check failed: $INTEGRITY" >&2
     exit 1
   fi
+else
+  echo "Error: backup.sh requires node (22.13+) or sqlite3 on PATH (or pass --volume <name>)." >&2
+  exit 1
 fi
 
 # -----------------------------------------------------------------------------

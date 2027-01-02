@@ -1,6 +1,10 @@
-# Keeps the pinned workflow actions and base image current.
+# Keeps the pinned workflow actions, npm dependencies and base image current.
 version: 2
 updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:

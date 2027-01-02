@@ -233,3 +233,19 @@ test('a balance-only PDF with no statement date still updates the balance when a
   assert.equal(res.structuredContent.balanceUpdated, true);
   assert.equal(store.getAccounts('live').find(a => a.accountId === account.accountId).currentBalance, 900);
 });
+
+test('bundled PDF reader isolates extraction in a worker thread and terminates on timeout', async t => {
+  const { join } = await import('node:path');
+  const { pathToFileURL } = await import('node:url');
+  const { buildSync } = await import('esbuild');
+  const { createStore } = await import('./load.mjs');
+  const store = await createStore(t);
+  const outfile = join(store.dataDir, 'pdf-worker-bundle.mjs');
+  buildSync({ entryPoints: ['src/server/providers/pdfStatement.ts'], bundle: true, platform: 'node', format: 'esm', outfile });
+  const mod = await import(pathToFileURL(outfile).href);
+  const pdf = makePdf(rows(720, [['01/05/2026', 'COFFEE', '-4.00', '96.00']]));
+  const bytes = Uint8Array.from(Buffer.from(pdf.slice('pdf-base64:'.length), 'base64'));
+  const lines = await mod.extractPositionedLines(bytes, 10_000);
+  assert.ok(lines.some((l) => l.text.includes('COFFEE')));
+  await assert.rejects(mod.extractPositionedLines(bytes, 1), /took more than 1 seconds/);
+});

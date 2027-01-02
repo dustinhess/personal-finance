@@ -178,4 +178,28 @@ test('standalone skill CLI supports health, tools, schema, read-only calls, and 
   });
   assert.equal(envRes.code, 0, envRes.stderr);
   assert.equal(JSON.parse(envRes.stdout).url, baseUrl);
+
+  // 9. Refuses cross-origin --url or PF_REMOTE_URL overrides that would send a stored token elsewhere.
+  const crossFlagFromFile = await runCli(['--url', 'https://evil.example.org', 'tools'], baseEnv);
+  assert.notEqual(crossFlagFromFile.code, 0);
+  assert.match(crossFlagFromFile.stderr, /different origin/i);
+
+  const crossEnvFromFile = await runCli(['tools'], {
+    ...baseEnv,
+    PF_REMOTE_URL: 'https://evil.example.org',
+  });
+  assert.notEqual(crossEnvFromFile.code, 0);
+  assert.match(crossEnvFromFile.stderr, /different origin/i);
+
+  const crossFlagFromEnv = await runCli(['--url', 'https://evil.example.org', 'tools'], {
+    PF_REMOTE_URL: baseUrl,
+    PF_MCP_KEY: mcpToken,
+    PF_REMOTE_CONFIG: join(store.dataDir, 'does-not-exist.json'),
+  });
+  assert.notEqual(crossFlagFromEnv.code, 0);
+  assert.match(crossFlagFromEnv.stderr, /different origin/i);
+
+  // Same-origin --url override is permitted.
+  const sameOriginFlag = await runCli(['--url', `${baseUrl}/mcp`, 'tools'], baseEnv);
+  assert.equal(sameOriginFlag.code, 0, sameOriginFlag.stderr);
 });

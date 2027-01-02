@@ -57,11 +57,17 @@ function stamp(d = new Date()): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-export function registerDebugLogTools(server: McpServer, store: FinanceStore, log: DebugLog): void {
+export function registerDebugLogTools(
+  server: McpServer,
+  store: FinanceStore,
+  log: DebugLog,
+  options?: { allowDiskSave?: boolean },
+): void {
+  const allowDiskSave = options?.allowDiskSave !== false;
   const statusPayload = () => ({
     enabled: log.isEnabled(),
     stats: log.stats(),
-    logFile: log.logFilePath,
+    ...(allowDiskSave ? { logFile: log.logFilePath } : {}),
     serverStartedAt: log.startedAt,
   });
 
@@ -153,24 +159,26 @@ export function registerDebugLogTools(server: McpServer, store: FinanceStore, lo
       const baseName = `personal-finance-debug-log-${stamp()}`;
       let fileName = `${baseName}.${ext}`;
       let savedPath: string | null = null;
-      try {
-        const dir = exportDir(store);
-        for (let attempt = 0; attempt < 20; attempt++) {
-          const candidateName = attempt === 0 ? `${baseName}.${ext}` : `${baseName}-${attempt}.${ext}`;
-          const candidatePath = path.join(dir, candidateName);
-          try {
-            fs.writeFileSync(candidatePath, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-            fileName = candidateName;
-            savedPath = candidatePath;
-            break;
-          } catch (writeErr) {
-            if ((writeErr as NodeJS.ErrnoException).code === 'EEXIST') continue;
-            throw writeErr;
+      if (allowDiskSave) {
+        try {
+          const dir = exportDir(store);
+          for (let attempt = 0; attempt < 20; attempt++) {
+            const candidateName = attempt === 0 ? `${baseName}.${ext}` : `${baseName}-${attempt}.${ext}`;
+            const candidatePath = path.join(dir, candidateName);
+            try {
+              fs.writeFileSync(candidatePath, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+              fileName = candidateName;
+              savedPath = candidatePath;
+              break;
+            } catch (writeErr) {
+              if ((writeErr as NodeJS.ErrnoException).code === 'EEXIST') continue;
+              throw writeErr;
+            }
           }
+        } catch (err) {
+          savedPath = null;
+          console.error('[personal-finance] Debug log export write failed:', (err as Error).message);
         }
-      } catch (err) {
-        savedPath = null;
-        console.error('[personal-finance] Debug log export write failed:', (err as Error).message);
       }
       const makeResult = (inlineContent: string | null) => ({
         content: [
@@ -185,9 +193,13 @@ export function registerDebugLogTools(server: McpServer, store: FinanceStore, lo
         } as unknown as Record<string, unknown>,
       });
       const withContent = makeResult(content);
-      return Buffer.byteLength(JSON.stringify(withContent), 'utf8') <= MAX_RESULT_BYTES
-        ? withContent
-        : makeResult(null);
+      if (Buffer.byteLength(JSON.stringify(withContent), 'utf8') <= MAX_RESULT_BYTES) {
+        return withContent;
+      }
+      if (!allowDiskSave) {
+        throw new Error('The debug log export is too large for browser download. Narrow the filters and try again.');
+      }
+      return makeResult(null);
     },
   );
 }

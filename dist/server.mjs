@@ -7241,12 +7241,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs9, exportName) {
+    function addFormats(ajv, list, fs10, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs9[f]);
+        ajv.addFormat(f, fs10[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -75868,8 +75868,8 @@ function wrapReason2(ex) {
   return new UnknownErrorException2(ex.message, ex.toString());
 }
 async function node_utils_fetchData(url2) {
-  const fs9 = process.getBuiltinModule("fs/promises");
-  const data = await fs9.readFile(url2);
+  const fs10 = process.getBuiltinModule("fs/promises");
+  const data = await fs10.readFile(url2);
   return new Uint8Array(data);
 }
 function expandBBox(array2, index, minX, minY, maxX, maxY) {
@@ -76576,11 +76576,11 @@ function network_getArrayBuffer(val) {
   return typeof val !== "string" ? val : stringToBytes2(val).buffer;
 }
 function getReadableStream(url2, opts = null) {
-  const fs9 = process.getBuiltinModule("fs");
+  const fs10 = process.getBuiltinModule("fs");
   const {
     Readable: Readable2
   } = process.getBuiltinModule("stream");
-  const readStream = fs9.createReadStream(url2, opts);
+  const readStream = fs10.createReadStream(url2, opts);
   return Readable2.toWeb(readStream);
 }
 function getNetworkStream(url2) {
@@ -93541,8 +93541,8 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4<f32> {
           url: url2
         } = stream._source;
         this._isStreamingSupported = !disableStream;
-        const fs9 = process.getBuiltinModule("fs/promises");
-        fs9.lstat(url2).then((stat) => {
+        const fs10 = process.getBuiltinModule("fs/promises");
+        fs10.lstat(url2).then((stat) => {
           const readableStream = getReadableStream(url2);
           this._reader = readableStream.getReader();
           const {
@@ -128511,9 +128511,10 @@ var APP_VERSION = "2026.12.31.2";
 
 // src/server/index.ts
 import crypto8 from "node:crypto";
-import fs8 from "node:fs";
+import fs9 from "node:fs";
 import path8 from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+import { isMainThread as isMainThread2 } from "node:worker_threads";
 
 // node_modules/zod/v3/helpers/util.js
 var util;
@@ -157946,7 +157947,7 @@ function canDeleteCategory(name) {
 }
 
 // src/server/store.ts
-import fs2 from "node:fs";
+import fs3 from "node:fs";
 import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
@@ -160607,6 +160608,9 @@ function matchCategoryTerms(description) {
 }
 
 // src/server/providers/pdfStatement.ts
+import fs2 from "node:fs";
+import { fileURLToPath } from "node:url";
+import { isMainThread, parentPort, Worker as Worker2, workerData } from "node:worker_threads";
 var PDF_NO_TEXT_ERROR = "This PDF has no readable text layer (it looks scanned or image-only). Download the CSV/OFX export from your bank instead; scanned PDFs are not supported.";
 var PDF_PREFIX = "pdf-base64:";
 function isPdfPayload(content) {
@@ -160617,17 +160621,18 @@ var MAX_PDF_LINES = 1e5;
 var MAX_PDF_BYTES = 5502592;
 var PDF_READ_TIMEOUT_MS = 3e4;
 var MAX_PDF_ITEMS = 1e6;
+var pdfTimeoutMessage = (ms) => `This PDF took more than ${Math.max(1, Math.round(ms / 1e3))} seconds to read. Export a shorter statement or use CSV/OFX.`;
 function withTimeout(work, ms, message) {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(message)), ms);
     timer.unref();
   });
-  return Promise.race([work, timeout]).finally(() => {
+  return Promise.race([work(), timeout]).finally(() => {
     if (timer) clearTimeout(timer);
   });
 }
-async function extractPositionedLines(bytes) {
+async function extractPositionedLinesInProcess(bytes, timeoutMs = PDF_READ_TIMEOUT_MS) {
   const worker = await Promise.resolve().then(() => (init_pdf_worker(), pdf_worker_exports));
   globalThis.pdfjsWorker = worker;
   const pdfjs = await Promise.resolve().then(() => (init_pdf(), pdf_exports));
@@ -160641,13 +160646,67 @@ async function extractPositionedLines(bytes) {
   });
   try {
     return await withTimeout(
-      readDocumentLines(await loading.promise),
-      PDF_READ_TIMEOUT_MS,
-      `This PDF took more than ${Math.round(PDF_READ_TIMEOUT_MS / 1e3)} seconds to read. Export a shorter statement or use CSV/OFX.`
+      async () => readDocumentLines(await loading.promise),
+      timeoutMs,
+      pdfTimeoutMessage(timeoutMs)
     );
   } finally {
-    await loading.destroy();
+    await loading.destroy().catch(() => void 0);
   }
+}
+function canSpawnSelfWorker() {
+  if (!isMainThread || !import.meta.url.startsWith("file:")) return false;
+  try {
+    return fs2.existsSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+async function extractPositionedLines(bytes, timeoutMs = PDF_READ_TIMEOUT_MS) {
+  if (!canSpawnSelfWorker()) {
+    return extractPositionedLinesInProcess(bytes, timeoutMs);
+  }
+  return await new Promise((resolve, reject) => {
+    const worker = new Worker2(new URL(import.meta.url), {
+      workerData: { pfPdfWorker: true, bytes },
+      // Keep any pdf.js console noise off the parent's MCP JSON-RPC stdout channel.
+      stdout: true,
+      stderr: true
+    });
+    let settled = false;
+    const finish = (fn) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      void worker.terminate();
+      fn();
+    };
+    const timer = setTimeout(() => {
+      finish(() => reject(new Error(pdfTimeoutMessage(timeoutMs))));
+    }, timeoutMs);
+    timer.unref();
+    worker.once("message", (msg) => {
+      if (msg && msg.ok && Array.isArray(msg.lines)) {
+        const lines = msg.lines;
+        finish(() => resolve(lines));
+      } else {
+        finish(() => reject(new Error(msg?.error || "Could not read this PDF.")));
+      }
+    });
+    worker.once("error", (err) => {
+      finish(() => reject(err));
+    });
+    worker.once("exit", (code) => {
+      finish(() => reject(new Error(`PDF reader exited unexpectedly (code ${code}).`)));
+    });
+  });
+}
+if (!isMainThread && workerData?.pfPdfWorker) {
+  const payload = workerData;
+  void extractPositionedLinesInProcess(payload.bytes).then(
+    (lines) => parentPort?.postMessage({ ok: true, lines }),
+    (err) => parentPort?.postMessage({ ok: false, error: err?.message || String(err) })
+  );
 }
 async function readDocumentLines(doc) {
   if (doc.numPages > MAX_PDF_PAGES) {
@@ -162830,7 +162889,7 @@ var FinanceStore = class {
   constructor(dataDir) {
     this.dataDir = dataDir;
     this.installDashboardMemo();
-    fs2.mkdirSync(dataDir, { recursive: true, mode: 448 });
+    fs3.mkdirSync(dataDir, { recursive: true, mode: 448 });
     this.masterKey = loadOrCreateMasterKey(dataDir);
     const dbPath = path2.join(dataDir, "finance.db");
     this.db = new DatabaseSync(dbPath);
@@ -168759,6 +168818,8 @@ var FinanceStore = class {
     this.runInTransaction(() => {
       this.db.exec("DELETE FROM mcp_keys");
       this.db.exec("DELETE FROM webauthn_invites WHERE used_at IS NULL");
+      this.db.exec("DELETE FROM revoked_sessions");
+      this.db.exec("DELETE FROM session_activity");
       this.setSetting(epochSetting, String(Number(this.getSetting(epochSetting) || 0) + 1));
     });
   }
@@ -168766,6 +168827,9 @@ var FinanceStore = class {
     return this.runInTransaction(() => {
       this.db.exec("DELETE FROM webauthn_invites");
       this.db.exec("DELETE FROM mcp_keys");
+      this.db.exec("DELETE FROM revoked_sessions");
+      this.db.exec("DELETE FROM session_activity");
+      this.db.prepare("DELETE FROM settings WHERE key = 'web_session_secret'").run();
       const result = this.db.prepare("DELETE FROM webauthn_credentials").run();
       this.setSetting("web_session_epoch", String(Number(this.getSetting("web_session_epoch") || 0) + 1));
       return Number(result.changes);
@@ -168977,7 +169041,7 @@ import https from "node:https";
 import net from "node:net";
 
 // src/server/debugLog.ts
-import fs3 from "node:fs";
+import fs4 from "node:fs";
 import path3 from "node:path";
 import util2 from "node:util";
 var LOG_LEVELS = ["debug", "info", "warn", "error"];
@@ -169106,7 +169170,7 @@ var DebugLog = class {
     const dir = path3.join(dataDir, "logs");
     this.filePath = path3.join(dir, "debug-log.jsonl");
     try {
-      fs3.mkdirSync(dir, { recursive: true, mode: 448 });
+      fs4.mkdirSync(dir, { recursive: true, mode: 448 });
     } catch {
     }
     this.loadFromDisk();
@@ -169184,20 +169248,24 @@ var DebugLog = class {
     this.entries = [];
     for (const p of [this.filePath, `${this.filePath}.1`]) {
       try {
-        if (fs3.existsSync(p)) fs3.writeFileSync(p, "", { mode: 384 });
+        if (fs4.existsSync(p)) fs4.writeFileSync(p, "", { mode: 384 });
       } catch {
       }
+    }
+    try {
+      fs4.rmSync(path3.join(path3.dirname(this.filePath), "exports"), { recursive: true, force: true });
+    } catch {
     }
   }
   appendToDisk(entry) {
     try {
       try {
-        if (fs3.statSync(this.filePath).size > MAX_FILE_BYTES) {
-          fs3.renameSync(this.filePath, `${this.filePath}.1`);
+        if (fs4.statSync(this.filePath).size > MAX_FILE_BYTES) {
+          fs4.renameSync(this.filePath, `${this.filePath}.1`);
         }
       } catch {
       }
-      fs3.appendFileSync(this.filePath, `${JSON.stringify(entry)}
+      fs4.appendFileSync(this.filePath, `${JSON.stringify(entry)}
 `, { encoding: "utf8", mode: 384 });
     } catch {
     }
@@ -169206,7 +169274,7 @@ var DebugLog = class {
     const lines = [];
     for (const p of [`${this.filePath}.1`, this.filePath]) {
       try {
-        if (fs3.existsSync(p)) for (const line of fs3.readFileSync(p, "utf8").split("\n")) lines.push(line);
+        if (fs4.existsSync(p)) for (const line of fs4.readFileSync(p, "utf8").split("\n")) lines.push(line);
       } catch {
       }
     }
@@ -169392,7 +169460,7 @@ function installConsoleCapture(log) {
   console.error = (...args) => {
     origError(...args);
     const text = util2.format(...args);
-    const level = /\b(Experimental|Deprecation)Warning\b/.test(text) ? "debug" : /^\[personal-finance\] (?:HTTP\/PWA server listening on |No passkeys registered yet\.)/.test(text) ? "info" : /^\[personal-finance\] PF_MCP_TOKEN is no longer used\b/.test(text) ? "warn" : "error";
+    const level = /\b(Experimental|Deprecation)Warning\b/.test(text) ? "debug" : /^\[personal-finance\] (?:HTTP\/PWA server listening on |No passkeys registered yet\.)/.test(text) ? "info" : /^\[personal-finance\] (?:PF_MCP_TOKEN is no longer used|PF_ORIGIN is not set)\b/.test(text) ? "warn" : "error";
     log.record(level, "system", text);
   };
 }
@@ -171362,7 +171430,7 @@ ${errors.map((e) => `- ${e}`).join("\n")}`;
 }
 
 // src/server/reportTools.ts
-import fs4 from "node:fs";
+import fs5 from "node:fs";
 import { randomUUID } from "node:crypto";
 import os2 from "node:os";
 import path4 from "node:path";
@@ -171799,7 +171867,7 @@ function reportToHtml(report) {
     ).join("");
   }
   return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>${esc2(title)}</title>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${esc2(title)}</title>
 <style>
   body{font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#111;margin:32px;max-width:960px}
   h1{font-size:20px;margin:0 0 4px} h2{font-size:15px;margin:24px 0 8px}
@@ -171838,7 +171906,7 @@ function saveReport(dir, base, format, content) {
   for (let i = 0; i < 100; i++) {
     const target = path4.join(dir, `${base}${i ? ` (${i})` : ""}.${format}`);
     try {
-      fs4.writeFileSync(target, content, { encoding: "utf8", mode: 384, flag: "wx" });
+      fs5.writeFileSync(target, content, { encoding: "utf8", mode: 384, flag: "wx" });
       return target;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
@@ -171851,7 +171919,7 @@ function saveReportWithFallback(store2, base, format, content) {
     return saveReport(path4.join(os2.homedir(), "Downloads"), base, format, content);
   } catch {
     const dir = path4.join(store2.dataDir, "reports");
-    fs4.mkdirSync(dir, { recursive: true, mode: 448 });
+    fs5.mkdirSync(dir, { recursive: true, mode: 448 });
     return saveReport(dir, base, format, content);
   }
 }
@@ -171957,7 +172025,7 @@ function registerReportTools(server, store2, options) {
 }
 
 // src/server/debugLogTools.ts
-import fs5 from "node:fs";
+import fs6 from "node:fs";
 import os3 from "node:os";
 import path5 from "node:path";
 var APP_ONLY_META3 = { ui: { visibility: ["app"] } };
@@ -171978,22 +172046,23 @@ function toQuery(args) {
 function exportDir(store2) {
   const downloads = path5.join(os3.homedir(), "Downloads");
   try {
-    if (fs5.statSync(downloads).isDirectory()) return downloads;
+    if (fs6.statSync(downloads).isDirectory()) return downloads;
   } catch {
   }
   const dir = path5.join(store2.dataDir, "logs", "exports");
-  fs5.mkdirSync(dir, { recursive: true, mode: 448 });
+  fs6.mkdirSync(dir, { recursive: true, mode: 448 });
   return dir;
 }
 function stamp(d = /* @__PURE__ */ new Date()) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
-function registerDebugLogTools(server, store2, log) {
+function registerDebugLogTools(server, store2, log, options) {
+  const allowDiskSave = options?.allowDiskSave !== false;
   const statusPayload = () => ({
     enabled: log.isEnabled(),
     stats: log.stats(),
-    logFile: log.logFilePath,
+    ...allowDiskSave ? { logFile: log.logFilePath } : {},
     serverStartedAt: log.startedAt
   });
   server.registerTool(
@@ -172077,24 +172146,26 @@ ${formatEntriesAsText(chronological)}
       const baseName = `personal-finance-debug-log-${stamp()}`;
       let fileName = `${baseName}.${ext}`;
       let savedPath = null;
-      try {
-        const dir = exportDir(store2);
-        for (let attempt = 0; attempt < 20; attempt++) {
-          const candidateName = attempt === 0 ? `${baseName}.${ext}` : `${baseName}-${attempt}.${ext}`;
-          const candidatePath = path5.join(dir, candidateName);
-          try {
-            fs5.writeFileSync(candidatePath, content, { encoding: "utf8", mode: 384, flag: "wx" });
-            fileName = candidateName;
-            savedPath = candidatePath;
-            break;
-          } catch (writeErr) {
-            if (writeErr.code === "EEXIST") continue;
-            throw writeErr;
+      if (allowDiskSave) {
+        try {
+          const dir = exportDir(store2);
+          for (let attempt = 0; attempt < 20; attempt++) {
+            const candidateName = attempt === 0 ? `${baseName}.${ext}` : `${baseName}-${attempt}.${ext}`;
+            const candidatePath = path5.join(dir, candidateName);
+            try {
+              fs6.writeFileSync(candidatePath, content, { encoding: "utf8", mode: 384, flag: "wx" });
+              fileName = candidateName;
+              savedPath = candidatePath;
+              break;
+            } catch (writeErr) {
+              if (writeErr.code === "EEXIST") continue;
+              throw writeErr;
+            }
           }
+        } catch (err) {
+          savedPath = null;
+          console.error("[personal-finance] Debug log export write failed:", err.message);
         }
-      } catch (err) {
-        savedPath = null;
-        console.error("[personal-finance] Debug log export write failed:", err.message);
       }
       const makeResult = (inlineContent) => ({
         content: [
@@ -172109,14 +172180,20 @@ ${formatEntriesAsText(chronological)}
         }
       });
       const withContent = makeResult(content);
-      return Buffer.byteLength(JSON.stringify(withContent), "utf8") <= MAX_RESULT_BYTES2 ? withContent : makeResult(null);
+      if (Buffer.byteLength(JSON.stringify(withContent), "utf8") <= MAX_RESULT_BYTES2) {
+        return withContent;
+      }
+      if (!allowDiskSave) {
+        throw new Error("The debug log export is too large for browser download. Narrow the filters and try again.");
+      }
+      return makeResult(null);
     }
   );
 }
 
 // src/server/httpServer.ts
 import crypto7 from "node:crypto";
-import fs6 from "node:fs";
+import fs7 from "node:fs";
 import http from "node:http";
 import path6 from "node:path";
 
@@ -179381,6 +179458,7 @@ var WebAuthManager = class {
   secureCookie;
   store;
   sessionSecret;
+  sessionSecretHex = null;
   sessionSecretFromEnv;
   challenges = /* @__PURE__ */ new Map();
   stepUpVerifiedAt = /* @__PURE__ */ new Map();
@@ -179407,11 +179485,31 @@ var WebAuthManager = class {
     }
     const existing = this.store.getSetting(SESSION_SECRET_SETTING);
     if (existing && /^[0-9a-fA-F]{64}$/.test(existing)) {
+      this.sessionSecretHex = existing;
       return Buffer.from(existing, "hex");
     }
     const fresh = crypto5.randomBytes(32).toString("hex");
     this.store.setSetting(SESSION_SECRET_SETTING, fresh);
+    this.sessionSecretHex = fresh;
     return Buffer.from(fresh, "hex");
+  }
+  /**
+   * Returns the active HMAC signing secret, reloading or regenerating it from
+   * SQLite when an out-of-band command (such as `--reset-passkeys`) cleared or
+   * rotated `web_session_secret` in another process.
+   */
+  getSessionSecret() {
+    if (this.sessionSecretFromEnv) return this.sessionSecret;
+    const existing = this.store.getSetting(SESSION_SECRET_SETTING);
+    if (existing && /^[0-9a-fA-F]{64}$/.test(existing)) {
+      if (existing !== this.sessionSecretHex) {
+        this.sessionSecret = Buffer.from(existing, "hex");
+        this.sessionSecretHex = existing;
+      }
+      return this.sessionSecret;
+    }
+    this.sessionSecret = this.loadSessionSecret();
+    return this.sessionSecret;
   }
   getSessionEpoch() {
     const raw = Number(this.store.getSetting(SESSION_EPOCH_SETTING));
@@ -179448,7 +179546,7 @@ var WebAuthManager = class {
       ...meta3?.role ? { role: meta3.role } : {}
     };
     const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-    const sig = crypto5.createHmac("sha256", this.sessionSecret).update(encoded).digest("base64url");
+    const sig = crypto5.createHmac("sha256", this.getSessionSecret()).update(encoded).digest("base64url");
     return `${encoded}.${sig}`;
   }
   /** No session outlives this, however often it is renewed. */
@@ -179484,7 +179582,7 @@ var WebAuthManager = class {
     if (dot <= 0) return null;
     const encoded = token.slice(0, dot);
     const sig = token.slice(dot + 1);
-    const expectedSig = crypto5.createHmac("sha256", this.sessionSecret).update(encoded).digest("base64url");
+    const expectedSig = crypto5.createHmac("sha256", this.getSessionSecret()).update(encoded).digest("base64url");
     if (!constantTimeEqual(sig, expectedSig)) return null;
     let payload;
     try {
@@ -180041,10 +180139,15 @@ function safeDecodeParam(raw) {
 function resolveClientIp(req) {
   if (process.env.PF_TRUST_PROXY === "1") {
     const forwarded = req.headers["x-forwarded-for"];
-    const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
-    if (first) return first;
+    const raw = Array.isArray(forwarded) ? forwarded.at(-1) : forwarded;
+    const last = raw?.split(",").map((part) => part.trim()).filter(Boolean).at(-1);
+    if (last) return last;
   }
   return req.socket.remoteAddress ?? "unknown";
+}
+function isLoopbackBindHost(host) {
+  const normalized = host.replace(/^\[|\]$/g, "").toLowerCase();
+  return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1";
 }
 function recordBoundedRate(map2, ip, now, windowMs) {
   const existing = (map2.get(ip) ?? []).filter((t) => now - t < windowMs);
@@ -180102,7 +180205,7 @@ function buildCsp(html, extra) {
 function resolveAssetsDir(appHtmlPath, explicit) {
   if (explicit) return explicit;
   const adjacent = path6.resolve(path6.dirname(appHtmlPath), "../assets");
-  if (fs6.existsSync(adjacent)) return adjacent;
+  if (fs7.existsSync(adjacent)) return adjacent;
   return path6.resolve(process.cwd(), "assets");
 }
 function sendJson(res, status, body, extraHeaders) {
@@ -181914,11 +182017,11 @@ async function startHttpServer(options) {
       if (method === "GET" && pathname in staticAssets) {
         const asset = staticAssets[pathname];
         const filePath = path6.join(assetsDir, asset.file);
-        if (!fs6.existsSync(filePath)) {
+        if (!fs7.existsSync(filePath)) {
           sendJson(res, 404, { error: "Asset not found." });
           return;
         }
-        sendText(res, 200, fs6.readFileSync(filePath), asset.contentType, "public, max-age=86400");
+        sendText(res, 200, fs7.readFileSync(filePath), asset.contentType, "public, max-age=86400");
         return;
       }
       if (method === "GET" && pathname === "/") {
@@ -181936,11 +182039,11 @@ async function startHttpServer(options) {
           sendJson(res, 423, LOCKED_BODY);
           return;
         }
-        if (!fs6.existsSync(options.appHtmlPath)) {
+        if (!fs7.existsSync(options.appHtmlPath)) {
           sendJson(res, 500, { error: "UI bundle not found. Run npm run build." });
           return;
         }
-        const appHtml = fs6.readFileSync(options.appHtmlPath, "utf8");
+        const appHtml = fs7.readFileSync(options.appHtmlPath, "utf8");
         res.setHeader("Content-Security-Policy", buildCsp(appHtml, ["form-action 'none'", "frame-ancestors 'self'"]));
         sendText(res, 200, appHtml, "text/html; charset=utf-8", "no-store");
         return;
@@ -182483,6 +182586,11 @@ async function startHttpServer(options) {
     webAuth.origin = `http://${normalizedHost}:${actualPort}`;
     webAuth.secureCookie = webAuth.origin.startsWith("https://");
   }
+  if (!hasExplicitOrigin && !isLoopbackBindHost(host)) {
+    (options.logStartup ?? console.error)(
+      `[personal-finance] PF_ORIGIN is not set while listening on ${host}; defaulting to ${webAuth.origin}. Set PF_ORIGIN to your permanent HTTPS URL for network or phone access.`
+    );
+  }
   const origin = webAuth.origin;
   return {
     server,
@@ -182498,7 +182606,7 @@ async function startHttpServer(options) {
 }
 
 // src/server/remoteProxy.ts
-import fs7 from "node:fs";
+import fs8 from "node:fs";
 import os4 from "node:os";
 import path7 from "node:path";
 var DEFAULT_TIMEOUT_MS = 6e4;
@@ -182506,6 +182614,13 @@ var MAX_PROXY_MESSAGE_BYTES = 20 * 1024 * 1024;
 function isLoopbackHost(hostname3) {
   const h = hostname3.replace(/^\[|\]$/g, "").toLowerCase();
   return h === "localhost" || h === "127.0.0.1" || h === "::1";
+}
+function sameOrigin(urlA, urlB) {
+  try {
+    return new URL(urlA).origin === new URL(urlB).origin;
+  } catch {
+    return false;
+  }
 }
 function validateRemoteUrl(rawUrl) {
   let parsed;
@@ -182524,28 +182639,47 @@ function defaultRemoteConfigPath() {
   return path7.join(os4.homedir(), ".config", "personal-finance", "remote.json");
 }
 function loadRemoteConfig(cliUrl) {
-  let url2 = (cliUrl ?? process.env.PF_REMOTE_URL ?? "").trim();
+  const explicitCliUrl = (cliUrl ?? "").trim();
+  const envUrl = (process.env.PF_REMOTE_URL ?? "").trim();
+  let url2 = explicitCliUrl || envUrl;
   let token = (process.env.PF_MCP_KEY ?? process.env.PF_MCP_TOKEN ?? "").trim();
-  if (!url2 || !token) {
-    const configPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultRemoteConfigPath();
-    if (fs7.existsSync(configPath)) {
-      if (process.platform !== "win32") {
-        const mode = fs7.statSync(configPath).mode & 511;
-        if ((mode & 63) !== 0) {
-          throw new Error(
-            `Remote config at ${configPath} is too permissive (mode ${mode.toString(8)}). Run: chmod 600 ${configPath}`
-          );
-        }
+  if (explicitCliUrl && envUrl && !sameOrigin(explicitCliUrl, envUrl)) {
+    throw new Error(
+      "Refusing to send stored MCP credentials to a --remote-url override with a different origin than PF_REMOTE_URL."
+    );
+  }
+  const configPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultRemoteConfigPath();
+  if ((!url2 || !token || explicitCliUrl) && fs8.existsSync(configPath)) {
+    if (process.platform !== "win32") {
+      const mode = fs8.statSync(configPath).mode & 511;
+      if ((mode & 63) !== 0) {
+        throw new Error(
+          `Remote config at ${configPath} is too permissive (mode ${mode.toString(8)}). Run: chmod 600 ${configPath}`
+        );
       }
-      let parsed;
-      try {
-        parsed = JSON.parse(fs7.readFileSync(configPath, "utf8"));
-        if (!parsed || typeof parsed !== "object") throw new Error();
-      } catch {
-        throw new Error(`Cannot read remote configuration at ${configPath}. Expected a JSON object.`);
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(fs8.readFileSync(configPath, "utf8"));
+      if (!parsed || typeof parsed !== "object") throw new Error();
+    } catch {
+      throw new Error(`Cannot read remote configuration at ${configPath}. Expected a JSON object.`);
+    }
+    const fileUrl = typeof parsed.url === "string" ? parsed.url.trim() : "";
+    const fileToken = typeof parsed.token === "string" ? parsed.token.trim() : "";
+    if (explicitCliUrl && !envUrl && fileUrl && !sameOrigin(explicitCliUrl, fileUrl)) {
+      throw new Error(
+        `Refusing to send stored MCP credentials to a --remote-url override with a different origin than ${configPath}.`
+      );
+    }
+    if (!url2 && fileUrl) url2 = fileUrl;
+    if (!token && fileToken) {
+      if (!fileUrl || !sameOrigin(url2, fileUrl)) {
+        throw new Error(
+          `Refusing to send the MCP token from ${configPath} to a different origin.`
+        );
       }
-      if (!url2 && typeof parsed.url === "string") url2 = parsed.url.trim();
-      if (!token && typeof parsed.token === "string") token = parsed.token.trim();
+      token = fileToken;
     }
   }
   if (!url2) {
@@ -182715,7 +182849,7 @@ async function runRemoteProxy(cliUrl) {
 }
 
 // src/server/index.ts
-var __filename = fileURLToPath(import.meta.url);
+var __filename = fileURLToPath2(import.meta.url);
 var __dirname = path8.dirname(__filename);
 var MAX_TRAJECTORY_TEXT_CHARS = 12e4;
 function resolveDataDir() {
@@ -182758,7 +182892,7 @@ function resolveRemoteUrl() {
   if (envUrl) return envUrl;
   if (isTempDataDir(resolveDataDir())) return void 0;
   const cfgPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultRemoteConfigPath();
-  if (fs8.existsSync(cfgPath)) {
+  if (fs9.existsSync(cfgPath)) {
     return loadRemoteConfig().url;
   }
   return void 0;
@@ -182908,10 +183042,10 @@ function createMcpServer(access = "local") {
     },
     async () => {
       const htmlPath = resolveAppHtmlPath();
-      if (!fs8.existsSync(htmlPath)) {
+      if (!fs9.existsSync(htmlPath)) {
         throw new Error(`UI bundle not found at ${htmlPath}. Run "npm run build" in the plugin directory.`);
       }
-      const html = fs8.readFileSync(htmlPath, "utf8");
+      const html = fs9.readFileSync(htmlPath, "utf8");
       return {
         contents: [
           {
@@ -183222,7 +183356,7 @@ function createMcpServer(access = "local") {
     allowUnpromptedConfirm: access === "remote-rw"
   });
   registerReportTools(server, store, { allowDiskSave: access === "local" });
-  registerDebugLogTools(server, store, debugLog);
+  registerDebugLogTools(server, store, debugLog, { allowDiskSave: access === "local" });
   server.registerTool(
     "get_safe_to_pay",
     {
@@ -184876,10 +185010,12 @@ async function main() {
     void runAutoSyncIfDue(false);
   }, AUTO_SYNC_CHECK_INTERVAL_MS).unref();
 }
-main().catch((err) => {
-  console.error("[personal-finance] Fatal server error:", err);
-  process.exit(1);
-});
+if (isMainThread2) {
+  main().catch((err) => {
+    console.error("[personal-finance] Fatal server error:", err);
+    process.exit(1);
+  });
+}
 export {
   createMcpServer
 };

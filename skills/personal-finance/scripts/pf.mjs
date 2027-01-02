@@ -14,10 +14,19 @@ import path from 'node:path';
 import process from 'node:process';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
 
 function isLoopbackHost(hostname) {
   const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
   return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+
+function sameOrigin(urlA, urlB) {
+  try {
+    return new URL(urlA).origin === new URL(urlB).origin;
+  } catch {
+    return false;
+  }
 }
 
 function validateRemoteUrl(rawUrl) {
@@ -43,29 +52,49 @@ function defaultConfigPath() {
 }
 
 function loadConfig(cliUrl) {
-  let url = (cliUrl ?? process.env.PF_REMOTE_URL ?? '').trim();
+  const explicitCliUrl = (cliUrl ?? '').trim();
+  const envUrl = (process.env.PF_REMOTE_URL ?? '').trim();
+  let url = explicitCliUrl || envUrl;
   // The second name is what earlier versions called it.
   let token = (process.env.PF_MCP_KEY ?? process.env.PF_MCP_TOKEN ?? '').trim();
 
-  if (!url || !token) {
-    const cfgPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultConfigPath();
-    if (fs.existsSync(cfgPath)) {
-      if (process.platform !== 'win32') {
-        const mode = fs.statSync(cfgPath).mode & 0o777;
-        if ((mode & 0o077) !== 0) {
-          throw new Error(
-            `Remote config at ${cfgPath} is too permissive (mode ${mode.toString(8)}). Run: chmod 600 ${cfgPath}`,
-          );
-        }
+  if (explicitCliUrl && envUrl && !sameOrigin(explicitCliUrl, envUrl)) {
+    throw new Error(
+      'Refusing to send stored MCP credentials to a --url override with a different origin than PF_REMOTE_URL.',
+    );
+  }
+
+  const cfgPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultConfigPath();
+  if ((!url || !token || explicitCliUrl) && fs.existsSync(cfgPath)) {
+    if (process.platform !== 'win32') {
+      const mode = fs.statSync(cfgPath).mode & 0o777;
+      if ((mode & 0o077) !== 0) {
+        throw new Error(
+          `Remote config at ${cfgPath} is too permissive (mode ${mode.toString(8)}). Run: chmod 600 ${cfgPath}`,
+        );
       }
-      let parsed;
-      try {
-        parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-      } catch {
-        throw new Error(`Remote config at ${cfgPath} is not valid JSON.`);
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    } catch {
+      throw new Error(`Remote config at ${cfgPath} is not valid JSON.`);
+    }
+    const fileUrl = typeof parsed?.url === 'string' ? parsed.url.trim() : '';
+    const fileToken = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
+    if (explicitCliUrl && !envUrl && fileUrl && !sameOrigin(explicitCliUrl, fileUrl)) {
+      throw new Error(
+        `Refusing to send stored MCP credentials to a --url override with a different origin than ${cfgPath}.`,
+      );
+    }
+    if (!url && fileUrl) url = fileUrl;
+    if (!token && fileToken) {
+      if (!fileUrl || !sameOrigin(url, fileUrl)) {
+        throw new Error(
+          `Refusing to send the MCP token from ${cfgPath} to a different origin.`,
+        );
       }
-      if (!url && typeof parsed?.url === 'string') url = parsed.url.trim();
-      if (!token && typeof parsed?.token === 'string') token = parsed.token.trim();
+      token = fileToken;
     }
   }
 
@@ -124,6 +153,40 @@ function redactToken(text, token) {
   return text.split(token).join('[REDACTED]');
 }
 
+async function readCappedResponseText(res, maxBytes = MAX_RESPONSE_BYTES) {
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel();
+          throw new Error('Personal Finance server response exceeded the 20 MiB safety limit.');
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(merged);
+  }
+  const text = await res.text();
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+    throw new Error('Personal Finance server response exceeded the 20 MiB safety limit.');
+  }
+  return text;
+}
+
 async function mcpRequest(config, method, params) {
   let res;
   try {
@@ -144,7 +207,7 @@ async function mcpRequest(config, method, params) {
   }
 
   const contentType = res.headers.get('content-type') ?? '';
-  const bodyText = await res.text();
+  const bodyText = await readCappedResponseText(res);
 
   if (!res.ok) {
     const preview = redactToken(bodyText.trim().slice(0, 300), config.token);
@@ -241,7 +304,7 @@ async function cmdHealth(config) {
     const detail = redactToken(err?.message || 'Network error', config.token);
     throw new Error(`Failed to reach Personal Finance server at ${config.baseUrl}: ${detail}`);
   }
-  const text = await res.text();
+  const text = await readCappedResponseText(res);
   if (!res.ok) {
     throw new Error(`Health check failed with HTTP ${res.status}`);
   }

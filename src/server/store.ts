@@ -8681,6 +8681,8 @@ export class FinanceStore {
     this.runInTransaction(() => {
       this.db.exec('DELETE FROM mcp_keys');
       this.db.exec('DELETE FROM webauthn_invites WHERE used_at IS NULL');
+      this.db.exec('DELETE FROM revoked_sessions');
+      this.db.exec('DELETE FROM session_activity');
       this.setSetting(epochSetting, String(Number(this.getSetting(epochSetting) || 0) + 1));
     });
   }
@@ -8689,6 +8691,9 @@ export class FinanceStore {
     return this.runInTransaction(() => {
       this.db.exec('DELETE FROM webauthn_invites');
       this.db.exec('DELETE FROM mcp_keys');
+      this.db.exec('DELETE FROM revoked_sessions');
+      this.db.exec('DELETE FROM session_activity');
+      this.db.prepare("DELETE FROM settings WHERE key = 'web_session_secret'").run();
       const result = this.db.prepare('DELETE FROM webauthn_credentials').run();
       this.setSetting('web_session_epoch', String(Number(this.getSetting('web_session_epoch') || 0) + 1));
       return Number(result.changes);

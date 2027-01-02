@@ -22,6 +22,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMainThread } from 'node:worker_threads';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -739,7 +740,7 @@ registerAssistantTools(server, store, {
 
 // App-only monthly review and year-end summary reports (Reports tab).
 registerReportTools(server, store, { allowDiskSave: access === 'local' });
-registerDebugLogTools(server, store, debugLog);
+registerDebugLogTools(server, store, debugLog, { allowDiskSave: access === 'local' });
 
 // ---------------------------------------------------------------------------
 // App-Only Tools (Hidden from Model — SimpleFIN Tokens, Sync, Account Tweaks)
@@ -2663,7 +2664,9 @@ async function main(): Promise<void> {
   }, AUTO_SYNC_CHECK_INTERVAL_MS).unref();
 }
 
-main().catch((err) => {
-  console.error('[personal-finance] Fatal server error:', err);
-  process.exit(1);
-});
+if (isMainThread) {
+  main().catch((err) => {
+    console.error('[personal-finance] Fatal server error:', err);
+    process.exit(1);
+  });
+}

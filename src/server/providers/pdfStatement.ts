@@ -4,6 +4,9 @@
  * the CSV pipeline then categorizes and dedupes like any other statement.
  */
 
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 
 export const PDF_NO_TEXT_ERROR =
@@ -33,19 +36,25 @@ export const PDF_READ_TIMEOUT_MS = 30_000;
 /** Text items across the whole document, well above any real statement's, to stop a page of millions of items. */
 const MAX_PDF_ITEMS = 1_000_000;
 
-/** Races `work` against a timeout. The underlying work cannot be cancelled (pdf.js has no abort signal), so this bounds the response, not the CPU. */
-function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+const pdfTimeoutMessage = (ms: number): string =>
+  `This PDF took more than ${Math.max(1, Math.round(ms / 1000))} seconds to read. Export a shorter statement or use CSV/OFX.`;
+
+/** Races `work` against a timeout (fallback when running in-process without a backing module file). */
+function withTimeout<T>(work: () => Promise<T>, ms: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(message)), ms);
     timer.unref();
   });
-  return Promise.race([work, timeout]).finally(() => {
+  return Promise.race([work(), timeout]).finally(() => {
     if (timer) clearTimeout(timer);
   });
 }
 
-async function extractPositionedLines(bytes: Uint8Array): Promise<PositionedLine[]> {
+export async function extractPositionedLinesInProcess(
+  bytes: Uint8Array,
+  timeoutMs = PDF_READ_TIMEOUT_MS,
+): Promise<PositionedLine[]> {
   // Bundled builds have no worker file on disk; hand pdf.js its in-process worker handler.
   const worker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
   (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = worker;
@@ -60,13 +69,74 @@ async function extractPositionedLines(bytes: Uint8Array): Promise<PositionedLine
   });
   try {
     return await withTimeout(
-      readDocumentLines(await loading.promise),
-      PDF_READ_TIMEOUT_MS,
-      `This PDF took more than ${Math.round(PDF_READ_TIMEOUT_MS / 1000)} seconds to read. Export a shorter statement or use CSV/OFX.`,
+      async () => readDocumentLines(await loading.promise),
+      timeoutMs,
+      pdfTimeoutMessage(timeoutMs),
     );
   } finally {
-    await loading.destroy();
+    await loading.destroy().catch(() => undefined);
   }
+}
+
+function canSpawnSelfWorker(): boolean {
+  if (!isMainThread || !import.meta.url.startsWith('file:')) return false;
+  try {
+    return fs.existsSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+export async function extractPositionedLines(
+  bytes: Uint8Array,
+  timeoutMs = PDF_READ_TIMEOUT_MS,
+): Promise<PositionedLine[]> {
+  if (!canSpawnSelfWorker()) {
+    return extractPositionedLinesInProcess(bytes, timeoutMs);
+  }
+  return await new Promise<PositionedLine[]>((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: { pfPdfWorker: true, bytes },
+      // Keep any pdf.js console noise off the parent's MCP JSON-RPC stdout channel.
+      stdout: true,
+      stderr: true,
+    });
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      void worker.terminate();
+      fn();
+    };
+    const timer = setTimeout(() => {
+      finish(() => reject(new Error(pdfTimeoutMessage(timeoutMs))));
+    }, timeoutMs);
+    timer.unref();
+
+    worker.once('message', (msg: { ok?: boolean; lines?: PositionedLine[]; error?: string }) => {
+      if (msg && msg.ok && Array.isArray(msg.lines)) {
+        const lines = msg.lines;
+        finish(() => resolve(lines));
+      } else {
+        finish(() => reject(new Error(msg?.error || 'Could not read this PDF.')));
+      }
+    });
+    worker.once('error', (err) => {
+      finish(() => reject(err));
+    });
+    worker.once('exit', (code) => {
+      finish(() => reject(new Error(`PDF reader exited unexpectedly (code ${code}).`)));
+    });
+  });
+}
+
+if (!isMainThread && (workerData as { pfPdfWorker?: boolean; bytes?: Uint8Array } | null)?.pfPdfWorker) {
+  const payload = workerData as { bytes: Uint8Array };
+  void extractPositionedLinesInProcess(payload.bytes).then(
+    (lines) => parentPort?.postMessage({ ok: true, lines }),
+    (err) => parentPort?.postMessage({ ok: false, error: (err as Error)?.message || String(err) }),
+  );
 }
 
 async function readDocumentLines(doc: PDFDocumentProxy): Promise<PositionedLine[]> {

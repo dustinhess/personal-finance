@@ -25,6 +25,14 @@ function isLoopbackHost(hostname: string): boolean {
   return h === 'localhost' || h === '127.0.0.1' || h === '::1';
 }
 
+function sameOrigin(urlA: string, urlB: string): boolean {
+  try {
+    return new URL(urlA).origin === new URL(urlB).origin;
+  } catch {
+    return false;
+  }
+}
+
 function validateRemoteUrl(rawUrl: string): URL {
   let parsed: URL;
   try {
@@ -49,31 +57,51 @@ export function defaultRemoteConfigPath(): string {
  * readable on POSIX).
  */
 export function loadRemoteConfig(cliUrl?: string): RemoteConfig {
-  let url = (cliUrl ?? process.env.PF_REMOTE_URL ?? '').trim();
+  const explicitCliUrl = (cliUrl ?? '').trim();
+  const envUrl = (process.env.PF_REMOTE_URL ?? '').trim();
+  let url = explicitCliUrl || envUrl;
   // The second name is what earlier versions called it.
   let token = (process.env.PF_MCP_KEY ?? process.env.PF_MCP_TOKEN ?? '').trim();
 
-  if (!url || !token) {
-    const configPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultRemoteConfigPath();
-    if (fs.existsSync(configPath)) {
-      if (process.platform !== 'win32') {
-        const mode = fs.statSync(configPath).mode & 0o777;
-        if ((mode & 0o077) !== 0) {
-          throw new Error(
-            `Remote config at ${configPath} is too permissive (mode ${mode.toString(8)}). Run: chmod 600 ${configPath}`,
-          );
-        }
+  if (explicitCliUrl && envUrl && !sameOrigin(explicitCliUrl, envUrl)) {
+    throw new Error(
+      'Refusing to send stored MCP credentials to a --remote-url override with a different origin than PF_REMOTE_URL.',
+    );
+  }
+
+  const configPath = process.env.PF_REMOTE_CONFIG?.trim() || defaultRemoteConfigPath();
+  if ((!url || !token || explicitCliUrl) && fs.existsSync(configPath)) {
+    if (process.platform !== 'win32') {
+      const mode = fs.statSync(configPath).mode & 0o777;
+      if ((mode & 0o077) !== 0) {
+        throw new Error(
+          `Remote config at ${configPath} is too permissive (mode ${mode.toString(8)}). Run: chmod 600 ${configPath}`,
+        );
       }
-      let parsed: { url?: unknown; token?: unknown };
-      try {
-        parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-        if (!parsed || typeof parsed !== 'object') throw new Error();
-      } catch {
-        // JSON.parse errors may echo part of the bearer token.
-        throw new Error(`Cannot read remote configuration at ${configPath}. Expected a JSON object.`);
+    }
+    let parsed: { url?: unknown; token?: unknown };
+    try {
+      parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      if (!parsed || typeof parsed !== 'object') throw new Error();
+    } catch {
+      // JSON.parse errors may echo part of the bearer token.
+      throw new Error(`Cannot read remote configuration at ${configPath}. Expected a JSON object.`);
+    }
+    const fileUrl = typeof parsed.url === 'string' ? parsed.url.trim() : '';
+    const fileToken = typeof parsed.token === 'string' ? parsed.token.trim() : '';
+    if (explicitCliUrl && !envUrl && fileUrl && !sameOrigin(explicitCliUrl, fileUrl)) {
+      throw new Error(
+        `Refusing to send stored MCP credentials to a --remote-url override with a different origin than ${configPath}.`,
+      );
+    }
+    if (!url && fileUrl) url = fileUrl;
+    if (!token && fileToken) {
+      if (!fileUrl || !sameOrigin(url, fileUrl)) {
+        throw new Error(
+          `Refusing to send the MCP token from ${configPath} to a different origin.`,
+        );
       }
-      if (!url && typeof parsed.url === 'string') url = parsed.url.trim();
-      if (!token && typeof parsed.token === 'string') token = parsed.token.trim();
+      token = fileToken;
     }
   }
 

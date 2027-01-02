@@ -132,3 +132,22 @@ test('backup rejects invalid PERSONAL_FINANCE_KEYCHAIN_SERVICE and handles quote
   const manifest = JSON.parse(execFileSync('tar', ['-xOzf', archive, 'manifest.json'], { encoding: 'utf8' }));
   assert.equal(manifest.dataDir, quotedDir);
 });
+
+test('backup fails with a clear error when neither node nor sqlite3 is available', async t => {
+  const store = await createStore(t);
+  const dir = store.dataDir;
+  const archive = join(dir, 'missing-tools.tar.gz');
+  const shellSetup = join(dir, 'no-db-tools.sh');
+  writeFileSync(shellSetup, `command() {
+  if [[ "$1" == "-v" && ( "$2" == node || "$2" == sqlite3 ) ]]; then return 1; fi
+  builtin command "$@"
+}
+`);
+  assert.throws(
+    () => execFileSync('bash', ['backup.sh', '--data-dir', dir, '--out', archive, '--no-key'], {
+      env: { ...process.env, BASH_ENV: shellSetup },
+      stdio: 'pipe',
+    }),
+    /requires node.*or sqlite3/,
+  );
+});

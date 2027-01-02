@@ -182,7 +182,7 @@ Set these with `--env` on `podman run`.
 | `PF_HTTP_HOST` / `PF_HTTP_PORT` | `0.0.0.0` / `3847` | Listen address inside the container. |
 | `PF_SESSION_DAYS` | `30` | Rolling session lifetime in days (1–365). Sessions stop refreshing while idle-locked and expire after an absolute cap of 90 days or `3× PF_SESSION_DAYS`, whichever is longer. Shortening it also caps existing cookies from their last issuance. |
 | `PF_SESSION_SECRET` | generated | Optional session signing secret (must be at least 16 characters; shorter values prevent startup). Otherwise one is stored in SQLite. |
-| `PF_TRUST_PROXY` | off | Set to `1` only when a reverse proxy sets `X-Forwarded-For`, so per-IP rate limits use the real client instead of the proxy's address. The header is ignored otherwise. |
+| `PF_TRUST_PROXY` | off | Set to `1` only when a single trusted reverse proxy appends `X-Forwarded-For`, so per-IP rate limits use the rightmost forwarded client address instead of the proxy's. The header is ignored otherwise. |
 
 A bind mount instead of a named volume must be writable by the container user (UID 1000).
 
@@ -212,7 +212,7 @@ If you lost every passkey (or want to start sign-in over), run this on the host 
 podman exec personal-finance node dist/server.mjs --reset-passkeys --data-dir=/data
 ```
 
-- **Removes:** every registered passkey, every pending enrollment link, every MCP key created in the app and every signed-in session on every device.
+- **Removes:** every registered passkey, every pending enrollment link, every MCP key created in the app and every signed-in session on every device (rotating the session signing key unless `PF_SESSION_SECRET` sets it).
 - **Keeps:** all your financial data, SimpleFIN connection, budgets and sign-in security settings.
 - **No restart needed.** The running server notices straight away.
 - **Then:** the server is back in its first-run state, so the next person to open it can create the owner passkey. Open it yourself right away (on a trusted network or `http://localhost:3847`) and create the new owner passkey before anyone else can.

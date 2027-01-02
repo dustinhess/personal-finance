@@ -636,7 +636,7 @@ export function reportToHtml(report: FinanceReport): string {
         .join('');
   }
   return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${esc(title)}</title>
 <style>
   body{font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#111;margin:32px;max-width:960px}
   h1{font-size:20px;margin:0 0 4px} h2{font-size:15px;margin:24px 0 8px}

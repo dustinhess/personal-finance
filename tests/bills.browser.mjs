@@ -7,10 +7,11 @@ import { createStore, load } from './load.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-/** ISO date string `daysFromToday` days relative to today (negative = past, positive = future). */
+/** Local ISO date string `daysFromToday` days relative to today (negative = past, positive = future). */
 function isoOffset(daysFromToday) {
-  const d = new Date(Date.now() + daysFromToday * 86_400_000);
-  return d.toISOString().slice(0, 10);
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysFromToday, 12, 0, 0, 0);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 for (const theme of ['light', 'dark']) {
@@ -37,7 +38,9 @@ for (const theme of ['light', 'dark']) {
     });
 
     // Two recent single-cycle transactions that surface in Suggested Bills.
-    const clubChargeDate = isoOffset(-5);
+    // Keep Annual Club Fee in the current local month even on days 1-5 so confirming it
+    // surfaces Subscription Changes for this month and resetting hides the card again.
+    const clubChargeDate = isoOffset(-Math.min(5, new Date().getDate() - 1));
     store.upsertTransaction({
       transactionId: 'sug_annual_1',
       accountId: account.accountId,

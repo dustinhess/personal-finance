@@ -316,6 +316,11 @@ export class DebugLog {
         // ignore
       }
     }
+    try {
+      fs.rmSync(path.join(path.dirname(this.filePath), 'exports'), { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
   }
 
   private appendToDisk(entry: DebugLogEntry): void {
@@ -595,7 +600,7 @@ export function installConsoleCapture(log: DebugLog): void {
       ? 'debug'
       : /^\[personal-finance\] (?:HTTP\/PWA server listening on |No passkeys registered yet\.)/.test(text)
         ? 'info'
-        : /^\[personal-finance\] PF_MCP_TOKEN is no longer used\b/.test(text)
+        : /^\[personal-finance\] (?:PF_MCP_TOKEN is no longer used|PF_ORIGIN is not set)\b/.test(text)
           ? 'warn'
           : 'error';
     log.record(level, 'system', text);

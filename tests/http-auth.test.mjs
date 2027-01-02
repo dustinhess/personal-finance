@@ -467,11 +467,20 @@ test('reset revokes outstanding invites and sessions, including during subsequen
   assert.match(renewed, /Max-Age=86400/);
   assert.equal(auth.getSessionInfo({ headers: { cookie: 'pf_session=' + auth.signSessionCookie() } }).authenticated, false);
   assert.equal(store.clearWebAuthnCredentials(), 1);
+  assert.equal(store.getSetting('web_session_secret'), null);
   assert.equal(auth.canRegister(req, { inviteToken }).ok, false);
   assert.equal(auth.canRegister(req).firstRun, true);
   store.saveWebAuthnCredential(owner);
   assert.equal(auth.getSessionInfo(req).authenticated, false);
   assert.equal(auth.inspectInvite(inviteToken).ok, false);
+  // Cookies issued by the running server after reset use a newly persisted secret that survives restart.
+  const postResetCookie = auth.signSessionCookie(Date.now(), { credentialId: 'owner', role: 'owner' });
+  const freshSecret = store.getSetting('web_session_secret');
+  assert.match(freshSecret, /^[0-9a-f]{64}$/);
+  const restarted = new WebAuthManager(store, {
+    rpId: 'localhost', origin: 'http://localhost', sessionDays: 1,
+  }, () => {});
+  assert.ok(restarted.verifySessionToken(postResetCookie));
 });
 
 test('proxy returns a correlated error after a dropped response or invalid gateway reply', async () => {
@@ -507,7 +516,10 @@ test('PF_TRUST_PROXY decides whether X-Forwarded-For separates rate-limit bucket
   process.env.PF_TRUST_PROXY = '1';
   const trusted = await startAuthServer(t);
   let status;
-  for (let i = 0; i < 61; i++) status = await hit(`http://127.0.0.1:${trusted.started.port}`, '198.51.100.10');
+  // Rotating client-prepended leftmost X-Forwarded-For values cannot evade the rightmost proxy IP.
+  for (let i = 0; i < 61; i++) {
+    status = await hit(`http://127.0.0.1:${trusted.started.port}`, `203.0.113.${i}, 198.51.100.10`);
+  }
   assert.equal(status, 429);
   assert.notEqual(await hit(`http://127.0.0.1:${trusted.started.port}`, '198.51.100.11'), 429);
 
@@ -1125,4 +1137,45 @@ test('loadRemoteConfig rejects non-loopback HTTP URLs unless opted in', async (t
   process.env.PF_REMOTE_URL = 'http://finance.example.org';
   process.env.PF_ALLOW_INSECURE_HTTP = '1';
   assert.equal(loadRemoteConfig().url, 'http://finance.example.org/mcp');
+
+  // Cross-origin overrides refuse to reuse a token bound to another origin.
+  assert.throws(() => loadRemoteConfig('https://evil.example.org'), /different origin/i);
+  const store = await createStore(t);
+  const cfgFile = join(store.dataDir, 'remote.json');
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(cfgFile, JSON.stringify({ url: 'https://finance.example.org', token: 'pfk_from_file' }), { mode: 0o600 });
+  const prevCfg = process.env.PF_REMOTE_CONFIG;
+  t.after(() => {
+    if (prevCfg === undefined) delete process.env.PF_REMOTE_CONFIG;
+    else process.env.PF_REMOTE_CONFIG = prevCfg;
+  });
+  process.env.PF_REMOTE_CONFIG = cfgFile;
+  delete process.env.PF_MCP_KEY;
+  process.env.PF_REMOTE_URL = 'https://evil.example.org';
+  assert.throws(() => loadRemoteConfig(), /different origin/i);
+  delete process.env.PF_REMOTE_URL;
+  assert.throws(() => loadRemoteConfig('https://evil.example.org'), /different origin/i);
+  assert.equal(loadRemoteConfig('https://finance.example.org/mcp').token, 'pfk_from_file');
+});
+
+test('non-loopback bind without PF_ORIGIN logs a startup warning', async (t) => {
+  const prevOrigin = process.env.PF_ORIGIN;
+  delete process.env.PF_ORIGIN;
+  t.after(() => {
+    if (prevOrigin !== undefined) process.env.PF_ORIGIN = prevOrigin;
+  });
+  const logs = [];
+  const store = await createStore(t);
+  const started = await startHttpServer({
+    store,
+    createMcpServer: () => makeTestMcpServer(store),
+    appHtmlPath: join(root, 'dist/app.html'),
+    assetsDir: join(root, 'assets'),
+    host: '0.0.0.0',
+    port: 0,
+    authConfig: { rpId: 'localhost', sessionSecret: randomBytes(32).toString('hex'), sessionDays: 30 },
+    logStartup: (line) => logs.push(line),
+  });
+  t.after(() => started.close());
+  assert.ok(logs.some((line) => line.includes('PF_ORIGIN is not set while listening on 0.0.0.0')));
 });

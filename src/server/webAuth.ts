@@ -209,6 +209,7 @@ export class WebAuthManager {
   public secureCookie: boolean;
   private readonly store: FinanceStore;
   private sessionSecret: Buffer;
+  private sessionSecretHex: string | null = null;
   private readonly sessionSecretFromEnv: boolean;
   private readonly challenges = new Map<string, PendingChallenge>();
   private readonly stepUpVerifiedAt = new Map<string, number>();
@@ -239,11 +240,32 @@ export class WebAuthManager {
     }
     const existing = this.store.getSetting(SESSION_SECRET_SETTING);
     if (existing && /^[0-9a-fA-F]{64}$/.test(existing)) {
+      this.sessionSecretHex = existing;
       return Buffer.from(existing, 'hex');
     }
     const fresh = crypto.randomBytes(32).toString('hex');
     this.store.setSetting(SESSION_SECRET_SETTING, fresh);
+    this.sessionSecretHex = fresh;
     return Buffer.from(fresh, 'hex');
+  }
+
+  /**
+   * Returns the active HMAC signing secret, reloading or regenerating it from
+   * SQLite when an out-of-band command (such as `--reset-passkeys`) cleared or
+   * rotated `web_session_secret` in another process.
+   */
+  private getSessionSecret(): Buffer {
+    if (this.sessionSecretFromEnv) return this.sessionSecret;
+    const existing = this.store.getSetting(SESSION_SECRET_SETTING);
+    if (existing && /^[0-9a-fA-F]{64}$/.test(existing)) {
+      if (existing !== this.sessionSecretHex) {
+        this.sessionSecret = Buffer.from(existing, 'hex');
+        this.sessionSecretHex = existing;
+      }
+      return this.sessionSecret;
+    }
+    this.sessionSecret = this.loadSessionSecret();
+    return this.sessionSecret;
   }
 
   private getSessionEpoch(): number {
@@ -290,7 +312,7 @@ export class WebAuthManager {
       ...(meta?.role ? { role: meta.role } : {}),
     };
     const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-    const sig = crypto.createHmac('sha256', this.sessionSecret).update(encoded).digest('base64url');
+    const sig = crypto.createHmac('sha256', this.getSessionSecret()).update(encoded).digest('base64url');
     return `${encoded}.${sig}`;
   }
 
@@ -330,7 +352,7 @@ export class WebAuthManager {
     if (dot <= 0) return null;
     const encoded = token.slice(0, dot);
     const sig = token.slice(dot + 1);
-    const expectedSig = crypto.createHmac('sha256', this.sessionSecret).update(encoded).digest('base64url');
+    const expectedSig = crypto.createHmac('sha256', this.getSessionSecret()).update(encoded).digest('base64url');
     if (!constantTimeEqual(sig, expectedSig)) return null;
 
     let payload: SessionPayload;

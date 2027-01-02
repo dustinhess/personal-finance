@@ -51,11 +51,12 @@ jobs:
             echo "tags=${IMAGE}:latest" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Scan both runtime images before publishing
+      - name: Scan bundled npm lockfile and both runtime images before publishing
         run: |
           curl -fsSL --retry 3 https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o "$RUNNER_TEMP/trivy.tar.gz"
           echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
+          "$RUNNER_TEMP/trivy" fs --scanners vuln --pkg-types library --severity HIGH,CRITICAL --exit-code 1 --no-progress package-lock.json
           blocked=0
           for arch in amd64 arm64; do
             echo "Checking linux/$arch"
@@ -74,6 +75,9 @@ jobs:
           file: Containerfile
           platforms: linux/amd64,linux/arm64
           pull: false
+          # Disallow network in RUN steps during publish so a BuildKit cache miss fails fast
+          # instead of running an unscanned apt-get upgrade.
+          network: none
           cache-from: |
             type=local,src=${{ runner.temp }}/buildx-cache-amd64
             type=local,src=${{ runner.temp }}/buildx-cache-arm64

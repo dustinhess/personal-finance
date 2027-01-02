@@ -453,6 +453,10 @@ if [[ -n "$KEY_HEX" ]]; then
     echo "Restored master key to keyfile: $KEYFILE_PATH"
   else
     OLD_KEYCHAIN_KEY="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ -n "$OLD_KEYCHAIN_KEY" && ! "$OLD_KEYCHAIN_KEY" =~ ^[0-9a-fA-F]{64}$ ]]; then
+      echo "Warning: Existing Keychain entry for $KEYCHAIN_SERVICE is not a 64-char hex key; skipping Keychain stash." >&2
+      OLD_KEYCHAIN_KEY=""
+    fi
     if [[ -n "$OLD_KEYCHAIN_KEY" && "$OLD_KEYCHAIN_KEY" != "$KEY_HEX" ]]; then
       stash_key_in_keychain "${KEYCHAIN_ACCOUNT}-pre-restore-${TIMESTAMP}" "$OLD_KEYCHAIN_KEY"
     fi
@@ -462,7 +466,14 @@ if [[ -n "$KEY_HEX" ]]; then
       HAD_OLD_KEYFILE=1
       OLD_FILE_KEY="$(tr -d '[:space:]' < "$KEYFILE_PATH")"
       if [[ -n "$OLD_FILE_KEY" && "$OLD_FILE_KEY" != "$KEY_HEX" ]]; then
-        stash_key_in_keychain "${KEYCHAIN_ACCOUNT}-pre-restore-${TIMESTAMP}-keyfile" "$OLD_FILE_KEY"
+        if [[ "$OLD_FILE_KEY" =~ ^[0-9a-fA-F]{64}$ ]]; then
+          stash_key_in_keychain "${KEYCHAIN_ACCOUNT}-pre-restore-${TIMESTAMP}-keyfile" "$OLD_FILE_KEY"
+        else
+          OLD_KEYFILE_BAK="${KEYFILE_PATH}.pre-restore-${TIMESTAMP}.bak"
+          cp -p "$KEYFILE_PATH" "$OLD_KEYFILE_BAK"
+          chmod 600 "$OLD_KEYFILE_BAK"
+          echo "Warning: Existing keyfile is not a 64-char hex key; saved raw backup to $OLD_KEYFILE_BAK instead of Keychain." >&2
+        fi
       fi
       OLD_FILE_KEY=""
     fi
