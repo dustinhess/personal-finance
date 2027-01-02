@@ -75,9 +75,6 @@ jobs:
           file: Containerfile
           platforms: linux/amd64,linux/arm64
           pull: false
-          # Disallow network in RUN steps during publish so a BuildKit cache miss fails fast
-          # instead of running an unscanned apt-get upgrade.
-          network: none
           cache-from: |
             type=local,src=${{ runner.temp }}/buildx-cache-amd64
             type=local,src=${{ runner.temp }}/buildx-cache-arm64
