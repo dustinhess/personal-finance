@@ -5,6 +5,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Disable routine npm version PRs (Dependabot cannot rebuild committed dist/ bundles);
+    # Dependabot security updates, CI npm audit, and Trivy lockfile scans still catch CVEs.
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule:
