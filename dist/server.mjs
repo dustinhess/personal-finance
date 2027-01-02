@@ -4,11 +4,20 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __esm = (fn, res) => function __init() {
-  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
 };
 var __commonJS = (cb, mod) => function __require() {
-  return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  try {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  } catch (e) {
+    throw mod = 0, e;
+  }
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -17558,7 +17567,7 @@ var init_pdf_worker = __esm({
       var globalThis2 = global_this_namespaceFn();
       var $String = globalThis2.String;
       module.exports = !!Object.getOwnPropertySymbols && !fails(function() {
-        var symbol2 = Symbol("symbol detection");
+        var symbol2 = /* @__PURE__ */ Symbol("symbol detection");
         return !$String(symbol2) || !(Object(symbol2) instanceof Symbol) || // Chrome 38-40 symbols are not inherited from DOM collections prototypes to instances
         !Symbol.sham && V8_VERSION && V8_VERSION < 41;
       });
@@ -19695,8 +19704,8 @@ var init_pdf_worker = __esm({
       };
     }
     es_iterator_every_namespaceFn();
-    CIRCULAR_REF = Symbol("CIRCULAR_REF");
-    EOF = Symbol("EOF");
+    CIRCULAR_REF = /* @__PURE__ */ Symbol("CIRCULAR_REF");
+    EOF = /* @__PURE__ */ Symbol("EOF");
     CmdCache = /* @__PURE__ */ new Map();
     NameCache = /* @__PURE__ */ new Map();
     RefCache = /* @__PURE__ */ new Map();
@@ -54893,77 +54902,77 @@ var init_pdf_worker = __esm({
         await objLoader.load();
       }
     };
-    $acceptWhitespace = Symbol();
-    $addHTML = Symbol();
-    $appendChild = Symbol();
-    $childrenToHTML = Symbol();
-    $clean = Symbol();
-    $cleanPage = Symbol();
-    $cleanup = Symbol();
-    $clone = Symbol();
-    $consumed = Symbol();
-    $content = Symbol("content");
-    $data = Symbol("data");
-    $dump = Symbol();
-    $extra = Symbol("extra");
-    $finalize = Symbol();
-    $flushHTML = Symbol();
-    $getAttributeIt = Symbol();
-    $getAttributes = Symbol();
-    $getAvailableSpace = Symbol();
-    $getChildrenByClass = Symbol();
-    $getChildrenByName = Symbol();
-    $getChildrenByNameIt = Symbol();
-    $getDataValue = Symbol();
-    $getExtra = Symbol();
-    $getRealChildrenByNameIt = Symbol();
-    $getChildren = Symbol();
-    $getContainedChildren = Symbol();
-    $getNextPage = Symbol();
-    $getSubformParent = Symbol();
-    $getParent = Symbol();
-    $getTemplateRoot = Symbol();
-    $globalData = Symbol();
-    $hasSettableValue = Symbol();
-    $ids = Symbol();
-    $indexOf = Symbol();
-    $insertAt = Symbol();
-    $isCDATAXml = Symbol();
-    $isBindable = Symbol();
-    $isDataValue = Symbol();
-    $isDescendent = Symbol();
-    $isNsAgnostic = Symbol();
-    $isSplittable = Symbol();
-    $isThereMoreWidth = Symbol();
-    $isTransparent = Symbol();
-    $isUsable = Symbol();
-    $lastAttribute = Symbol();
-    $namespaceId = Symbol("namespaceId");
-    $nodeName = Symbol("nodeName");
-    $nsAttributes = Symbol();
-    $onChild = Symbol();
-    $onChildCheck = Symbol();
-    $onText = Symbol();
-    $pushGlyphs = Symbol();
-    $popPara = Symbol();
-    $pushPara = Symbol();
-    $removeChild = Symbol();
-    $root = Symbol("root");
-    $resolvePrototypes = Symbol();
-    $searchNode = Symbol();
-    $setId = Symbol();
-    $setSetAttributes = Symbol();
-    $setValue = Symbol();
-    $tabIndex = Symbol();
-    $text = Symbol();
-    $toPages = Symbol();
-    $toHTML = Symbol();
-    $toString = Symbol();
-    $toStyle = Symbol();
-    $uid = Symbol("uid");
+    $acceptWhitespace = /* @__PURE__ */ Symbol();
+    $addHTML = /* @__PURE__ */ Symbol();
+    $appendChild = /* @__PURE__ */ Symbol();
+    $childrenToHTML = /* @__PURE__ */ Symbol();
+    $clean = /* @__PURE__ */ Symbol();
+    $cleanPage = /* @__PURE__ */ Symbol();
+    $cleanup = /* @__PURE__ */ Symbol();
+    $clone = /* @__PURE__ */ Symbol();
+    $consumed = /* @__PURE__ */ Symbol();
+    $content = /* @__PURE__ */ Symbol("content");
+    $data = /* @__PURE__ */ Symbol("data");
+    $dump = /* @__PURE__ */ Symbol();
+    $extra = /* @__PURE__ */ Symbol("extra");
+    $finalize = /* @__PURE__ */ Symbol();
+    $flushHTML = /* @__PURE__ */ Symbol();
+    $getAttributeIt = /* @__PURE__ */ Symbol();
+    $getAttributes = /* @__PURE__ */ Symbol();
+    $getAvailableSpace = /* @__PURE__ */ Symbol();
+    $getChildrenByClass = /* @__PURE__ */ Symbol();
+    $getChildrenByName = /* @__PURE__ */ Symbol();
+    $getChildrenByNameIt = /* @__PURE__ */ Symbol();
+    $getDataValue = /* @__PURE__ */ Symbol();
+    $getExtra = /* @__PURE__ */ Symbol();
+    $getRealChildrenByNameIt = /* @__PURE__ */ Symbol();
+    $getChildren = /* @__PURE__ */ Symbol();
+    $getContainedChildren = /* @__PURE__ */ Symbol();
+    $getNextPage = /* @__PURE__ */ Symbol();
+    $getSubformParent = /* @__PURE__ */ Symbol();
+    $getParent = /* @__PURE__ */ Symbol();
+    $getTemplateRoot = /* @__PURE__ */ Symbol();
+    $globalData = /* @__PURE__ */ Symbol();
+    $hasSettableValue = /* @__PURE__ */ Symbol();
+    $ids = /* @__PURE__ */ Symbol();
+    $indexOf = /* @__PURE__ */ Symbol();
+    $insertAt = /* @__PURE__ */ Symbol();
+    $isCDATAXml = /* @__PURE__ */ Symbol();
+    $isBindable = /* @__PURE__ */ Symbol();
+    $isDataValue = /* @__PURE__ */ Symbol();
+    $isDescendent = /* @__PURE__ */ Symbol();
+    $isNsAgnostic = /* @__PURE__ */ Symbol();
+    $isSplittable = /* @__PURE__ */ Symbol();
+    $isThereMoreWidth = /* @__PURE__ */ Symbol();
+    $isTransparent = /* @__PURE__ */ Symbol();
+    $isUsable = /* @__PURE__ */ Symbol();
+    $lastAttribute = /* @__PURE__ */ Symbol();
+    $namespaceId = /* @__PURE__ */ Symbol("namespaceId");
+    $nodeName = /* @__PURE__ */ Symbol("nodeName");
+    $nsAttributes = /* @__PURE__ */ Symbol();
+    $onChild = /* @__PURE__ */ Symbol();
+    $onChildCheck = /* @__PURE__ */ Symbol();
+    $onText = /* @__PURE__ */ Symbol();
+    $pushGlyphs = /* @__PURE__ */ Symbol();
+    $popPara = /* @__PURE__ */ Symbol();
+    $pushPara = /* @__PURE__ */ Symbol();
+    $removeChild = /* @__PURE__ */ Symbol();
+    $root = /* @__PURE__ */ Symbol("root");
+    $resolvePrototypes = /* @__PURE__ */ Symbol();
+    $searchNode = /* @__PURE__ */ Symbol();
+    $setId = /* @__PURE__ */ Symbol();
+    $setSetAttributes = /* @__PURE__ */ Symbol();
+    $setValue = /* @__PURE__ */ Symbol();
+    $tabIndex = /* @__PURE__ */ Symbol();
+    $text = /* @__PURE__ */ Symbol();
+    $toPages = /* @__PURE__ */ Symbol();
+    $toHTML = /* @__PURE__ */ Symbol();
+    $toString = /* @__PURE__ */ Symbol();
+    $toStyle = /* @__PURE__ */ Symbol();
+    $uid = /* @__PURE__ */ Symbol("uid");
     es_iterator_flat_map_namespaceFn();
     es_uint8_array_from_base64_namespaceFn();
-    $buildXFAObject = Symbol();
+    $buildXFAObject = /* @__PURE__ */ Symbol();
     NamespaceIds = {
       config: {
         id: 0,
@@ -55372,23 +55381,23 @@ var init_pdf_worker = __esm({
     };
     shortcuts = /* @__PURE__ */ new Map([["$data", (root, current) => root.datasets ? root.datasets.data : root], ["$record", (root, current) => (root.datasets ? root.datasets.data : root)[$getChildren]()[0]], ["$template", (root, current) => root.template], ["$connectionSet", (root, current) => root.connectionSet], ["$form", (root, current) => root.form], ["$layout", (root, current) => root.layout], ["$host", (root, current) => root.host], ["$dataWindow", (root, current) => root.dataWindow], ["$event", (root, current) => root.event], ["!", (root, current) => root.datasets], ["$xfa", (root, current) => root], ["xfa", (root, current) => root], ["$", (root, current) => current]]);
     somCache = /* @__PURE__ */ new WeakMap();
-    _applyPrototype = Symbol();
-    _attributes = Symbol();
-    _attributeNames = Symbol();
-    _children = Symbol("_children");
-    _cloneAttribute = Symbol();
-    _dataValue = Symbol();
-    _defaultValue = Symbol();
-    _filteredChildrenGenerator = Symbol();
-    _getPrototype = Symbol();
-    _getUnsetAttributes = Symbol();
-    _hasChildren = Symbol();
-    _max = Symbol();
-    _options = Symbol();
-    _parent = Symbol("parent");
-    _resolvePrototypesHelper = Symbol();
-    _setAttributes = Symbol();
-    _validator = Symbol();
+    _applyPrototype = /* @__PURE__ */ Symbol();
+    _attributes = /* @__PURE__ */ Symbol();
+    _attributeNames = /* @__PURE__ */ Symbol();
+    _children = /* @__PURE__ */ Symbol("_children");
+    _cloneAttribute = /* @__PURE__ */ Symbol();
+    _dataValue = /* @__PURE__ */ Symbol();
+    _defaultValue = /* @__PURE__ */ Symbol();
+    _filteredChildrenGenerator = /* @__PURE__ */ Symbol();
+    _getPrototype = /* @__PURE__ */ Symbol();
+    _getUnsetAttributes = /* @__PURE__ */ Symbol();
+    _hasChildren = /* @__PURE__ */ Symbol();
+    _max = /* @__PURE__ */ Symbol();
+    _options = /* @__PURE__ */ Symbol();
+    _parent = /* @__PURE__ */ Symbol("parent");
+    _resolvePrototypesHelper = /* @__PURE__ */ Symbol();
+    _setAttributes = /* @__PURE__ */ Symbol();
+    _validator = /* @__PURE__ */ Symbol();
     xfa_object_uid = 0;
     NS_DATASETS = NamespaceIds.datasets.id;
     XFAObject = class _XFAObject {
@@ -63227,7 +63236,7 @@ var init_pdf_worker = __esm({
       }
     };
     XHTML_NS_ID = NamespaceIds.xhtml.id;
-    $richText = Symbol();
+    $richText = /* @__PURE__ */ Symbol();
     VALID_STYLES = /* @__PURE__ */ new Set(["color", "font", "font-family", "font-size", "font-stretch", "font-style", "font-weight", "margin", "margin-bottom", "margin-left", "margin-right", "margin-top", "letter-spacing", "line-height", "orphans", "page-break-after", "page-break-before", "page-break-inside", "tab-interval", "tab-stop", "text-align", "text-decoration", "text-indent", "vertical-align", "widows", "kerning-mode", "xfa-font-horizontal-scale", "xfa-font-vertical-scale", "xfa-spacerun", "xfa-tab-stops"]);
     StyleMapping = /* @__PURE__ */ new Map([["page-break-after", "breakAfter"], ["page-break-before", "breakBefore"], ["page-break-inside", "breakInside"], ["kerning-mode", (value) => value === "none" ? "none" : "normal"], ["xfa-font-horizontal-scale", (value) => `scaleX(${Math.max(0, parseInt(value, 10) / 100).toFixed(2)})`], ["xfa-font-vertical-scale", (value) => `scaleY(${Math.max(0, parseInt(value, 10) / 100).toFixed(2)})`], ["xfa-spacerun", ""], ["xfa-tab-stops", ""], ["font-size", (value, original) => {
       value = original.fontSize = Math.abs(getMeasurement(value));
@@ -79165,7 +79174,7 @@ var init_pdf = __esm({
       var globalThis2 = global_this_namespaceFn2();
       var $String = globalThis2.String;
       module.exports = !!Object.getOwnPropertySymbols && !fails(function() {
-        var symbol2 = Symbol("symbol detection");
+        var symbol2 = /* @__PURE__ */ Symbol("symbol detection");
         return !$String(symbol2) || !(Object(symbol2) instanceof Symbol) || // Chrome 38-40 symbols are not inherited from DOM collections prototypes to instances
         !Symbol.sham && V8_VERSION && V8_VERSION < 41;
       });
@@ -93972,7 +93981,7 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4<f32> {
         return new Float32Array(this.#buffer);
       }
     };
-    INITIAL_DATA = Symbol("INITIAL_DATA");
+    INITIAL_DATA = /* @__PURE__ */ Symbol("INITIAL_DATA");
     dataObj = () => ({
       ...Promise.withResolvers(),
       data: INITIAL_DATA
@@ -94140,7 +94149,7 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4<f32> {
         }
       }
     };
-    INTERNAL = Symbol("INTERNAL");
+    INTERNAL = /* @__PURE__ */ Symbol("INTERNAL");
     OptionalContentGroup = class {
       #isDisplay = false;
       #isPrint = false;
@@ -118100,7 +118109,7 @@ var require_Reflect = __commonJS({
         var _Map = typeof Map === "function" && typeof Map.prototype.entries === "function" ? Map : CreateMapPolyfill();
         var _Set = typeof Set === "function" && typeof Set.prototype.entries === "function" ? Set : CreateSetPolyfill();
         var _WeakMap = typeof WeakMap === "function" ? WeakMap : CreateWeakMapPolyfill();
-        var registrySymbol = supportsSymbol ? Symbol.for("@reflect-metadata:registry") : void 0;
+        var registrySymbol = supportsSymbol ? /* @__PURE__ */ Symbol.for("@reflect-metadata:registry") : void 0;
         var metadataRegistry = GetOrCreateMetadataRegistry();
         var metadataProvider = CreateMetadataProvider(metadataRegistry);
         function decorate(decorators, target, propertyKey, attributes) {
@@ -124683,8 +124692,8 @@ var require_x509_cjs = __commonJS({
       tsyringe.injectable()
     ], exports.EcAlgorithm);
     tsyringe.container.registerSingleton(diAlgorithm, exports.EcAlgorithm);
-    var NAME = Symbol("name");
-    var VALUE = Symbol("value");
+    var NAME = /* @__PURE__ */ Symbol("name");
+    var VALUE = /* @__PURE__ */ Symbol("value");
     var TextObject = class {
       constructor(name, items = {}, value = "") {
         this[NAME] = name;
@@ -128507,7 +128516,7 @@ function accountFreshness(balanceMs, source) {
 }
 
 // src/version.ts
-var APP_VERSION = "2027.01.01.2";
+var APP_VERSION = "2027.01.01.3";
 
 // src/server/index.ts
 import crypto8 from "node:crypto";
@@ -132243,7 +132252,6 @@ ZodNaN.create = (params) => {
     ...processCreateParams(params)
   });
 };
-var BRAND = Symbol("zod_brand");
 var ZodBranded = class extends ZodType {
   _parse(input2) {
     const { ctx } = this._processInputParams(input2);
@@ -145092,8 +145100,8 @@ function registry() {
 var globalRegistry = globalThis.__zod_globalRegistry;
 
 // node_modules/zod/v4/core/compile.js
-var INVALID2 = Symbol.for("zod.compile.invalid");
-var FALLBACK_FLAG = Symbol.for("zod.compile.fallback");
+var INVALID2 = /* @__PURE__ */ Symbol.for("zod.compile.invalid");
+var FALLBACK_FLAG = /* @__PURE__ */ Symbol.for("zod.compile.fallback");
 var ZodCompileAsyncError = class extends Error {
   constructor(message = "z.compile does not support async refinements, transforms, or checks") {
     super(message);
@@ -148881,7 +148889,7 @@ var nonoptionalProcessor = (schema, ctx, _json, params) => {
   const seen = ctx.seen.get(schema);
   seen.ref = def.innerType;
 };
-var UNREPRESENTABLE_DEFAULT = Symbol();
+var UNREPRESENTABLE_DEFAULT = /* @__PURE__ */ Symbol();
 function serializeDefaultValue(value, schema, ctx, json3, params) {
   let unrepresentable = false;
   const serialized = JSON.stringify(value, (_, val) => {
@@ -149186,7 +149194,7 @@ function object(shape, params) {
 }
 
 // node_modules/zod/v4/core/visit.js
-var RESOLVING = Symbol("z.visit/resolving");
+var RESOLVING = /* @__PURE__ */ Symbol("z.visit/resolving");
 function visit(schema, fnOrHandlers) {
   const fn = typeof fnOrHandlers === "function" ? fnOrHandlers : (node2, rewritten) => {
     const h = fnOrHandlers[node2._zod.def.type];
@@ -152356,6 +152364,47 @@ function date4(params) {
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/types.js
+var MAX_ISSUES = 10;
+function limitIssues(schema) {
+  let count = 0;
+  let limited;
+  function build2() {
+    const def = schema._zod.def;
+    const item = def.type === "array" ? def.element : def.valueType;
+    const counted = clone(item);
+    counted._zod.run = (payload, ctx) => {
+      if (count >= MAX_ISSUES)
+        return payload;
+      const result = item._zod.run(payload, ctx);
+      count += result.issues.length;
+      return result;
+    };
+    return clone(schema, { ...def, [def.type === "array" ? "element" : "valueType"]: counted });
+  }
+  schema._zod.run = (payload, ctx) => {
+    const outer = count;
+    count = 0;
+    try {
+      const result = (limited ?? (limited = build2()))._zod.run(payload, ctx);
+      if (count >= MAX_ISSUES) {
+        if (result.issues.length === 0)
+          result.issues.push({ code: "custom", input: payload.value });
+        for (const issue2 of result.issues)
+          Object.assign(issue2, { continue: false });
+      }
+      return result;
+    } finally {
+      count = outer;
+    }
+  };
+  return schema;
+}
+function arrayOf(item) {
+  return limitIssues(array(item));
+}
+function recordOf(value) {
+  return limitIssues(record(string2(), value));
+}
 var LATEST_PROTOCOL_VERSION = "2025-11-25";
 var DEFAULT_NEGOTIATED_PROTOCOL_VERSION = "2025-03-26";
 var SUPPORTED_PROTOCOL_VERSIONS = [LATEST_PROTOCOL_VERSION, "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
@@ -152517,7 +152566,7 @@ var IconSchema = object2({
    *
    * If not provided, the client should assume that the icon can be used at any size.
    */
-  sizes: array(string2()).optional(),
+  sizes: arrayOf(string2()).optional(),
   /**
    * Optional specifier for the theme this icon is designed for. `light` indicates
    * the icon is designed to be used with a light background, and `dark` indicates
@@ -152539,7 +152588,7 @@ var IconsSchema = object2({
    * - `image/svg+xml` - SVG images (scalable but requires security precautions)
    * - `image/webp` - WebP images (modern, efficient format)
    */
-  icons: array(IconSchema).optional()
+  icons: arrayOf(IconSchema).optional()
 });
 var BaseMetadataSchema = object2({
   /** Intended for programmatic or logical use, but used as a display name in past specs or fallback */
@@ -152581,10 +152630,14 @@ var ElicitationCapabilitySchema = preprocess((value) => {
     }
   }
   return value;
-}, intersection(object2({
-  form: FormElicitationCapabilitySchema.optional(),
-  url: AssertObjectSchema.optional()
-}), record(string2(), unknown()).optional()));
+}, intersection(
+  object2({
+    form: FormElicitationCapabilitySchema.optional(),
+    url: AssertObjectSchema.optional()
+  }),
+  // The left side already returns form.
+  record(string2(), unknown()).overwrite(({ form: _form, ...rest }) => rest).optional()
+));
 var ClientTasksCapabilitySchema = looseObject({
   /**
    * Present if the client supports listing tasks.
@@ -152637,7 +152690,7 @@ var ClientCapabilitiesSchema = object2({
   /**
    * Experimental, non-standard capabilities that the client supports.
    */
-  experimental: record(string2(), AssertObjectSchema).optional(),
+  experimental: recordOf(AssertObjectSchema).optional(),
   /**
    * Present if the client supports sampling from an LLM.
    */
@@ -152672,7 +152725,7 @@ var ClientCapabilitiesSchema = object2({
   /**
    * Extensions that the client supports. Keys are extension identifiers (vendor-prefix/extension-name).
    */
-  extensions: record(string2(), AssertObjectSchema).optional()
+  extensions: recordOf(AssertObjectSchema).optional()
 });
 var InitializeRequestParamsSchema = BaseRequestParamsSchema.extend({
   /**
@@ -152691,7 +152744,7 @@ var ServerCapabilitiesSchema = object2({
   /**
    * Experimental, non-standard capabilities that the server supports.
    */
-  experimental: record(string2(), AssertObjectSchema).optional(),
+  experimental: recordOf(AssertObjectSchema).optional(),
   /**
    * Present if the server supports sending log messages to the client.
    */
@@ -152738,7 +152791,7 @@ var ServerCapabilitiesSchema = object2({
   /**
    * Extensions that the server supports. Keys are extension identifiers (vendor-prefix/extension-name).
    */
-  extensions: record(string2(), AssertObjectSchema).optional()
+  extensions: recordOf(AssertObjectSchema).optional()
 });
 var InitializeResultSchema = ResultSchema.extend({
   /**
@@ -152854,7 +152907,7 @@ var ListTasksRequestSchema = PaginatedRequestSchema.extend({
   method: literal("tasks/list")
 });
 var ListTasksResultSchema = PaginatedResultSchema.extend({
-  tasks: array(TaskSchema)
+  tasks: arrayOf(TaskSchema)
 });
 var CancelTaskRequestSchema = RequestSchema.extend({
   method: literal("tasks/cancel"),
@@ -152903,7 +152956,7 @@ var AnnotationsSchema = object2({
   /**
    * Intended audience(s) for the resource.
    */
-  audience: array(RoleSchema).optional(),
+  audience: arrayOf(RoleSchema).optional(),
   /**
    * Importance hint for the resource, from 0 (least) to 1 (most).
    */
@@ -152977,13 +153030,13 @@ var ListResourcesRequestSchema = PaginatedRequestSchema.extend({
   method: literal("resources/list")
 });
 var ListResourcesResultSchema = PaginatedResultSchema.extend({
-  resources: array(ResourceSchema)
+  resources: arrayOf(ResourceSchema)
 });
 var ListResourceTemplatesRequestSchema = PaginatedRequestSchema.extend({
   method: literal("resources/templates/list")
 });
 var ListResourceTemplatesResultSchema = PaginatedResultSchema.extend({
-  resourceTemplates: array(ResourceTemplateSchema)
+  resourceTemplates: arrayOf(ResourceTemplateSchema)
 });
 var ResourceRequestParamsSchema = BaseRequestParamsSchema.extend({
   /**
@@ -152999,7 +153052,7 @@ var ReadResourceRequestSchema = RequestSchema.extend({
   params: ReadResourceRequestParamsSchema
 });
 var ReadResourceResultSchema = ResultSchema.extend({
-  contents: array(union([TextResourceContentsSchema, BlobResourceContentsSchema]))
+  contents: arrayOf(union([TextResourceContentsSchema, BlobResourceContentsSchema]))
 });
 var ResourceListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/resources/list_changed"),
@@ -153049,7 +153102,7 @@ var PromptSchema = object2({
   /**
    * A list of arguments to use for templating the prompt.
    */
-  arguments: optional(array(PromptArgumentSchema)),
+  arguments: optional(arrayOf(PromptArgumentSchema)),
   /**
    * See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
    * for notes on _meta usage.
@@ -153060,7 +153113,7 @@ var ListPromptsRequestSchema = PaginatedRequestSchema.extend({
   method: literal("prompts/list")
 });
 var ListPromptsResultSchema = PaginatedResultSchema.extend({
-  prompts: array(PromptSchema)
+  prompts: arrayOf(PromptSchema)
 });
 var GetPromptRequestParamsSchema = BaseRequestParamsSchema.extend({
   /**
@@ -153070,7 +153123,7 @@ var GetPromptRequestParamsSchema = BaseRequestParamsSchema.extend({
   /**
    * Arguments to use for templating the prompt.
    */
-  arguments: record(string2(), string2()).optional()
+  arguments: recordOf(string2()).optional()
 });
 var GetPromptRequestSchema = RequestSchema.extend({
   method: literal("prompts/get"),
@@ -153187,7 +153240,7 @@ var GetPromptResultSchema = ResultSchema.extend({
    * An optional description for the prompt.
    */
   description: string2().optional(),
-  messages: array(PromptMessageSchema)
+  messages: arrayOf(PromptMessageSchema)
 });
 var PromptListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/prompts/list_changed"),
@@ -153256,8 +153309,8 @@ var ToolSchema = object2({
    */
   inputSchema: object2({
     type: literal("object"),
-    properties: record(string2(), AssertObjectSchema).optional(),
-    required: array(string2()).optional()
+    properties: recordOf(AssertObjectSchema).optional(),
+    required: arrayOf(string2()).optional()
   }).catchall(unknown()),
   /**
    * An optional JSON Schema 2020-12 object defining the structure of the tool's output
@@ -153266,8 +153319,8 @@ var ToolSchema = object2({
    */
   outputSchema: object2({
     type: literal("object"),
-    properties: record(string2(), AssertObjectSchema).optional(),
-    required: array(string2()).optional()
+    properties: recordOf(AssertObjectSchema).optional(),
+    required: arrayOf(string2()).optional()
   }).catchall(unknown()).optional(),
   /**
    * Optional additional tool information.
@@ -153287,7 +153340,7 @@ var ListToolsRequestSchema = PaginatedRequestSchema.extend({
   method: literal("tools/list")
 });
 var ListToolsResultSchema = PaginatedResultSchema.extend({
-  tools: array(ToolSchema)
+  tools: arrayOf(ToolSchema)
 });
 var CallToolResultSchema = ResultSchema.extend({
   /**
@@ -153296,7 +153349,7 @@ var CallToolResultSchema = ResultSchema.extend({
    * If the Tool does not define an outputSchema, this field MUST be present in the result.
    * For backwards compatibility, this field is always present, but it may be empty.
    */
-  content: array(ContentBlockSchema).default([]),
+  content: arrayOf(ContentBlockSchema).default([]),
   /**
    * An object containing structured tool output.
    *
@@ -153399,7 +153452,7 @@ var ModelPreferencesSchema = object2({
   /**
    * Optional hints to use for model selection.
    */
-  hints: array(ModelHintSchema).optional(),
+  hints: arrayOf(ModelHintSchema).optional(),
   /**
    * How much to prioritize cost when selecting a model.
    */
@@ -153425,7 +153478,7 @@ var ToolChoiceSchema = object2({
 var ToolResultContentSchema = object2({
   type: literal("tool_result"),
   toolUseId: string2().describe("The unique identifier for the corresponding tool call."),
-  content: array(ContentBlockSchema).default([]),
+  content: arrayOf(ContentBlockSchema).default([]),
   structuredContent: object2({}).loose().optional(),
   isError: boolean2().optional(),
   /**
@@ -153444,7 +153497,7 @@ var SamplingMessageContentBlockSchema = discriminatedUnion("type", [
 ]);
 var SamplingMessageSchema = object2({
   role: RoleSchema,
-  content: union([SamplingMessageContentBlockSchema, array(SamplingMessageContentBlockSchema)]),
+  content: union([SamplingMessageContentBlockSchema, arrayOf(SamplingMessageContentBlockSchema)]),
   /**
    * See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
    * for notes on _meta usage.
@@ -153452,7 +153505,7 @@ var SamplingMessageSchema = object2({
   _meta: record(string2(), unknown()).optional()
 });
 var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
-  messages: array(SamplingMessageSchema),
+  messages: arrayOf(SamplingMessageSchema),
   /**
    * The server's preferences for which model to select. The client MAY modify or omit this request.
    */
@@ -153476,7 +153529,7 @@ var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
    * The client MAY choose to sample fewer tokens than the requested maximum.
    */
   maxTokens: number2().int(),
-  stopSequences: array(string2()).optional(),
+  stopSequences: arrayOf(string2()).optional(),
   /**
    * Optional metadata to pass through to the LLM provider. The format of this metadata is provider-specific.
    */
@@ -153485,7 +153538,7 @@ var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
    * Tools that the model may use during generation.
    * The client MUST return an error if this field is provided but ClientCapabilities.sampling.tools is not declared.
    */
-  tools: array(ToolSchema).optional(),
+  tools: arrayOf(ToolSchema).optional(),
   /**
    * Controls how the model uses tools.
    * The client MUST return an error if this field is provided but ClientCapabilities.sampling.tools is not declared.
@@ -153540,7 +153593,7 @@ var CreateMessageResultWithToolsSchema = ResultSchema.extend({
   /**
    * Response content. May be a single block or array. May include ToolUseContent if stopReason is "toolUse".
    */
-  content: union([SamplingMessageContentBlockSchema, array(SamplingMessageContentBlockSchema)])
+  content: union([SamplingMessageContentBlockSchema, arrayOf(SamplingMessageContentBlockSchema)])
 });
 var BooleanSchemaSchema = object2({
   type: literal("boolean"),
@@ -153569,14 +153622,14 @@ var UntitledSingleSelectEnumSchemaSchema = object2({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  enum: array(string2()),
+  enum: arrayOf(string2()),
   default: string2().optional()
 });
 var TitledSingleSelectEnumSchemaSchema = object2({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  oneOf: array(object2({
+  oneOf: arrayOf(object2({
     const: string2(),
     title: string2()
   })),
@@ -153586,8 +153639,8 @@ var LegacyTitledEnumSchemaSchema = object2({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  enum: array(string2()),
-  enumNames: array(string2()).optional(),
+  enum: arrayOf(string2()),
+  enumNames: arrayOf(string2()).optional(),
   default: string2().optional()
 });
 var SingleSelectEnumSchemaSchema = union([UntitledSingleSelectEnumSchemaSchema, TitledSingleSelectEnumSchemaSchema]);
@@ -153599,9 +153652,9 @@ var UntitledMultiSelectEnumSchemaSchema = object2({
   maxItems: number2().optional(),
   items: object2({
     type: literal("string"),
-    enum: array(string2())
+    enum: arrayOf(string2())
   }),
-  default: array(string2()).optional()
+  default: arrayOf(string2()).optional()
 });
 var TitledMultiSelectEnumSchemaSchema = object2({
   type: literal("array"),
@@ -153610,12 +153663,12 @@ var TitledMultiSelectEnumSchemaSchema = object2({
   minItems: number2().optional(),
   maxItems: number2().optional(),
   items: object2({
-    anyOf: array(object2({
+    anyOf: arrayOf(object2({
       const: string2(),
       title: string2()
     }))
   }),
-  default: array(string2()).optional()
+  default: arrayOf(string2()).optional()
 });
 var MultiSelectEnumSchemaSchema = union([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema]);
 var EnumSchemaSchema = union([LegacyTitledEnumSchemaSchema, SingleSelectEnumSchemaSchema, MultiSelectEnumSchemaSchema]);
@@ -153637,8 +153690,8 @@ var ElicitRequestFormParamsSchema = TaskAugmentedRequestParamsSchema.extend({
    */
   requestedSchema: object2({
     type: literal("object"),
-    properties: record(string2(), PrimitiveSchemaDefinitionSchema),
-    required: array(string2()).optional()
+    properties: recordOf(PrimitiveSchemaDefinitionSchema),
+    required: arrayOf(string2()).optional()
   })
 });
 var ElicitRequestURLParamsSchema = TaskAugmentedRequestParamsSchema.extend({
@@ -153689,7 +153742,7 @@ var ElicitResultSchema = ResultSchema.extend({
    * Per MCP spec, content is "typically omitted" for decline/cancel actions.
    * We normalize null to undefined for leniency while maintaining type compatibility.
    */
-  content: preprocess((val) => val === null ? void 0 : val, record(string2(), union([string2(), number2(), boolean2(), array(string2())])).optional())
+  content: preprocess((val) => val === null ? void 0 : val, recordOf(union([string2(), number2(), boolean2(), arrayOf(string2())])).optional())
 });
 var ResourceTemplateReferenceSchema = object2({
   type: literal("ref/resource"),
@@ -153724,7 +153777,7 @@ var CompleteRequestParamsSchema = BaseRequestParamsSchema.extend({
     /**
      * Previously-resolved variables in a URI template or prompt.
      */
-    arguments: record(string2(), string2()).optional()
+    arguments: recordOf(string2()).optional()
   }).optional()
 });
 var CompleteRequestSchema = RequestSchema.extend({
@@ -153748,7 +153801,7 @@ var CompleteResultSchema = ResultSchema.extend({
     /**
      * An array of completion values. Must not exceed 100 items.
      */
-    values: array(string2()).max(100),
+    values: limitIssues(array(string2()).max(100)),
     /**
      * The total number of completion options available. This can exceed the number of values actually sent in the response.
      */
@@ -153779,7 +153832,7 @@ var ListRootsRequestSchema = RequestSchema.extend({
   params: BaseRequestParamsSchema.optional()
 });
 var ListRootsResultSchema = ResultSchema.extend({
-  roots: array(RootSchema)
+  roots: arrayOf(RootSchema)
 });
 var RootsListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/roots/list_changed"),
@@ -153894,7 +153947,7 @@ function isTerminal(status) {
 }
 
 // node_modules/zod-to-json-schema/dist/esm/Options.js
-var ignoreOverride = Symbol("Let zodToJsonSchema decide on which parser to use");
+var ignoreOverride = /* @__PURE__ */ Symbol("Let zodToJsonSchema decide on which parser to use");
 var defaultOptions = {
   name: void 0,
   $refStrategy: "root",
@@ -156884,7 +156937,7 @@ var Server = class extends Protocol {
 };
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/completable.js
-var COMPLETABLE_SYMBOL = Symbol.for("mcp.completable");
+var COMPLETABLE_SYMBOL = /* @__PURE__ */ Symbol.for("mcp.completable");
 function isCompletable(schema) {
   return !!schema && typeof schema === "object" && COMPLETABLE_SYMBOL in schema;
 }
@@ -162112,6 +162165,9 @@ var PatternRuleService = class {
     this.runInTransaction = runInTransaction;
     this.isDeletedCategory = isDeletedCategory;
   }
+  db;
+  runInTransaction;
+  isDeletedCategory;
   cache = /* @__PURE__ */ new Map();
   listRules(isDemo) {
     const rows = this.db.prepare("SELECT * FROM pattern_category_rules WHERE is_demo = ? ORDER BY position ASC, created_at ASC").all(isDemo);
@@ -163836,7 +163892,7 @@ var FinanceStore = class {
    */
   recategorizeTransactions(opts) {
     const { isDemo } = opts;
-    const DRY_RUN = Symbol("dry-run");
+    const DRY_RUN = /* @__PURE__ */ Symbol("dry-run");
     let result = null;
     const snapshot = () => new Map(
       this.db.prepare("SELECT transaction_id, category, category_overridden FROM transactions WHERE is_demo = ?").all(isDemo).map((r) => [r.transaction_id, r])
@@ -173081,7 +173137,7 @@ var RequestHeaders = class {
     return this.entries();
   }
 };
-Object.defineProperty(RequestHeaders.prototype, Symbol.for("nodejs.util.inspect.custom"), { value: function(depth, options, inspectFn) {
+Object.defineProperty(RequestHeaders.prototype, /* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom"), { value: function(depth, options, inspectFn) {
   return `Headers (lightweight) ${inspectFn(Object.fromEntries(this), {
     ...options,
     depth: depth == null ? null : depth - 1
@@ -173136,7 +173192,7 @@ var Request$1 = class Request$12 extends GlobalRequest {
     super(input2, options);
   }
 };
-var wrapBodyStream = Symbol("wrapBodyStream");
+var wrapBodyStream = /* @__PURE__ */ Symbol("wrapBodyStream");
 var byteExactEncodings = /* @__PURE__ */ new Set([
   "latin1",
   "binary",
@@ -173145,8 +173201,8 @@ var byteExactEncodings = /* @__PURE__ */ new Set([
   "base64url"
 ]);
 var isByteExactEncoding = (encoding) => encoding === null || byteExactEncodings.has(encoding);
-var bodyBufferedBeforeDisconnectKey = Symbol("bodyBufferedBeforeDisconnect");
-var bodyBufferedLengthBeforeDisconnectKey = Symbol("bodyBufferedLengthBeforeDisconnect");
+var bodyBufferedBeforeDisconnectKey = /* @__PURE__ */ Symbol("bodyBufferedBeforeDisconnect");
+var bodyBufferedLengthBeforeDisconnectKey = /* @__PURE__ */ Symbol("bodyBufferedLengthBeforeDisconnect");
 var toBufferChunk = (chunk, encoding) => Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding ?? "utf8");
 var isRecoverableDisconnectedIncoming = (incoming) => !(incoming instanceof Http2ServerRequest) && !!incoming.complete && !!incoming.readableAborted && typeof incoming.read === "function" && isByteExactEncoding(incoming.readableEncoding);
 var recordBodyBufferedBeforeDisconnect = (incoming) => {
@@ -173231,20 +173287,20 @@ var newRequestFromIncoming = (method, url2, headers, incoming, abortController) 
   }
   return new Request$1(url2, init);
 };
-var getRequestCache = Symbol("getRequestCache");
-var requestCache = Symbol("requestCache");
-var incomingKey = Symbol("incomingKey");
-var urlKey = Symbol("urlKey");
-var methodKey = Symbol("methodKey");
-var headersKey = Symbol("headersKey");
-var abortControllerKey = Symbol("abortControllerKey");
-var getAbortController = Symbol("getAbortController");
-var abortRequest = Symbol("abortRequest");
-var bodyBufferKey = Symbol("bodyBuffer");
-var bodyReadPromiseKey = Symbol("bodyReadPromise");
-var bodyConsumedDirectlyKey = Symbol("bodyConsumedDirectly");
-var bodyLockReaderKey = Symbol("bodyLockReader");
-var abortReasonKey = Symbol("abortReason");
+var getRequestCache = /* @__PURE__ */ Symbol("getRequestCache");
+var requestCache = /* @__PURE__ */ Symbol("requestCache");
+var incomingKey = /* @__PURE__ */ Symbol("incomingKey");
+var urlKey = /* @__PURE__ */ Symbol("urlKey");
+var methodKey = /* @__PURE__ */ Symbol("methodKey");
+var headersKey = /* @__PURE__ */ Symbol("headersKey");
+var abortControllerKey = /* @__PURE__ */ Symbol("abortControllerKey");
+var getAbortController = /* @__PURE__ */ Symbol("getAbortController");
+var abortRequest = /* @__PURE__ */ Symbol("abortRequest");
+var bodyBufferKey = /* @__PURE__ */ Symbol("bodyBuffer");
+var bodyReadPromiseKey = /* @__PURE__ */ Symbol("bodyReadPromise");
+var bodyConsumedDirectlyKey = /* @__PURE__ */ Symbol("bodyConsumedDirectly");
+var bodyLockReaderKey = /* @__PURE__ */ Symbol("bodyLockReader");
+var abortReasonKey = /* @__PURE__ */ Symbol("abortReason");
 var newBodyUnusableError = () => {
   return /* @__PURE__ */ new TypeError("Body is unusable");
 };
@@ -173513,7 +173569,7 @@ Object.defineProperty(requestPrototype, "json", { value: function() {
   if (this[bodyConsumedDirectlyKey]) return rejectBodyUnusable();
   return this.text().then(JSON.parse);
 } });
-Object.defineProperty(requestPrototype, Symbol.for("nodejs.util.inspect.custom"), { value: function(depth, options, inspectFn) {
+Object.defineProperty(requestPrototype, /* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom"), { value: function(depth, options, inspectFn) {
   return `Request (lightweight) ${inspectFn({
     method: this.method,
     url: this.url,
@@ -173556,9 +173612,9 @@ var newRequest = (incoming, defaultHostname) => {
   return req;
 };
 var defaultContentType = "text/plain; charset=UTF-8";
-var responseCache = Symbol("responseCache");
-var getResponseCache = Symbol("getResponseCache");
-var cacheKey = Symbol("cache");
+var responseCache = /* @__PURE__ */ Symbol("responseCache");
+var getResponseCache = /* @__PURE__ */ Symbol("getResponseCache");
+var cacheKey = /* @__PURE__ */ Symbol("cache");
 var GlobalResponse = global.Response;
 var Response$1 = class Response$12 {
   #body;
@@ -173638,7 +173694,7 @@ var Response$1 = class Response$12 {
     return this[getResponseCache]()[k]();
   } });
 });
-Object.defineProperty(Response$1.prototype, Symbol.for("nodejs.util.inspect.custom"), { value: function(depth, options, inspectFn) {
+Object.defineProperty(Response$1.prototype, /* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom"), { value: function(depth, options, inspectFn) {
   return `Response (lightweight) ${inspectFn({
     status: this.status,
     headers: this.headers,
@@ -173751,8 +173807,8 @@ var buildOutgoingHttpHeaders = (headers, defaultContentType2) => {
   if (defaultContentType2) res["content-type"] ??= defaultContentType2;
   return res;
 };
-var outgoingEnded = Symbol("outgoingEnded");
-var incomingDraining = Symbol("incomingDraining");
+var outgoingEnded = /* @__PURE__ */ Symbol("outgoingEnded");
+var incomingDraining = /* @__PURE__ */ Symbol("incomingDraining");
 var DRAIN_TIMEOUT_MS = 500;
 var MAX_DRAIN_BYTES = 64 * 1024 * 1024;
 var drainIncoming = (incoming) => {
@@ -174056,9 +174112,9 @@ var ErrorEvent = globalThis.ErrorEvent ?? class extends Event {
     return this.#eventInitDict.error ?? null;
   }
 };
-var generateConnectionSymbol = () => Symbol("connection");
-var CONNECTION_SYMBOL_KEY = Symbol("CONNECTION_SYMBOL_KEY");
-var WAIT_FOR_WEBSOCKET_SYMBOL = Symbol("WAIT_FOR_WEBSOCKET_SYMBOL");
+var generateConnectionSymbol = () => /* @__PURE__ */ Symbol("connection");
+var CONNECTION_SYMBOL_KEY = /* @__PURE__ */ Symbol("CONNECTION_SYMBOL_KEY");
+var WAIT_FOR_WEBSOCKET_SYMBOL = /* @__PURE__ */ Symbol("WAIT_FOR_WEBSOCKET_SYMBOL");
 var upgradeWebSocket = defineWebSocketHelper(async (c, events, options) => {
   if (c.req.header("upgrade")?.toLowerCase() !== "websocket") return;
   const env = c.env;
@@ -174199,6 +174255,66 @@ async function readRequestBody(request, maxBytes = DEFAULT_MAX_REQUEST_BODY_SIZE
   return { tooLarge: false, text: text + decoder.decode() };
 }
 
+// node_modules/@modelcontextprotocol/sdk/dist/esm/server/sessionEventStore.js
+var STANDALONE_STREAM_ID = "_GET_stream";
+var STORED_STANDALONE_NAME = "000000000000";
+async function streamIdPrefix(sessionId) {
+  if (!crypto.subtle)
+    return crypto.randomUUID().slice(0, 24);
+  const digest2 = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sessionId));
+  const hex3 = Array.from(new Uint8Array(digest2, 0, 9), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex3.slice(0, 8)}-${hex3.slice(8, 12)}-4${hex3.slice(12, 15)}-8${hex3.slice(15)}-`;
+}
+function toTransportId(storedId, prefix) {
+  if (prefix !== void 0 && !storedId?.startsWith(prefix))
+    return void 0;
+  return storedId?.endsWith(`-${STORED_STANDALONE_NAME}`) ? STANDALONE_STREAM_ID : storedId?.slice(prefix?.length);
+}
+function sessionEventStore(store2, getSessionId) {
+  let cached2;
+  const getPrefix = () => {
+    const sessionId = getSessionId();
+    if (sessionId === void 0)
+      return void 0;
+    if (cached2?.sessionId !== sessionId)
+      cached2 = { sessionId, prefix: streamIdPrefix(sessionId) };
+    return cached2.prefix;
+  };
+  return {
+    ready: getPrefix,
+    newStreamId: () => getSessionId() === void 0 ? crypto.randomUUID() : crypto.randomUUID().slice(-12),
+    async storeEvent(streamId, message) {
+      const prefix = getPrefix();
+      if (prefix === void 0)
+        return store2.storeEvent(streamId, message);
+      return store2.storeEvent(await prefix + (streamId === STANDALONE_STREAM_ID ? STORED_STANDALONE_NAME : streamId), message);
+    },
+    get getStreamIdForEventId() {
+      if (!store2.getStreamIdForEventId)
+        return;
+      return async (eventId) => toTransportId(await store2.getStreamIdForEventId?.(eventId), await getPrefix());
+    },
+    async replayEventsAfter(lastEventId, { send }) {
+      const prefix = await getPrefix();
+      let replayed = false;
+      let detached = false;
+      const storedId = await store2.replayEventsAfter(lastEventId, {
+        send: (eventId, message) => {
+          if (detached)
+            return Promise.resolve();
+          replayed = true;
+          return send(eventId, message);
+        }
+      });
+      const streamId = toTransportId(storedId, prefix);
+      detached = streamId === void 0;
+      if (!detached || replayed)
+        return streamId;
+      return storedId === STANDALONE_STREAM_ID ? storedId : "";
+    }
+  };
+}
+
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/sseKeepAlive.js
 var DEFAULT_SSE_KEEP_ALIVE_MS = 15e3;
 var MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
@@ -174222,11 +174338,11 @@ var WebStandardStreamableHTTPServerTransport = class {
     this._requestResponseMap = /* @__PURE__ */ new Map();
     this._initialized = false;
     this._enableJsonResponse = false;
-    this._standaloneSseStreamId = "_GET_stream";
+    this._standaloneSseStreamId = STANDALONE_STREAM_ID;
     this._closed = false;
     this.sessionIdGenerator = options.sessionIdGenerator;
     this._enableJsonResponse = options.enableJsonResponse ?? false;
-    this._eventStore = options.eventStore;
+    this._eventStore = options.eventStore ? sessionEventStore(options.eventStore, () => this.sessionId) : void 0;
     this._onsessioninitialized = options.onsessioninitialized;
     this._onsessionclosed = options.onsessionclosed;
     this._allowedHosts = options.allowedHosts;
@@ -174507,6 +174623,10 @@ data:
         }
         return this.createJsonErrorResponse(404, -32001, "Session not found");
       }
+      if (replayedStreamId === void 0) {
+        this.onerror?.(new Error("Unknown stream for event ID"));
+        return this.createJsonErrorResponse(400, -32e3, "Unknown stream for event ID");
+      }
       this._streamMapping.get(replayedStreamId)?.cleanup();
       this._streamMapping.set(replayedStreamId, {
         controller: streamController,
@@ -174641,6 +174761,8 @@ data:
         if (this.sessionId && this._onsessioninitialized) {
           await Promise.resolve(this._onsessioninitialized(this.sessionId));
         }
+        if (this._eventStore)
+          await this._eventStore.ready();
       }
       if (!isInitializationRequest) {
         const sessionError = this.validateSession(req);
@@ -174662,7 +174784,7 @@ data:
         }
         return new Response(null, { status: 202 });
       }
-      const streamId = crypto.randomUUID();
+      const streamId = this._eventStore?.newStreamId() ?? crypto.randomUUID();
       const initRequest = messages.find((m) => isInitializeRequest(m));
       const clientProtocolVersion = initRequest ? initRequest.params.protocolVersion : req.headers.get("mcp-protocol-version") ?? DEFAULT_NEGOTIATED_PROTOCOL_VERSION;
       if (this._enableJsonResponse) {
@@ -180128,6 +180250,7 @@ var HttpStatusError = class extends Error {
     super(message);
     this.status = status;
   }
+  status;
 };
 function safeDecodeParam(raw) {
   try {

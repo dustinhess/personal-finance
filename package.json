@@ -1,6 +1,6 @@
 {
   "name": "personal-finance-mcp-app",
-  "version": "2027.01.01.2",
+  "version": "2027.01.01.3",
   "private": true,
   "type": "module",
   "description": "Self-hosted personal finance dashboard (container, PWA, optional MCP)",
